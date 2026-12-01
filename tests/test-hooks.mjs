@@ -5,7 +5,7 @@
 // work (people turn it off). This feeds the scripts the hook-input JSON Claude Code sends
 // (shape recorded from a live fixture run with 2.1.322: absolute tool_input.file_path,
 // agent_id/agent_type present only for subagent calls, cwd = the main session's) and
-// asserts allow / deny for each rule, the fail-open behaviour, and the done-gate's bound.
+// asserts allow / deny for each rule, the fail-open behaviour, and that the done-gate holds.
 import { spawnSync, execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, copyFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -220,24 +220,51 @@ const done = (out, extra = { agent_id: "ex1", agent_type: "sprint-executor" }) =
 const DONE = { status: "DONE", sprint: "S-020", worktree: DWT, commits: [], gate: "ok", report_path: "" };
 
 r = done(DONE);
-check(r.code === 2 && /DONE-GATE \(1\/3\)/.test(r.stderr) && /outcome-empty/.test(r.stderr) && /criterion-unevidenced/.test(r.stderr), `an incomplete record must be refused with the lint failures:\n${r.stderr}`);
+check(r.code === 2 && /DONE-GATE \(refusal 1\)/.test(r.stderr) && /outcome-empty/.test(r.stderr) && /criterion-unevidenced/.test(r.stderr), `an incomplete record must be refused with the lint failures:\n${r.stderr}`);
 check(done({ ...DONE, status: "BLOCKED" }).code === 0, "done-gate only looks at DONE");
 check(done(DONE, { agent_id: "x", agent_type: "sprint-planner" }).code === 0, "done-gate only looks at sprint-executor");
-check(done({ status: "DONE" }).code === 0, "no worktree named → no opinion (the master's check will catch it)");
-check(done({ ...DONE, worktree: join(dg, "nope") }).code === 0, "an unlocatable record → no opinion");
-check(/DONE-GATE \(2\/3\)/.test(done(DONE).stderr) && /DONE-GATE \(3\/3\)/.test(done(DONE).stderr), "refusals are counted per agent");
-r = done(DONE);
-check(r.code === 0, `after 3 refusals the gate lets the executor through (bounded): code ${r.code}`);
+// A DONE the gate cannot check is refused, never waved through (it used to be "no opinion").
+check(done({ status: "DONE" }, { agent_id: "nw", agent_type: "sprint-executor" }).code === 2, "no worktree named → refused");
+r = done({ ...DONE, worktree: join(dg, "nope") }, { agent_id: "nf", agent_type: "sprint-executor" });
+check(r.code === 2 && /found 0 files/.test(r.stderr), `an unlocatable record → refused:\n${r.stderr}`);
+check(/DONE-GATE \(refusal 2\)/.test(done(DONE).stderr) && /DONE-GATE \(refusal 3\)/.test(done(DONE).stderr), "refusals are counted per agent");
+// The gate HOLDS: no let-through after N refusals (S-041's leak). After 3 the reason sends the executor to BLOCKED.
+for (let n = 4; n <= 6; n++) {
+  r = done(DONE);
+  check(r.code === 2 && /Do NOT return DONE again/.test(r.stderr) && /return BLOCKED/i.test(r.stderr), `refusal ${n}: a failing DONE must still be refused: code ${r.code}\n${r.stderr}`);
+}
 check(done(DONE, { agent_id: "ex2", agent_type: "sprint-executor" }).code === 2, "a different executor has its own count");
 check(readFileSync(join(dg, ".claude/sprint-orchestration/.gitignore"), "utf8") === "*\n", "gate state lives in a self-ignoring directory");
 // complete record, clean tree → through
-writeFileSync(join(DWT, "docs/sprints/in-progress/S-020-rec.md"), sprint("S-020", { touches: ["src/a.ts"], complete: true }));
+const REC = join(DWT, "docs/sprints/in-progress/S-020-rec.md");
+writeFileSync(REC, sprint("S-020", { touches: ["src/a.ts"], complete: true }));
 r = done(DONE, { agent_id: "ex3", agent_type: "sprint-executor" });
 check(r.code === 2 && /uncommitted changes/.test(r.stderr) && !/outcome-empty/.test(r.stderr), `a complete but uncommitted record is refused for the uncommitted change only:\n${r.stderr}`);
 git(DWT, "commit", "-qam", "S-020: completion log");
 r = done(DONE, { agent_id: "ex4", agent_type: "sprint-executor" });
 check(r.code === 0 && r.stderr === "", `a complete, committed record passes: code ${r.code} ${r.stderr}`);
 check(done({ status: "DONE", worktree: DWT }, { agent_id: "ex5", agent_type: "sprint-executor" }).code === 0, "the sprint id is derived from the worktree name when not given");
+// Stages: the execute-stage DONE comes before the run's doc-sync pass, so the three doc-sync
+// rows may still be open; every later DONE needs them ticked with real outcomes.
+const complete = readFileSync(REC, "utf8");
+const open = complete.replace(/- \[x\] (Docs synced|New docs registered|ADR check) — .*/g, "- [ ] $1 — <outcome>");
+writeFileSync(REC, open);
+git(DWT, "commit", "-qam", "S-020: rows open");
+check(done({ ...DONE, stage: "execute" }, { agent_id: "st1", agent_type: "sprint-executor" }).code === 0, "stage execute: open doc-sync rows pass (--awaiting-doc-sync)");
+r = done({ ...DONE, stage: "close" }, { agent_id: "st2", agent_type: "sprint-executor" });
+check(r.code === 2 && /checklist-unannotated/.test(r.stderr), `stage close: open doc-sync rows are refused:\n${r.stderr}`);
+check(done(DONE, { agent_id: "st3", agent_type: "sprint-executor" }).code === 2, "no stage given → the full lint");
+writeFileSync(REC, complete.replace(/- \[x\] (Docs synced|New docs registered|ADR check) — .*/g, "- [x] $1 — pending: doc-sync agent at land"));
+git(DWT, "commit", "-qam", "S-020: rows pending");
+r = done({ ...DONE, stage: "close" }, { agent_id: "st4", agent_type: "sprint-executor" });
+check(r.code === 2 && /checklist-pending/.test(r.stderr), `a "pending" row is refused:\n${r.stderr}`);
+// An unconfirmed Manual criterion is the user's to settle at close — the one failure not held.
+writeFileSync(REC, complete.replace(/(### Deliverables\n)/, "$1\n0. **Manual thing**\n   - Manual\n   - [ ] the user sees it\n"));
+git(DWT, "commit", "-qam", "S-020: manual criterion");
+r = done({ ...DONE, stage: "close" }, { agent_id: "st5", agent_type: "sprint-executor" });
+check(r.code === 0, `an unconfirmed Manual criterion alone does not hold DONE: code ${r.code}\n${r.stderr}`);
+writeFileSync(REC, complete);
+git(DWT, "commit", "-qam", "S-020: restore");
 check(done(DONE, { agent_id: "ex6", agent_type: "sprint-executor" }).code === 0 && hook(GUARD, lite, { tool_name: "StructuredOutput", tool_input: DONE, agent_id: "e", agent_type: "sprint-executor" }).code === 0, "lite tier: done-gate has no opinion");
 
 // ---------------------------------------------------------------- agent-log

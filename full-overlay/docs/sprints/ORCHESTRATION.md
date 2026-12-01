@@ -30,7 +30,7 @@ file paths.
 | **Arbiter** (`arbiter`, on demand) | Classify and decide what a planner or executor raised and may not decide itself, under `docs/DECISION_POLICY.md`: answers mechanical and taste decisions with a recorded rationale, returns reserved ones shaped for the user | nothing — decision only |
 | **Wave-planning subagent** (`wave-planner`, conditional) | Cross-sprint constraint check when planner reports signal it (shared foundations, contract misalignment) | the wave's wave-plan.md only |
 | **Execution subagent** (`sprint-executor`, one per sprint) | PROTOCOL **Phase 2 only** — verify the brief, implement deliverables test-first, gate, commit atomically, write the Completion Log — inside its assigned worktree; fixes review findings when handed them; returns BLOCKED for a decision it may not make and ESCALATE for work beyond it. It never reviews its own work | its worktree branch only + its report file |
-| **Doc-sync subagent** (`doc-sync`, one per completing sprint) | Step 5 completion pass: resolve the diff base (`git -C <worktree> merge-base HEAD main`), run PROTOCOL Phase 3's doc-sync pass and `/adr check` over the diff | nothing — docs/ADR signal only |
+| **Doc-sync subagent** (`doc-sync`, one per sprint, inside its run) | After execution, before review: run PROTOCOL Phase 3's doc-sync pass and `/adr check` over the branch diff; return the doc edits and the three Close-row annotations, which the executor applies and ticks | nothing — docs/ADR signal only |
 | **Reviewer subagent** (`reviewer`) | Per-sprint branch review — dispatched by the orchestration layer, never by the author: one pass, or three focused lenses for a `risk: high` sprint — and the post-wave broad review over merged `main` | nothing — findings list only |
 | **Finding verifier** (`finding-verifier`) | Tries to refute one Critical/Important review finding before anyone acts on it; re-checks a "fixed" finding against the new HEAD | nothing — verdict only |
 
@@ -45,8 +45,10 @@ spawn-time `model` override is the executor's, and only with the value
 inside a sprint worktree outside that sprint's `touches:` is refused (the agent is told to
 return NEEDS_CLAIM); a subagent running a lifecycle script, pushing, or committing with
 `--no-verify` is refused; a force-push or deletion of the main branch is refused for
-everyone; and under the workflow variant an executor's DONE is refused while its
-Completion Log fails `close-check.mjs`. These are early feedback — a shell redirect can
+everyone; and under the workflow variant an executor's DONE is refused — every time, never
+let through after N tries — while its Completion Log fails `close-check.mjs` (with
+`--awaiting-doc-sync` for the execute stage's DONE; the one failure not held is
+`manual-unconfirmed`, which the user settles at close). These are early feedback — a shell redirect can
 still write a file no hook sees — so the binding check is `merge-sprint.sh land`'s
 claims check (Step 5, exit 6). Decisions are governed by `docs/DECISION_POLICY.md`.
 
@@ -390,24 +392,34 @@ hand):
    sprint's `tier:`.
    A **BLOCKED** executor is answered by the `arbiter` and a fresh executor continues from
    the branch; an **ESCALATE** moves the sprint to the next tier in `routing.escalation`;
-   a dead executor is re-dispatched once.
-2. **Review** — independent of the author by construction: one `reviewer` over the branch
+   a dead executor is re-dispatched once. Its DONE is the **execute stage**: the record
+   passes `close-check.mjs --awaiting-doc-sync` — the `Docs synced` / `New docs registered`
+   / `ADR check` rows still unchecked.
+2. **Doc-sync** — the `doc-sync` agent runs PROTOCOL Phase 3 Steps 2–3 over the branch
+   diff and returns the doc edits it calls for and the three row annotations. The executor
+   is dispatched again (**close stage**): it makes those edits on its branch (NEEDS_CLAIM
+   for a doc outside its `touches:`), drafts an ADR if one is needed, ticks the three rows
+   with the **real** outcomes and passes the full `close-check.mjs`. A row is never ticked
+   `pending` (close-check refuses it) and never by you: doc-sync used to run at land, which
+   left executors only "pending" to write — that is why it runs here now.
+3. **Review** — independent of the author by construction: one `reviewer` over the branch
    diff, or three focused lenses (correctness, security and data, tests) when the sprint
    is `risk: high`. Reviewers run on the reviewer setting of the tier the sprint
    **finished** on — never weaker than the executor that did the work; the one exception
    is the tests lens, which runs on routing.json's `reviewer_lens.tests` on every tier
    below `critical`. The executor
    neither spawns nor briefs them.
-3. **Verify** — each Critical/Important finding goes to a `finding-verifier` told to
+4. **Verify** — each Critical/Important finding goes to a `finding-verifier` told to
    refute it; refuted findings are dropped and recorded as such.
-4. **Fix** — the executor fixes what survived, re-gates and commits; verifiers re-check
+5. **Fix** — the executor fixes what survived, re-gates and commits; verifiers re-check
    each fix against the new HEAD. At most two rounds. A finding the executor disputes goes
    to the arbiter.
 
 ### What a run returns
 
 Every run ends with a `status`, the executor's `commits` / `gate` / `close_check` lines,
-the `review` summary, a `review_record` (the lines for the sprint's `### Review` section —
+the `doc_sync` return (what you draft the main-owned semantic docs from — DOC_HEALTH rows
+for a new doc, ROADMAP), the `review` summary, a `review_record` (the lines for the sprint's `### Review` section —
 you paste them at land, Step 5), the arbiter `decisions` made along the way, any
 `escalations`, the `tier` it finished on, and an `outcome` line (assigned and final tier,
 runs, escalations, arbiter calls, fix rounds, findings — you write it into the done-file
@@ -492,15 +504,12 @@ For the batch (up to 6 sprints; one ready sprint is simply a batch of one):
    `deviations[]`, `learnings[]` — never the sprint body or the diff. `ok:false` →
    re-launch that sprint's run with `resume: "<the failure list>"` and leave it out of
    this batch; never fill the record yourself. (`review[]` reads `— pending: independent
-   review before land` here — the review lives in the run's `review_record`, step 5.)
-2. **Doc-sync** (no lock): dispatch one short-lived **`doc-sync`** subagent per sprint in
-   the batch, in a single message, each with its sprint's worktree path: it resolves its
-   own diff base (`git -C <worktree> merge-base HEAD main`), runs the PROTOCOL Phase 3
-   doc-sync pass and `/adr check` over `git diff <base>..HEAD`, spot-checks two Evidence
-   citations, and returns ≤12 lines (docs drafted yes/no, ADR needed yes/no + why,
-   `evidence: ok | gap: <criterion>`, and the verbatim annotations for the `Docs synced` /
-   `New docs registered` / `ADR check` checklist rows). You adjudicate the returns — you
-   still never read a diff.
+   review before land` here — the review lives in the run's `review_record`, step 5.) The
+   `Docs synced` / `New docs registered` / `ADR check` rows are already ticked with real
+   outcomes — the run's Doc-sync phase did that; a `checklist-pending` failure means the
+   run was cut short: re-launch it.
+2. **Doc-sync** — nothing to do: it ran inside each sprint's run (Step 4, "Inside a run").
+   Read its `doc_sync` return for step 3; never edit the rows it settled.
 3. **Pre-draft the semantic docs** (no lock; mandatory when another wave is live): per
    sprint, the DOC_HEALTH rows/History entry, the INDEX `_Last updated_` line and ROADMAP
    narrative into
@@ -527,16 +536,18 @@ For the batch (up to 6 sprints; one ready sprint is simply a batch of one):
    lock held) → `merge-sprint.sh land <land-branch> --sprints S-A,S-B,…` (it lints every
    member's record and exits 5 on an incomplete one; it checks claims and exits 6 — see
    below; `main` is untouched in both cases) → at the exit-4 pause, for each member: apply
-   its docs draft; finalize the done-file's `Docs synced` / `New docs` / `ADR check` rows
-   from its doc-sync return (an ADR the doc-sync agent says is needed is drafted now via
-   `/adr` — mechanical, not a question); **replace the `### Review` section's `— pending:
+   its docs draft (the main-owned docs only — the doc edits the run's doc-sync called for
+   are already on the branch, and the Close rows are already ticked by the executor: never
+   re-tick them); **replace the `### Review` section's `— pending:
    independent review before land` line with that sprint's `review_record` lines,
    verbatim**; record how the run went —
    `node scripts/sprint/frontmatter.mjs set "$(node scripts/sprint/paths.mjs find S-NNN)"
    outcome "<the run's outcome line>"` (`outcome:` is the run's tier telemetry for
    `tiers.mjs`; `summary:` is the Done-ledger sentence — different fields) (the last run's, for a sprint that was re-launched); prepend any `plan`-class `learnings[]` line to
    `docs/sprints/PLANNING_LEARNINGS.md` → `merge-sprint.sh finish <land-branch> --sprints
-   S-A,S-B,… --no-push`. Phase 3 Step 6's CI check does **not** run here — `finish`
+   S-A,S-B,… --no-push` (it commits every tracked edit you made in the primary checkout
+   during the pause — README.md and AGENTS.md included — and any file created since `land`,
+   and names them in the completion commit's body). Phase 3 Step 6's CI check does **not** run here — `finish`
    deferred its push; it runs once at checkpoint P3 (Step 6).
 6. **Clean up**: `bash scripts/sprint/worktree-link.sh teardown <worktree>` first, for
    every worktree you remove (it must pass — in link mode, removing a worktree whose links
@@ -928,8 +939,9 @@ in train-progress.md.
    in-progress file (structured output only, never the diff; `ok:false` → re-launch with
    the failure list as `resume`); record the boundary SHA (`git -C <wt> rev-parse HEAD`) +
    status line in train-progress.md; save the run's `review_record` and `outcome` line to
-   `W-<id>/S-i-review.md`; dispatch `doc-sync` for S-i against the boundary range and
-   pre-draft its semantic docs into `W-<id>/S-i-docs-draft.md`.
+   `W-<id>/S-i-review.md`; pre-draft its semantic docs into `W-<id>/S-i-docs-draft.md`
+   from the run's `doc_sync` return (doc-sync ran inside the run, against the boundary
+   range, and the executor already ticked the Close rows).
 6. **Checkpoint due** (i ≡ 0 mod K, last member, or any pause/abort)? → T6, then continue
    the loop.
 

@@ -40,13 +40,14 @@
 #   merge-sprint.sh abort <branch>
 #       Roll main back to the pre-land SHA, abort in-progress merges, release.
 #   merge-sprint.sh --self-test
-#       Scratch-repo check that finish never pushes; never touches the real lock or origin.
+#       Scratch-repo check that finish never pushes and commits the land pause's edits
+#       outside the ledger; never touches the real lock or origin.
 #
 # prepare --no-push skips its `git pull --ff-only` from origin (offline / deferred waves).
 #
 # Exit codes: 0 ok · 1 error (lock kept — fix and re-run, or abort) ·
 # 3 gate re-run needed · 4 paused for doc authoring · 5 completion log incomplete
-# (lock kept, main untouched) · 6 branch changed paths outside the roster's claims
+# (lock kept, main untouched) · 6 branch changed paths outside the roster's claims, or a claim is malformed
 # (lock kept, main untouched) · 75 lock busy
 #
 # Must run under macOS /bin/bash 3.2: no mapfile/readarray/associative arrays,
@@ -91,8 +92,8 @@ run_self_test() {
   git -C "$work" config commit.gpgsign false
   mkdir -p "$work/docs/sprints/done" "$work/src"
   local f
-  for f in docs/sprints/INDEX.md docs/sprints/ROADMAP.md docs/DOC_HEALTH.md; do echo "# $f" >"$work/$f"; done
-  git -C "$work" add docs
+  for f in docs/sprints/INDEX.md docs/sprints/ROADMAP.md docs/DOC_HEALTH.md README.md AGENTS.md; do echo "# $f" >"$work/$f"; done
+  git -C "$work" add docs README.md AGENTS.md
   git -C "$work" commit -q -m "base"
   git clone -q --bare "$work" "$bare"
   git -C "$work" remote add origin "$bare"
@@ -130,6 +131,44 @@ run_self_test() {
   finish S-4-four
   [[ $rc -eq 75 ]] || fail "(c) finish without the land lock should exit 75 (rc=$rc)"
   origin_moved && fail "(c) finish moved origin"
+  git -C "$work" reset -q --hard HEAD
+
+  # (d) the land pause edited README.md / AGENTS.md (outside docs/) and created a new ADR;
+  # a stray file was already untracked when land started. finish commits the edits and the
+  # new file with the completion, names them in the body, and leaves the stray alone.
+  local lock="$work/.git/sprint-main.lock"
+  echo 'stray' >"$work/stray.txt"
+  done_file S-5 five Five
+  hold_lock S-5-five
+  (cd "$work" && git ls-files --others --exclude-standard) >"$lock/preland-untracked"
+  echo '- watchdog row' >>"$work/README.md"
+  echo '- new rule' >>"$work/AGENTS.md"
+  mkdir -p "$work/docs/decisions"
+  echo '# ADR-005' >"$work/docs/decisions/005-new.md"
+  finish S-5-five
+  [[ $rc -eq 0 ]] || fail "(d) finish should succeed (rc=$rc)"
+  [[ $(subject) == "sprint: complete S-5 — Five" ]] || fail "(d) completion commit missing (HEAD: $(subject))"
+  local committed
+  committed=$(git -C "$work" show --name-only --format= HEAD)
+  for f in README.md AGENTS.md docs/decisions/005-new.md; do
+    grep -qxF "$f" <<<"$committed" || fail "(d) $f was not committed with the completion"
+    git -C "$work" log -1 --format=%b HEAD | grep -qxF -- "- $f" || fail "(d) commit body does not name $f"
+  done
+  grep -qxF stray.txt <<<"$committed" && fail "(d) a file untracked before land was committed"
+  [[ -z $(git -C "$work" status --porcelain --untracked-files=no) ]] || fail "(d) tracked leftovers after finish"
+
+  # (e) no land snapshot (finish run without land): tracked edits are still committed, a new
+  # file is named in a warning but not committed.
+  done_file S-6 six Six
+  hold_lock S-6-six
+  echo '- another row' >>"$work/README.md"
+  echo 'x' >"$work/docs/new-doc.md"
+  finish S-6-six
+  [[ $rc -eq 0 ]] || fail "(e) finish should succeed (rc=$rc)"
+  committed=$(git -C "$work" show --name-only --format= HEAD)
+  grep -qxF README.md <<<"$committed" || fail "(e) README.md was not committed"
+  grep -qxF docs/new-doc.md <<<"$committed" && fail "(e) committed an untracked file with no land snapshot to tell it was new"
+  grep -q 'docs/new-doc.md' <<<"$out" || fail "(e) the warning should name docs/new-doc.md"
 
   echo "self-test OK"
 }
@@ -302,6 +341,9 @@ land)
     { echo "$BRANCH does not contain $MAIN — run prepare first" >&2; exit 1; }
 
   git -C "$ROOT" rev-parse HEAD >"$LOCK_DIR/preland-sha"
+  # What was already untracked before land: `finish` commits only files created AFTER this
+  # (the land pause's new ADR or doc), never pre-existing strays.
+  git -C "$ROOT" ls-files --others --exclude-standard >"$LOCK_DIR/preland-untracked"
 
   shopt -s nullglob
   # Resolve every roster member's in-progress file before mutating anything.
@@ -373,6 +415,13 @@ land)
       OUTSIDE_NOTE="landed outside claims — $ALLOW_OUTSIDE: $(printf '%s' "$OUTSIDE" | tr '\n' ' ')"
       ;;
     3) echo "WARNING: claims not checked — $OUTSIDE" >&2 ;;
+    4)
+      # A malformed claim (e.g. a touches: entry that kept its quotes) covers nothing, so
+      # every claims check before this one passed vacuously — never land over it.
+      echo "$OUTSIDE (lock kept, $MAIN untouched)." >&2
+      echo "fix the touches: entries in the roster's sprint files (main and branch copies), then re-run: merge-sprint.sh land $BRANCH$FINISH_ARGS" >&2
+      exit 6
+      ;;
     *) echo "WARNING: claims check could not run (exit $covers_rc) — landing unverified: $OUTSIDE" >&2 ;;
     esac
   fi
@@ -418,6 +467,8 @@ land)
   echo "  - docs/sprints/INDEX.md: the ONE '_Last updated_' header line — overwrite it, never stack it (Done rows are generated from each file's summary:)"
   echo "  - docs/sprints/ROADMAP.md: narrative (Status / In progress / unblocked notes)"
   echo "  (waves/trains: apply any pre-drafted .claude/sprint-orchestration/W-*/S-NNN-docs-draft.md — the lock is held; keep this pause short)"
+  echo "finish commits EVERY tracked edit in the primary checkout (README.md, AGENTS.md, … — prepare found it clean"
+  echo "and the lock has been held since) plus files created during this pause, attributed to $CSV, and lists them."
   echo "then run: merge-sprint.sh finish $BRANCH$FINISH_ARGS"
   exit 4
   ;;
@@ -448,11 +499,34 @@ finish)
     echo "WARNING: regen failed — the generated INDEX/ROADMAP blocks and LEDGER.md may be stale; run scripts/sprint/regen.mjs" >&2
   git -C "$ROOT" add -- 'docs/sprints/done/*/LEDGER.md' 2>/dev/null || true
 
-  # Stage every dirty tracked file under docs/, not a fixed list — the
-  # completion pass routinely edits docs beyond the lifecycle set (e.g.
-  # TODOS.md, architecture notes), and stranded leftovers dirty-stop the
-  # NEXT sprint's prepare, where they masquerade as a foreign session's mess.
-  git -C "$ROOT" add -u -- docs
+  # Stage every dirty tracked file in the primary checkout, not a fixed list and not just
+  # docs/ — the land pause routinely edits README.md, AGENTS.md, TODOS.md or an ADR, and a
+  # stranded leftover dirty-stops the NEXT sprint's prepare, where it masquerades as a
+  # foreign session's mess. Safe to take whole: prepare refused a checkout with tracked
+  # changes, and this land has held the lock ever since, so every tracked edit is its own.
+  git -C "$ROOT" add -u
+  # Files CREATED during the pause (a new ADR, a new doc) — the untracked set minus what was
+  # already untracked when land started. Without land's snapshot, only name them.
+  NEW_UNTRACKED=$(git -C "$ROOT" ls-files --others --exclude-standard | LC_ALL=C sort)
+  if [[ -f "$LOCK_DIR/preland-untracked" ]]; then
+    NEW_UNTRACKED=$(LC_ALL=C comm -13 <(LC_ALL=C sort "$LOCK_DIR/preland-untracked") <(printf '%s\n' "$NEW_UNTRACKED") | grep -v '^$' || true)
+    while IFS= read -r f; do
+      [[ -n $f ]] && git -C "$ROOT" add -- "$f"
+    done <<<"$NEW_UNTRACKED"
+  elif [[ -n $NEW_UNTRACKED ]]; then
+    echo "WARNING: no land snapshot of untracked files — NOT committing these; add any the land pause created yourself:" >&2
+    printf '%s\n' "$NEW_UNTRACKED" | sed 's/^/  /' >&2
+  fi
+  # Everything staged beyond the lifecycle ledger is named in the commit, so the landing
+  # sprint visibly owns it (and the orchestrator sees what it is committing).
+  EXTRA=$(git -C "$ROOT" diff --cached --name-only | grep -vE '^docs/sprints/|^docs/DOC_HEALTH\.md$' || true)
+  BODY=()
+  if [[ -n $EXTRA ]]; then
+    echo "committing land-pause edits with $CSV:"
+    printf '%s\n' "$EXTRA" | sed 's/^/  /'
+    BODY=(-m "Edited at the land pause and committed with this completion:
+$(printf '%s\n' "$EXTRA" | sed 's/^/- /')")
+  fi
   if git -C "$ROOT" diff --cached --name-only | grep -q ' 2\.'; then
     echo 'staged a " 2." sync-duplicate file — unstage it before re-running finish' >&2
     exit 1
@@ -461,9 +535,9 @@ finish)
   # land merge (real code); GitHub checks the push HEAD, so a marker here would
   # skip CI for landed code.
   if [[ ${#SPRINTS[@]} -eq 1 ]]; then
-    git -C "$ROOT" commit --no-verify -q -m "sprint: complete ${SPRINTS[0]} — ${TITLES[0]}"
+    git -C "$ROOT" commit --no-verify -q -m "sprint: complete ${SPRINTS[0]} — ${TITLES[0]}" ${BODY[@]+"${BODY[@]}"}
   else
-    git -C "$ROOT" commit --no-verify -q -m "sprint: complete $CSV"
+    git -C "$ROOT" commit --no-verify -q -m "sprint: complete $CSV" ${BODY[@]+"${BODY[@]}"}
   fi
 
   # grep without -q: -q exits on first match and SIGPIPEs git-show, which trips pipefail
@@ -483,7 +557,7 @@ finish)
     echo "these will dirty-stop the NEXT sprint's prepare — commit or restore them before then." >&2
   fi
 
-  rm -f "$LOCK_DIR/preland-sha"
+  rm -f "$LOCK_DIR/preland-sha" "$LOCK_DIR/preland-untracked"
   "$SELF_DIR/lock.sh" release-label "$LABEL"
   echo "completed $CSV — $MAIN at $(git -C "$ROOT" rev-parse HEAD)"
 

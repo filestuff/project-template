@@ -13,9 +13,16 @@
 //                                  orchestrator.
 //   done-gate        (full tier)   StructuredOutput from a `sprint-executor` claiming DONE:
 //                                  its Completion Log must pass close-check.mjs and its
-//                                  worktree must be committed — refused up to 3 times so it
-//                                  fixes the record in context, then let through (the
-//                                  master's close-check and `land`'s lint are the backstop).
+//                                  worktree must be committed. The gate HOLDS: a failing DONE
+//                                  is refused every time, never let through after N tries.
+//                                  After 3 refusals the reason changes to "return BLOCKED
+//                                  with the failures as the question" — the way out of the
+//                                  loop is a different status, not a weaker gate. A `stage:
+//                                  "execute"` DONE is linted with --awaiting-doc-sync (the
+//                                  run's doc-sync pass has not happened yet); every other
+//                                  DONE with the full lint. `manual-unconfirmed` is the one
+//                                  failure not held: Manual criteria are the user's to
+//                                  confirm at close, and `land` still refuses until they are.
 //
 // "Full tier" means scripts/sprint/claims.mjs exists in the repo; without it those three
 // guards have no opinion, so one settings.json serves both tiers.
@@ -34,7 +41,9 @@ import { join, basename } from "node:path";
 import { execFileSync } from "node:child_process";
 
 const MAIN = process.env.SPRINT_MAIN_BRANCH || "main";
-const DONE_GATE_MAX_REFUSALS = 3;
+const DONE_GATE_FIX_REFUSALS = 3; // refusals that say "fix the record"; later ones say "return BLOCKED"
+// close-check failures an executor cannot clear itself (the user confirms Manual criteria at close).
+const DONE_GATE_NOT_HELD = new Set(["manual-unconfirmed"]);
 
 function deny(reason) {
   process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } }));
@@ -298,33 +307,9 @@ function bashGuard(input, projectDir) {
 }
 
 // ---------------------------------------------------------------- done-gate
-function doneGate(input, projectDir) {
-  if (input.agent_type !== "sprint-executor") return;
-  const out = input.tool_input ?? {};
-  if (out.status !== "DONE" || typeof out.worktree !== "string") return;
-  if (!existsSync(join(projectDir, "scripts/sprint/claims.mjs"))) return;
-  const wt = out.worktree;
-  const id = typeof out.sprint === "string" && /^S-\d+$/.test(out.sprint) ? out.sprint : (basename(norm(wt)).match(/^S-\d+/) ?? [])[0];
-  if (!id) return;
-  const files = sprintFilesIn(join(wt, "docs/sprints/in-progress"), id);
-  if (files.length !== 1) return; // cannot locate the record — the master's check will
-
-  const problems = [];
-  try {
-    execFileSync("node", [join(projectDir, "scripts/sprint/close-check.mjs"), files[0]], { encoding: "utf8", timeout: 15_000, stdio: ["ignore", "pipe", "pipe"] });
-  } catch (e) {
-    if (e.status === 5) problems.push(...String(e.stdout ?? "").split("\n").filter((l) => l.startsWith("FAIL ")).slice(0, 15));
-    else return; // the lint itself broke — not the executor's problem
-  }
-  try {
-    const dirty = execFileSync("git", ["-C", wt, "status", "--porcelain", "--untracked-files=no"], { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] }).trim();
-    if (dirty) problems.push(`uncommitted changes in the worktree:\n${dirty.split("\n").slice(0, 10).join("\n")}`);
-  } catch {
-    /* not a git worktree we can read — skip this half */
-  }
-  if (problems.length === 0) return;
-
-  // Bounded: refuse at most N times per agent, then let it through with the record as is.
+function refuseDone(id, why, input, projectDir) {
+  // The count only chooses the wording; it never lets a failing DONE through. If it cannot
+  // be kept, the refusal still stands.
   const stateDir = join(projectDir, ".claude/sprint-orchestration/.done-gate");
   const stateFile = join(stateDir, String(input.agent_id ?? "main").replace(/[^\w-]/g, "_"));
   let refusals = 0;
@@ -333,21 +318,70 @@ function doneGate(input, projectDir) {
   } catch {
     /* first refusal */
   }
-  if (refusals >= DONE_GATE_MAX_REFUSALS) return;
+  refusals++;
   try {
     mkdirSync(stateDir, { recursive: true });
     const ignore = join(projectDir, ".claude/sprint-orchestration/.gitignore");
     if (!existsSync(ignore)) writeFileSync(ignore, "*\n");
-    writeFileSync(stateFile, String(refusals + 1));
+    writeFileSync(stateFile, String(refusals));
   } catch {
-    return; // cannot keep count — refusing without a bound could loop, so do not refuse
+    /* uncounted — refuse anyway */
   }
-  process.stderr.write(
-    `DONE-GATE (${refusals + 1}/${DONE_GATE_MAX_REFUSALS}): ${id} is not DONE yet — its record would be refused at land.\n${problems.join("\n")}\n` +
-      `Fix the Completion Log in ${files[0]} per docs/sprints/SPRINT_TEMPLATE.md, commit (\`${id}: completion log\`), then return DONE again. ` +
-      "If a criterion genuinely cannot be evidenced, leave it unchecked and return BLOCKED with that as the question.\n",
-  );
+  const next =
+    refusals <= DONE_GATE_FIX_REFUSALS
+      ? "then return DONE again. If a row or criterion genuinely cannot be settled by you, do not return DONE: return BLOCKED with that as the question."
+      : `You have been refused ${refusals} times. Do NOT return DONE again — it will be refused every time while the record fails. ` +
+        "Return BLOCKED now, with the failing rules above as the question (or ESCALATE if the fix is beyond you); the run's arbiter or the orchestrator takes it from there.";
+  process.stderr.write(`DONE-GATE (refusal ${refusals}): ${id} is not DONE — ${why}\n${next}\n`);
   process.exit(2);
+}
+
+function doneGate(input, projectDir) {
+  if (input.agent_type !== "sprint-executor") return;
+  const out = input.tool_input ?? {};
+  if (out.status !== "DONE") return;
+  if (!existsSync(join(projectDir, "scripts/sprint/claims.mjs"))) return;
+  if (typeof out.worktree !== "string" || !out.worktree) refuseDone(out.sprint ?? "this sprint", "the structured output has no `worktree` path.", input, projectDir);
+  const wt = out.worktree;
+  const id = typeof out.sprint === "string" && /^S-\d+$/.test(out.sprint) ? out.sprint : (basename(norm(wt)).match(/^S-\d+/) ?? [])[0];
+  if (!id) refuseDone("this sprint", "the structured output has no S-NNN `sprint` id.", input, projectDir);
+  const files = sprintFilesIn(join(wt, "docs/sprints/in-progress"), id);
+  // A record the gate cannot find is not a record it can wave through.
+  if (files.length !== 1) refuseDone(id, `found ${files.length} files matching ${join(wt, "docs/sprints/in-progress", `${id}-*.md`)} — report the worktree you actually worked in, with exactly one sprint file.`, input, projectDir);
+
+  const awaiting = out.stage === "execute";
+  const problems = [];
+  let report = null;
+  try {
+    const stdout = execFileSync("node", [join(projectDir, "scripts/sprint/close-check.mjs"), files[0], "--json", ...(awaiting ? ["--awaiting-doc-sync"] : [])], { encoding: "utf8", timeout: 15_000, stdio: ["ignore", "pipe", "pipe"] });
+    report = JSON.parse(stdout);
+  } catch (e) {
+    if (e.status === 5) {
+      try {
+        report = JSON.parse(String(e.stdout ?? ""));
+      } catch {
+        report = null;
+      }
+      if (!report) problems.push("close-check failed and its report could not be read — run it yourself and fix what it lists.");
+    } else if (e.status === 1) problems.push(`close-check cannot read the record: ${String(e.stderr ?? "").trim().slice(0, 300)}`);
+    else return; // the lint itself broke (timeout, crash) — not the executor's problem; land's lint still runs
+  }
+  for (const f of report?.failures ?? []) if (!DONE_GATE_NOT_HELD.has(f.rule)) problems.push(`FAIL ${f.rule} L${f.line}: ${f.text}`);
+  try {
+    const dirty = execFileSync("git", ["-C", wt, "status", "--porcelain", "--untracked-files=no"], { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] }).trim();
+    if (dirty) problems.push(`uncommitted changes in the worktree:\n${dirty.split("\n").slice(0, 10).join("\n")}`);
+  } catch {
+    /* not a git worktree we can read — skip this half */
+  }
+  if (problems.length === 0) return;
+  refuseDone(
+    id,
+    `its record would be refused at land${awaiting ? " (linted with --awaiting-doc-sync: the doc-sync rows may stay unchecked until the run hands you their outcomes)" : ""}:\n` +
+      `${problems.slice(0, 15).join("\n")}\n` +
+      `Fix the Completion Log in ${files[0]} per docs/sprints/SPRINT_TEMPLATE.md, commit (\`${id}: completion log\`),`,
+    input,
+    projectDir,
+  );
 }
 
 // ---------------------------------------------------------------- main

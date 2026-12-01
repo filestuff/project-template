@@ -59,7 +59,8 @@ full) copy `full-overlay/` over it, replace every `{{PLACEHOLDER}}` (see
    planner, an independent cold-read of its brief, and arbiter rulings on open questions.
    Then every sprint gets its **own workflow run** in its own git worktree: an executor on
    the model its `tier:` routes to; an arbiter for decisions the executor may not make; a
-   stronger executor if it escalates; an independent review (three focused lenses when the
+   stronger executor if it escalates; a doc-sync pass whose outcomes the executor records
+   in the sprint file; an independent review (three focused lenses when the
    sprint is high-risk) whose findings are verified before anyone acts on them; and a
    bounded fix loop. Runs report back one by one, so finished sprints **land in batches —
    one merge, one gate run — while the rest still execute**, and each landing admits the

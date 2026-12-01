@@ -390,13 +390,22 @@ Then fill the **Completion Log** in the worktree's copy of the sprint file (SPRI
 frontmatter `summary:` (≤200 chars, quoted — the sprint's Done-ledger row), `### Review`,
 `### Deviations from brief`, `### Deferred`, `### Learnings` (`— none` is valid for each),
 and annotate the
-`### Close checklist` rows you can answer now; `Docs synced` / `New docs` / `ADR check` /
-`Deployed` are finalized on `main` at Step 5. If the file predates the structured log (no
-`### ` subsections), append them from SPRINT_TEMPLATE first. Commit
-`S-NNN: completion log`. Lint it before preparing:
-`node <repo-root>/scripts/sprint/close-check.mjs <worktree>/docs/sprints/in-progress/S-NNN-*.md`
-— `land` runs the same check and refuses (exit 5) on an incomplete record. Do not proceed to
-doc sync until every remaining criterion has an Evidence line or a descope annotation.
+`### Close checklist` rows you can answer now. `Docs synced` / `New docs registered` /
+`ADR check` stay **unchecked** until Steps 2–3 give their real outcomes; `Deployed` is
+finalized on `main` at Step 5. If the file predates the structured log (no `### `
+subsections), append them from SPRINT_TEMPLATE first. Commit `S-NNN: completion log`. Lint
+it now with the doc-sync rows still open:
+`node <repo-root>/scripts/sprint/close-check.mjs <worktree>/docs/sprints/in-progress/S-NNN-*.md --awaiting-doc-sync`
+Do not proceed to doc sync until every remaining criterion has an Evidence line or a
+descope annotation.
+
+**The doc-sync rows carry real outcomes, ticked by whoever does the sprint's work — never
+`pending`, never left for `main`.** Steps 2–3 run on the sprint branch before Step 4 and
+tick the three rows; then lint again **without** the flag — `land` runs that full check and
+refuses (exit 5) on an incomplete record, and close-check fails any row annotated
+`pending` / `awaiting` / `tbd` (`checklist-pending`). (Wave/train sprints: the run's
+Doc-sync phase does Steps 2–3 and hands the executor the outcomes to tick —
+ORCHESTRATION.md Step 4.)
 
 ### Step 2: Doc Sync
 
@@ -410,15 +419,18 @@ Apply Claude-readability rules: full paths for every file/service/table mentione
 links between docs; add `<!-- last-verified: YYYY-MM-DD by S-NNN -->` to updated sections.
 
 **If the sprint created a new doc, register it**: add a `DOC_HEALTH.md` row and a tag→doc
-row in Phase 1 Step 5 — that's the `New docs registered` Close checklist row.
+row in Phase 1 Step 5 — that's the `New docs registered` Close checklist row (the
+DOC_HEALTH row itself is written on `main` at Step 5; the row names it now).
 
-Commit: `docs: sync documentation after S-NNN`.
+Tick `Docs synced — <docs updated | none: reason>` and `New docs registered — <row(s) | none:
+no new docs>` in the sprint file. Commit: `docs: sync documentation after S-NNN`.
 
 ### Step 3: ADR Check (mandatory)
 
 Run `/adr check` over this sprint's commit range. If the sprint introduced a significant
 architectural decision not in an existing ADR, draft one (`/adr create`). Record the outcome
-on the Close checklist's `ADR check` row either way (`— ADR-NNN` or `— none: reason`).
+on the Close checklist's `ADR check` row either way (`— ADR-NNN` or `— none: reason`), and
+tick it. Then run the full lint (no `--awaiting-doc-sync`) and fix until exit 0.
 
 ### Step 3.5: Risk-Tiered Review (solo sprints only)
 
@@ -529,14 +541,18 @@ the sprint branch.
      generated; to change one, edit the sprint file's `summary:` (`finish` re-runs regen).
    - `docs/sprints/ROADMAP.md`: narrative (Status paragraph, newly-unblocked sprints from
      this sprint's `blocks`, the ONE `_Last updated_` line — overwritten, never stacked).
-   - The landed `docs/sprints/done/<bucket>/S-NNN-*.md`: finalize the Close checklist rows that only
-     `main` can answer — `Docs synced`, `New docs registered`, `ADR check` (from Steps 2–3
-     or the doc-sync agent's return) — and, when the deploy gate decides, `Deployed`.
+   - The landed `docs/sprints/done/<bucket>/S-NNN-*.md`: only `Deployed`, when the deploy
+     gate decides. `Docs synced` / `New docs registered` / `ADR check` were ticked on the
+     branch (Steps 2–3, or the run's Doc-sync phase) — never re-tick them here.
      Prepend any `plan`-class `### Learnings` line to `docs/sprints/PLANNING_LEARNINGS.md`.
+   - Any other edit this pause needs (README.md, AGENTS.md, an ADR): make it here too —
+     `finish` commits every tracked edit in the primary checkout and every file created
+     since `land`, attributed to the sprint and named in the commit body.
 3. `merge-sprint.sh finish S-NNN-kebab-name` — verifies the moved file kept
    `status: done` (commit hooks that stash unstaged changes can silently drop edits made
    around a `git mv`), guards against `" 2."` macOS sync-duplicate files, commits
-   `sprint: complete S-NNN — [name]` with explicit paths `--no-verify`, and releases
+   `sprint: complete S-NNN — [name]` `--no-verify` — the lifecycle files plus every tracked
+   edit and every file created since `land` (listed in the commit body), and releases
    the lock. **`finish` never pushes, in any mode** (`--no-push` is accepted as a no-op) —
    the code-bearing push is settled after the lock is released, behind the deploy gate, by
    `push-main.sh --expect <ids>` only. Other ledger-only lifecycle

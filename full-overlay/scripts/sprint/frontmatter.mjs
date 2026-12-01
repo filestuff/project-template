@@ -7,12 +7,14 @@
 // CLI:
 //   frontmatter.mjs get <file> <field>            # prints JSON value (null if absent)
 //   frontmatter.mjs set <file> <field> <value>    # value parsed as JSON, else raw string
+//   frontmatter.mjs --self-test                   # list-parsing cases on a scratch file
 //
 // Importable: parseFrontmatter, setField, readSprintFile, allSprints, shortLabel
 // (where sprint files live, and repoRoot, is scripts/sprint/paths.mjs's job)
 
-import { readFileSync, writeFileSync, realpathSync } from "node:fs";
-import { basename } from "node:path";
+import { readFileSync, writeFileSync, realpathSync, mkdtempSync, rmSync } from "node:fs";
+import { basename, join } from "node:path";
+import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { listSprintFiles } from "./paths.mjs";
 
@@ -42,6 +44,39 @@ function parseQuoted(raw) {
   return null;
 }
 
+// One list item, block (`  - "a/b.py"`) or flow (`["a/b.py", c]`): quoted → its content,
+// bare → comment-stripped. Both list styles go through here, so a quoted entry never keeps
+// its quotes (a kept quote made every claims check compare paths that cannot match).
+function parseItem(raw) {
+  const q = parseQuoted(raw);
+  return q ? q.value : stripComment(raw.trim());
+}
+
+// Split a flow list's inner text on commas outside quotes.
+function splitFlow(inner) {
+  const out = [];
+  let cur = "";
+  let quote = null;
+  for (let i = 0; i < inner.length; i++) {
+    const c = inner[i];
+    if (quote) {
+      if (c === "\\" && quote === '"' && i + 1 < inner.length) cur += c + inner[++i];
+      else {
+        if (c === quote) quote = null;
+        cur += c;
+      }
+    } else if (c === '"' || c === "'") {
+      quote = c;
+      cur += c;
+    } else if (c === ",") {
+      out.push(cur);
+      cur = "";
+    } else cur += c;
+  }
+  out.push(cur);
+  return out;
+}
+
 function parseScalar(raw) {
   const q = parseQuoted(raw);
   if (q) return q.value;
@@ -50,7 +85,7 @@ function parseScalar(raw) {
   if (v.startsWith("[")) {
     const inner = v.replace(/^\[/, "").replace(/\]$/, "").trim();
     if (inner === "") return [];
-    return inner.split(",").map((s) => stripComment(s.trim()));
+    return splitFlow(inner).map(parseItem);
   }
   if (/^-?\d+$/.test(v)) return Number(v);
   return v.replace(/^"(.*)"$/, "$1").replace(/^'(.*)'$/, "$1");
@@ -77,7 +112,7 @@ export function parseFrontmatter(text) {
       const items = [];
       let j = i + 1;
       while (j < lines.length && /^\s+-\s/.test(lines[j])) {
-        items.push(stripComment(lines[j].replace(/^\s+-\s+/, "")));
+        items.push(parseItem(lines[j].replace(/^\s+-\s+/, "")));
         j++;
       }
       fields[key] = items.length > 0 ? items : null;
@@ -143,9 +178,63 @@ export function shortLabel(s) {
     .replace(/-/g, " ");
 }
 
+// Quoted list items (block or flow, either quote style) must come back unquoted — the
+// claims checks compare these strings with real paths. Runs on a scratch file only.
+function selfTest() {
+  const dir = mkdtempSync(join(tmpdir(), "frontmatter-selftest-"));
+  const fail = (msg) => {
+    rmSync(dir, { recursive: true, force: true });
+    console.error(`FAIL: ${msg}`);
+    process.exit(1);
+  };
+  try {
+    const file = join(dir, "S-999-scratch.md");
+    writeFileSync(
+      file,
+      [
+        "---",
+        "sprint: S-999",
+        'summary: "Fixed it (TODOS #12)"',
+        "touches:",
+        '  - "score/scorer.py"',
+        "  - 'tests/test_scorer.py'",
+        "  - schema   # a token",
+        '  - "docs/a, b.md"',
+        'flow: ["score/x.py", \'y/z.py\', bare, "c,d"]  # trailing comment',
+        "depends_on: [S-001, S-002]",
+        "empty: []",
+        "---",
+        "",
+        "# S-999: scratch",
+        "",
+      ].join("\n"),
+    );
+    const eq = (field, want) => {
+      const got = parseFrontmatter(readFileSync(file, "utf8")).fields[field];
+      if (JSON.stringify(got) !== JSON.stringify(want)) fail(`${field}: got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`);
+    };
+    eq("touches", ["score/scorer.py", "tests/test_scorer.py", "schema", "docs/a, b.md"]);
+    eq("flow", ["score/x.py", "y/z.py", "bare", "c,d"]);
+    eq("depends_on", ["S-001", "S-002"]);
+    eq("empty", []);
+    eq("summary", "Fixed it (TODOS #12)");
+    // Round trip: set rewrites the block list unquoted, and it reads back the same.
+    setField(file, "touches", ["score/scorer.py", "migrations/**"]);
+    eq("touches", ["score/scorer.py", "migrations/**"]);
+    if (/"score\/scorer\.py"/.test(readFileSync(file, "utf8"))) fail("set wrote a quoted touches entry");
+    eq("summary", "Fixed it (TODOS #12)");
+  } catch (e) {
+    fail(e.message);
+  }
+  rmSync(dir, { recursive: true, force: true });
+  console.log("self-test OK");
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const [, , cmd, file, field, rawValue] = process.argv;
-  if (cmd === "get") {
+  if (cmd === "--self-test") {
+    selfTest();
+  } else if (cmd === "get") {
     const { fields } = parseFrontmatter(readFileSync(file, "utf8"));
     console.log(JSON.stringify(fields[field] ?? null));
   } else if (cmd === "set") {

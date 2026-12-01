@@ -96,15 +96,21 @@ child (see Children).
      duty 6), `### Deviations from brief`, `### Deferred`
      (TODOS #s), `### Learnings` (`- YYYY-MM-DD S-NNN <plan|test|review|design|exec>: <what
      happened> → rule: <one line>`; `— none` is valid for any section), and the
-     `### Close checklist` rows you own — `Gate green — <literal last line of gate.sh>`;
-     annotate honestly the rows only `main` can settle: `Docs synced — pending: doc-sync
-     agent at land`, `New docs registered — pending: doc-sync agent at land`,
-     `ADR check — pending: doc-sync agent at land`, `Deployed — n/a: settles at the wave's
-     P3 push`. Leave `### Commits` as `_(stamped at land)_`. If the file predates the
+     `### Close checklist` rows you own — `Gate green — <literal last line of gate.sh>`,
+     `Deferred work logged`, `Deployed — n/a: settles at the wave's P3 push`. Leave
+     `Docs synced` / `New docs registered` / `ADR check` **unchecked** in the execute
+     stage: the run's doc-sync pass comes after you, and you are dispatched again
+     (`stage: "close"`) with its doc edits and annotations — apply the edits on your
+     branch, then tick those three rows with the real outcome. Never annotate a row
+     `pending` (close-check refuses it), and never leave a row for the orchestrator to
+     tick. Leave `### Commits` as `_(stamped at land)_`. If the file predates the
      structured log (no `### ` subsections), append them from
      `docs/sprints/SPRINT_TEMPLATE.md` first. Then run
-     `node <repo-root>/scripts/sprint/close-check.mjs <that file>` and fix until exit 0
-     (`land` refuses an incomplete record). Commit `S-NNN: completion log`.
+     `node <repo-root>/scripts/sprint/close-check.mjs <that file> --awaiting-doc-sync`
+     (execute stage) — or with no flag (close and fix stages) — and fix until exit 0;
+     the DONE gate runs the same lint and refuses DONE, every time, while it fails.
+     Commit `S-NNN: completion log`. Echo your prompt's stage in the structured
+     output's `stage` field.
    - **7b — the pointer.** Write ≤20 lines to
      `<repo-root>/.claude/sprint-orchestration/W-<id>/S-NNN-report.md`: the sprint-file
      path, the deliverable commits, the **literal tail of the gate/test output** (the

@@ -30,7 +30,7 @@
 // (see ledger-push.sh) · 1 error.
 // `ready`: 0 always for a readable repo (nothing ready is not an error) · 1 usage error.
 // `covers`: 0 every path is claimed · 2 some are not (listed) · 3 a named sprint has no
-// touches at all, so nothing can be verified.
+// touches at all, so nothing can be verified · 4 a claim is malformed or an unknown token.
 
 import { join, dirname, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -59,7 +59,16 @@ const rootPathExists = (claim) => {
 // A claim expands to one or more patterns: {kind: "exact"|"prefix", value}.
 // Throws (never process.exit) on an unknown bare token: computeWaves/claimsOverlap
 // are imported by regen.mjs, which must be able to report the failure itself.
+// A claim is a bare repo-relative string. A quote, bracket, comma or surrounding space is
+// YAML syntax that leaked through a parser — such a claim matches no real path, so every
+// check against it would pass vacuously. Refuse it loudly instead.
+const MALFORMED_CLAIM = /["'`,[\]]|^\s|\s$|^$/;
 function expand(claim) {
+  if (typeof claim !== "string" || MALFORMED_CLAIM.test(claim))
+    throw new Error(
+      `malformed claim ${JSON.stringify(claim)} — a claim is a bare path, \`dir/**\` prefix or token; ` +
+        "quotes, brackets, commas or surrounding spaces mean the touches: list was mis-written (or mis-parsed).",
+    );
   let sources;
   if (TOKENS && Object.hasOwn(TOKENS, claim)) sources = TOKENS[claim];
   else if (BARE_TOKEN_SHAPE.test(claim) && !rootPathExists(claim)) throw unknownToken(claim);
@@ -451,6 +460,12 @@ if (cmd === "check") {
   if (unclaimed.length) {
     console.log(`NO-CLAIMS: ${unclaimed.join(", ")} — no touches: to check against`);
     process.exit(3);
+  }
+  try {
+    for (const c of claims) expand(c); // a malformed/unknown claim would cover nothing — refuse
+  } catch (err) {
+    console.log(`BAD-CLAIMS: ${err.message ?? String(err)}`);
+    process.exit(4);
   }
   const paths = readFileSync(0, "utf8").split("\n").map((l) => l.trim()).filter(Boolean);
   const outside = paths.filter((p) => !pathCovered(p, claims));

@@ -4,7 +4,14 @@
 // evidence, outcome, review and learnings PROTOCOL Phase 3 demands. Zero-dep and
 // self-contained on purpose: it ships in the lite tier, which has no frontmatter.mjs.
 //
-//   close-check.mjs <sprint-file> [--json]
+//   close-check.mjs <sprint-file> [--json] [--awaiting-doc-sync]
+//
+// --awaiting-doc-sync: the record as it stands BEFORE the doc-sync pass — every rule
+// applies except that the three doc-sync rows (`Docs synced`, `New docs registered`,
+// `ADR check`) may still be UNCHECKED. It is the executor's first DONE in a wave/train run
+// (sprint-flow.js runs doc-sync next and hands the outcomes back to the executor to tick)
+// and Phase 3 Step 1 of a solo close. Without the flag the rows must carry real outcomes:
+// `land`, the orchestrator and the final DONE always lint without it.
 //
 // Exit 0 = record complete (or legacy file — see below) · 5 = record incomplete
 // (failures listed) · 1 = usage / unreadable / no frontmatter.
@@ -30,6 +37,8 @@
 //   section-empty          Review / Deviations / Deferred / Learnings has no content (`— none` counts)
 //   checklist-unannotated  a Close checklist row is unchecked, lacks ` — <annotation>`,
 //                          or its annotation is vacuous (`done`, `ok`, `<placeholder>`, `n/a` without `: reason`)
+//   checklist-pending      a checked row's annotation defers its outcome (`pending…`, `awaiting…`,
+//                          `tbd`, `todo`) — a row carries its real outcome, ticked by the executor
 // Legacy: a `## Completion Log` with no `### ` subsections (pre-1.10.0 file) → one
 // `legacy-log` WARNING, exit 0 — old files are history, not lint failures.
 
@@ -37,9 +46,10 @@ import { readFileSync } from "node:fs";
 
 const args = process.argv.slice(2);
 const json = args.includes("--json");
+const awaitingDocSync = args.includes("--awaiting-doc-sync");
 const file = args.find((a) => !a.startsWith("--"));
 if (!file) {
-  console.error("usage: close-check.mjs <sprint-file> [--json]");
+  console.error("usage: close-check.mjs <sprint-file> [--json] [--awaiting-doc-sync]");
   process.exit(1);
 }
 let text;
@@ -144,7 +154,9 @@ const criterionFinding = (rule, i) =>
   legacy ? warnings.push(`${rule} L${L(i)}: ${lines[i].trim().slice(0, 120)} (legacy file — not enforced)`) : fail(rule, i);
 
 // --- acceptance criteria ------------------------------------------------------
-const counts = { automated: 0, automated_evidenced: 0, descoped: 0, manual: 0, manual_confirmed: 0, checklist: 0, checklist_annotated: 0 };
+const counts = { automated: 0, automated_evidenced: 0, descoped: 0, manual: 0, manual_confirmed: 0, checklist: 0, checklist_annotated: 0, checklist_awaiting: 0 };
+// The rows only the doc-sync pass can answer (PROTOCOL Phase 3 Steps 2–3).
+const DOC_SYNC_ROW = /^(Docs synced|New docs registered|ADR check)\b/i;
 // One grammar for both criterion regions: a numbered deliverable (or a section start) resets
 // the mode; `- Automated` / `- Manual` set it; an unclassified box counts as Automated.
 const scanCriteria = ([a, b]) => {
@@ -247,7 +259,10 @@ if (logStart === -1) {
         const ann = parts.length > 1 ? parts.slice(1).join(" — ").trim() : "";
         const vacuous = /^(done|yes|ok|✓|✔|complete|completed|n\/a|descoped|none)\.?$/i.test(ann);
         const bareNa = /^(n\/a|descoped)\b/i.test(ann) && !/^(n\/a|descoped):\s+\S/i.test(ann);
-        if (m[1] === " ") fail("checklist-unannotated", i, `${lines[i].trim()}  ← unchecked`);
+        const deferred = /^(pending|awaiting|tbd|todo|to do)\b/i.test(ann);
+        if (m[1] === " " && awaitingDocSync && DOC_SYNC_ROW.test(parts[0].trim())) counts.checklist_awaiting++;
+        else if (m[1] === " ") fail("checklist-unannotated", i, `${lines[i].trim()}  ← unchecked`);
+        else if (deferred) fail("checklist-pending", i, `${lines[i].trim()}  ← deferred, not an outcome — tick it with the real result (doc-sync rows: from the doc-sync return)`);
         else if (!ann) fail("checklist-unannotated", i, `${lines[i].trim()}  ← no \` — <annotation>\``);
         else if (ann.startsWith("<") || vacuous || bareNa) fail("checklist-unannotated", i, `${lines[i].trim()}  ← vacuous annotation`);
         else counts.checklist_annotated++;
@@ -261,12 +276,13 @@ const pick = (t) => (sections[t]?.content ?? []).map((i) => lines[i].trim()).fil
 const summary =
   `SUMMARY ${sprint} automated=${counts.automated_evidenced}/${counts.automated} descoped=${counts.descoped} ` +
   `manual=${counts.manual_confirmed}/${counts.manual} checklist=${counts.checklist_annotated}/${counts.checklist} ` +
+  (awaitingDocSync ? `awaiting-doc-sync=${counts.checklist_awaiting} ` : "") +
   `sections=${legacy ? "legacy" : REQUIRED.every((t) => sections[t]) ? "ok" : `missing:${REQUIRED.filter((t) => !sections[t]).join(",")}`}`;
 const ok = failures.length === 0;
 
 if (json) {
   console.log(JSON.stringify({
-    sprint, status, ok, legacy, failures, warnings, counts, summary,
+    sprint, status, ok, legacy, awaiting_doc_sync: awaitingDocSync, failures, warnings, counts, summary,
     review: pick("Review"), deviations: pick("Deviations from brief"), deferred: pick("Deferred"), learnings: pick("Learnings"),
   }, null, 2));
 } else {

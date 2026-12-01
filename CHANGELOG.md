@@ -4,6 +4,60 @@ All notable changes to the project-template payload. Downstream repos read these
 entries during `/template-upgrade` — write every bullet for the person running a
 repo that installed this template, not for template maintainers.
 
+## [1.20.0] - 2026-12-01
+
+**Four gaps in the sprint tooling that let a check pass without checking.** One
+downstream repo's two waves on 2026-12-01 hit all four: a sprint whose claims never
+matched any file, three sprints re-run because their Close checklist could only say
+"pending", an executor DONE let through while its record still failed, and README edits
+from a land pause left uncommitted.
+
+- **Quoted `touches:` entries now work.** `frontmatter.mjs` kept the quotes on quoted
+  list items, in block lists (`  - "src/a.ts"`) and flow lists (`["src/a.ts"]`) alike,
+  so the claim was `"src/a.ts"` with the quotes, matched no real path, and `claims.mjs
+  check`, `start.sh` and `reserve-wave.sh` passed without comparing anything. Only
+  `merge-sprint.sh land` caught it. Quoted items now read as the bare path. A claim that
+  still holds a quote, bracket, comma or stray space is refused everywhere
+  (`claims.mjs` exits 2; `covers` exits 4 and `land` exits 6). `plan-check.mjs` adds
+  `touches-malformed` and `touches-unresolved`: it fails a bare name that is neither a
+  token nor a root path, and warns about a path under a top-level folder that does not
+  exist. Both rules are full tier only.
+- **Doc-sync runs inside the sprint's run, and the executor ticks its rows.** In a
+  wave, the `doc-sync` agent used to run only at land, after the executor's DONE gate had
+  already demanded the `Docs synced` / `New docs registered` / `ADR check` rows. So
+  executors wrote "pending", or looped through the arbiter. `sprint-flow.js` now runs
+  execute → doc-sync → a second executor dispatch (the **close** stage) → review. In the
+  close stage the executor makes the doc edits on its branch (NEEDS_CLAIM for a doc
+  outside its `touches:`), drafts an ADR if one is needed, and ticks the three rows with
+  the real outcomes. The executor's status schema gains a required `stage`
+  (`execute | close | fix`). The run returns `doc_sync`, and you draft the main-owned docs
+  from it. You no longer tick these rows at land.
+- **`close-check.mjs --awaiting-doc-sync`** (both tiers) lints a record before its
+  doc-sync pass: every rule applies, except that those three rows may still be
+  unchecked. Without the flag, close-check now fails any row annotated `pending`,
+  `awaiting`, `tbd` or `todo` (`checklist-pending`). A row carries its real outcome.
+- **The executor DONE gate holds.** `guard.mjs` refused a failing DONE three times and
+  then let it through. That bound existed because Manual criteria always fail
+  close-check until you confirm them at close. Now a failing DONE is refused every time,
+  and after three refusals the reason tells the executor to return BLOCKED.
+  `manual-unconfirmed` is the one failure it lets pass, and `land` still enforces it. A
+  DONE with no worktree, or whose sprint file cannot be found, is refused instead of
+  ignored. The execute stage's DONE is linted with `--awaiting-doc-sync`.
+- **`merge-sprint.sh finish` commits every edit you made at the land pause.** It staged
+  only `docs/`, so README.md, AGENTS.md or a new ADR edited during the pause stayed
+  uncommitted and blocked the next `prepare`. `land` now snapshots the untracked files,
+  and `finish` commits every tracked edit in the primary checkout plus any file created
+  since. This is safe because `prepare` found the checkout clean and the lock has been
+  held since. The paths outside the ledger are listed in the completion commit's body.
+- PROTOCOL (Phase 3 Steps 1–5, both tiers), ORCHESTRATION (Inside a run, Step 5, train
+  T5/T6), the `sprint-executor` and `doc-sync` agents and `/sprint done` describe the new
+  order.
+
+**What to change:** nothing by hand. If a sprint is in flight when you upgrade, and its
+Close rows say "pending", tick them with the real outcome before `land` (close-check now
+refuses them). If you have a sprint-flow run in progress, let it finish on the old
+script. A re-launched run uses the new phases.
+
 ## [1.19.0] - 2026-11-28
 
 **The sprint ledger now scales to thousands of sprints.** In a repo with about 1,400

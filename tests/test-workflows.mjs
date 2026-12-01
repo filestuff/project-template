@@ -296,21 +296,65 @@ for (const rel of scripts) {
     const labels = (r) => r.calls.map((x) => x.label);
     const kind = (o) => o.label.split(":")[0];
     // script: a function per call kind; exec results consumed in order
+    // The Doc-sync phase (doc-sync agent + the executor's close stage) runs on every path that
+    // reaches review; unless a test scripts them, they answer "nothing to sync" and DONE.
+    const SYNC = { docs_synced: "none: no doc references the change", new_docs_registered: "none: no new docs", adr_check: "none: no new decision", doc_edits: [], adr_needed: "no", evidence: "ok" };
+    const STAGE = { exec: "execute", close: "close", fix: "fix" };
     const play = (script) => {
       const n = {};
+      const all = { "doc-sync": SYNC, close: st("DONE"), ...script };
       return (o) => {
         const k = kind(o);
         n[k] = (n[k] ?? 0) + 1;
-        const h = script[k];
+        const h = all[k];
         if (h === undefined) throw new Error(`unexpected agent call ${o.label}`);
-        return typeof h === "function" ? h(o, n[k]) : Array.isArray(h) ? h[Math.min(n[k], h.length) - 1] : h;
+        const v = typeof h === "function" ? h(o, n[k]) : Array.isArray(h) ? h[Math.min(n[k], h.length) - 1] : h;
+        // an executor echoes the stage its prompt names (the schema requires it)
+        return v && STAGE[k] && v.status && v.stage === undefined ? { ...v, stage: STAGE[k] } : v;
       };
+    };
+    // The exec / review / fix assertions below index r.calls; the Doc-sync phase's two calls
+    // are kept in r.allCalls and asserted on their own (test 0).
+    const runSF = async (...a) => {
+      const r = await run(...a);
+      r.allCalls = r.calls;
+      r.calls = r.calls.filter((x) => !/^(doc-sync|close):/.test(x.label));
+      return r;
     };
     const BLOCKED = st("BLOCKED", { question: { question: "which cache?", context: "src/a.ts:1", options: ["lru", "ttl"], default: "lru" } });
     const taste = { class: "taste", decision: "use lru", principle: "ladder rung 2", rejected: "ttl", undo: "swap the import", needs: "none", needs_detail: "", record: "- 2026-11-12 (wave, taste, arbiter): use lru — principle: ladder rung 2 — rejected: ttl — undo: swap the import" };
 
+    // 0. Doc-sync runs inside the run: after execute, before review; the executor ticks the rows.
+    {
+      const SYNC2 = { ...SYNC, docs_synced: "README.md (deploy section)", doc_edits: [{ path: "README.md", change: "add the watchdog row" }], adr_needed: "a new queue boundary", evidence: "gap: c2 — cites a missing test" };
+      const r0 = await runSF(c, A(), play({ exec: st("DONE"), "doc-sync": SYNC2, review: clean }));
+      eq(r0.allCalls.map((x) => x.label), ["exec:S-001", "doc-sync:S-001", "close:S-001", "review:S-001:review"], "sprint-flow: execute → doc-sync → close → review");
+      eq(r0.result?.status, "READY_TO_LAND", "sprint-flow: a run with a doc-sync pass still lands");
+      eq(r0.result?.doc_sync, SYNC2, "sprint-flow: the doc-sync return is handed back for the semantic docs");
+      const [ex, ds, cl] = r0.allCalls;
+      check(/stage: "execute"/.test(ex.prompt) && /--awaiting-doc-sync/.test(ex.prompt) && /UNCHECKED/.test(ex.prompt), "sprint-flow: the execute stage leaves the doc-sync rows open");
+      eq([ds.agentType, ds.model, ds.effort], ["doc-sync", "sonnet", "low"], "sprint-flow: doc-sync runs on its routed model");
+      check(ds.prompt.includes('diff main...HEAD'), "sprint-flow: doc-sync is handed the branch diff");
+      check(/stage: "close"/.test(cl.prompt) && cl.prompt.includes("README.md: add the watchdog row") && cl.prompt.includes("[x] Docs synced — README.md (deploy section)") && /a new queue boundary/.test(cl.prompt) && /gap: c2/.test(cl.prompt), "sprint-flow: the close stage gets the edits, ADR, evidence gap and annotations");
+      check(/never "pending"/.test(cl.prompt) && /IS a finding/.test(r0.allCalls[3].prompt) && !/pending by design/.test(r0.allCalls[3].prompt), "sprint-flow: rows are never ticked pending, and reviewers flag a pending row");
+      check(c.src.includes("required: ['status', 'stage',"), "sprint-flow: the executor's status schema requires the stage");
+      // doc-sync died → parked, never reviewed
+      let r1 = await runSF(c, A(), play({ exec: st("DONE"), "doc-sync": null }));
+      eq([r1.result?.status, r1.allCalls.some((x) => x.agentType === "reviewer")], ["PARKED", false], "sprint-flow: a dead doc-sync parks the run before review");
+      // a doc outside touches during close → NEEDS_CLAIM
+      r1 = await runSF(c, A(), play({ exec: st("DONE"), close: st("NEEDS_CLAIM", { needs_claim_paths: ["README.md"] }) }));
+      eq([r1.result?.status, r1.result?.needs_claim_paths], ["NEEDS_CLAIM", ["README.md"]], "sprint-flow: the close stage can return NEEDS_CLAIM");
+      // a close-stage DONE that claims another stage was linted leniently → not trusted
+      r1 = await runSF(c, A(), play({ exec: st("DONE"), close: st("DONE", { stage: "execute" }) }));
+      eq([r1.result?.status, r1.allCalls.some((x) => x.agentType === "reviewer")], ["PARKED", false], "sprint-flow: a stage mismatch parks the run");
+      // BLOCKED in the close stage goes to the arbiter and continues the close stage
+      r1 = await runSF(c, A(), play({ exec: st("DONE"), close: [BLOCKED, st("DONE")], arbiter: taste, review: clean }));
+      eq(r1.allCalls.map((x) => x.label), ["exec:S-001", "doc-sync:S-001", "close:S-001", "arbiter:S-001", "close:S-001", "review:S-001:review"], "sprint-flow: a blocked close stage is arbitrated");
+      check(/Close stage/.test(r1.allCalls[4].prompt) && /ANSWER: use lru/.test(r1.allCalls[4].prompt), "sprint-flow: the continued close stage keeps its task and the answer");
+    }
+
     // 1. happy path, low risk
-    let r = await run(c, A(), play({ exec: st("DONE"), review: clean }));
+    let r = await runSF(c, A(), play({ exec: st("DONE"), review: clean }));
     eq(labels(r), ["exec:S-001", "review:S-001:review"], "sprint-flow: low-risk happy path is one executor and one reviewer");
     eq([r.result?.status, r.result?.tier, r.result?.tier_assigned, r.result?.review.counts.raised], ["READY_TO_LAND", "standard", "standard", 0], "sprint-flow: clean review → READY_TO_LAND");
     eq(r.result?.outcome, "assigned=standard final=standard runs=1 escalations=0 arbiter=0 fix_rounds=0 findings=0/0", "sprint-flow: the outcome line for a clean run");
@@ -320,106 +364,106 @@ for (const rel of scripts) {
     check(r.calls.every((x) => x.hasSchema), "sprint-flow: every agent call is schema-validated");
 
     // 2. tier: complex starts on the stronger executor
-    r = await run(c, A({}, { tier: "complex" }), play({ exec: st("DONE"), review: clean }));
+    r = await runSF(c, A({}, { tier: "complex" }), play({ exec: st("DONE"), review: clean }));
     eq([r.calls[0].model, r.calls[0].effort, r.calls[1].model, r.calls[1].effort, r.result?.tier], ["opus", "high", "opus", "high", "complex"], "sprint-flow: a complex sprint starts on executor.complex and is reviewed on the complex reviewer's setting");
     // 2b. every tier fixes model AND effort for executor and reviewer
     for (const [t, ex, rv] of [["routine", ["sonnet", "medium"], ["sonnet", "high"]], ["standard", ["sonnet", "high"], ["opus", "high"]], ["complex", ["opus", "high"], ["opus", "high"]], ["critical", ["opus", "xhigh"], ["opus", "xhigh"]]]) {
-      r = await run(c, A({}, { tier: t }), play({ exec: st("DONE"), review: clean }));
+      r = await runSF(c, A({}, { tier: t }), play({ exec: st("DONE"), review: clean }));
       eq([[r.calls[0].model, r.calls[0].effort], [r.calls[1].model, r.calls[1].effort], r.result?.tier], [ex, rv, t], `sprint-flow: tier ${t} routes executor and reviewer`);
     }
     // 2c. an unknown or missing tier never starts at the bottom; an unknown HIGH tier starts at the top
-    r = await run(c, A({}, { tier: "trivial" }), play({ exec: st("DONE"), review: clean }));
+    r = await runSF(c, A({}, { tier: "trivial" }), play({ exec: st("DONE"), review: clean }));
     eq([r.result?.tier, r.calls[0].effort], ["standard", "high"], "sprint-flow: an unknown tier runs as standard, not routine");
-    r = await run(c, A({}, { tier: undefined }), play({ exec: st("DONE"), review: clean }));
+    r = await runSF(c, A({}, { tier: undefined }), play({ exec: st("DONE"), review: clean }));
     eq(r.result?.tier, "standard", "sprint-flow: a sprint with no tier runs as standard");
     const OLD_ROUTING = { roles: { executor: { standard: { model: "sonnet", effort: "high" }, complex: { model: "opus", effort: "high" } }, reviewer: { model: "opus", effort: "high" }, arbiter: { model: "opus", effort: "xhigh" } }, escalation: ["executor.standard", "executor.complex"] };
-    r = await run(c, A({ routing: OLD_ROUTING }, { tier: "critical" }), play({ exec: st("DONE"), review: clean }));
+    r = await runSF(c, A({ routing: OLD_ROUTING }, { tier: "critical" }), play({ exec: st("DONE"), review: clean }));
     eq([r.result?.tier, r.calls[0].model, r.calls[1].model, r.calls[1].effort], ["complex", "opus", "opus", "high"], "sprint-flow: with a pre-1.14 routing.json a critical sprint starts at the top of the old ladder, and the single reviewer entry still applies");
-    r = await run(c, A({ routing: OLD_ROUTING }, { tier: "routine" }), play({ exec: st("DONE"), review: clean }));
+    r = await runSF(c, A({ routing: OLD_ROUTING }, { tier: "routine" }), play({ exec: st("DONE"), review: clean }));
     eq(r.result?.tier, "standard", "sprint-flow: with a pre-1.14 routing.json a routine sprint runs as standard");
 
     // 3. BLOCKED → arbiter decides (taste) → a fresh executor continues with the answer
-    r = await run(c, A(), play({ exec: [BLOCKED, st("DONE")], arbiter: taste, review: clean }));
+    r = await runSF(c, A(), play({ exec: [BLOCKED, st("DONE")], arbiter: taste, review: clean }));
     eq(labels(r), ["exec:S-001", "arbiter:S-001", "exec:S-001", "review:S-001:review"], "sprint-flow: BLOCKED goes to the arbiter, then the executor continues");
     check(r.calls[2].prompt.includes("ANSWER: use lru") && r.calls[2].prompt.includes(taste.record) && r.calls[2].prompt.includes("You are continuing this sprint"), "sprint-flow: the continuation carries the answer, the record line, and 'read git log first'");
     eq([r.result?.status, r.result?.decisions], ["READY_TO_LAND", [taste.record]], "sprint-flow: arbiter decisions are returned for the record");
     eq([r.calls[1].agentType, r.calls[1].model, r.calls[1].effort], ["arbiter", "opus", "xhigh"], "sprint-flow: the arbiter runs on its routed model");
 
     // 4. reserved decision → parked for the user; nothing is reviewed or decided for them
-    r = await run(c, A(), play({ exec: BLOCKED, arbiter: { class: "reserved", decision: "", principle: "security posture", needs: "none", needs_detail: "", record: "", ask_user: { question: "relax auth?", stake: "exposure", options: ["no", "yes"], recommended: "no" } } }));
+    r = await runSF(c, A(), play({ exec: BLOCKED, arbiter: { class: "reserved", decision: "", principle: "security posture", needs: "none", needs_detail: "", record: "", ask_user: { question: "relax auth?", stake: "exposure", options: ["no", "yes"], recommended: "no" } } }));
     eq([r.result?.status, r.result?.question.question, r.result?.question.class, r.result?.decisions], ["PARKED", "relax auth?", "reserved", []], "sprint-flow: a reserved decision parks the sprint with the arbiter's brief");
     check(!labels(r).some((l) => l.startsWith("review")), "sprint-flow: a parked sprint is not reviewed");
 
     // 5. interactive mode → BLOCKED is the user's, no arbiter
-    r = await run(c, A({ autonomy: "interactive" }), play({ exec: BLOCKED }));
+    r = await runSF(c, A({ autonomy: "interactive" }), play({ exec: BLOCKED }));
     eq([labels(r), r.result?.status, r.result?.question.question], [["exec:S-001"], "PARKED", "which cache?"], "sprint-flow: interactive mode never auto-answers");
 
     // 6. blocked again and again → bounded
-    r = await run(c, A(), play({ exec: BLOCKED, arbiter: taste }));
+    r = await runSF(c, A(), play({ exec: BLOCKED, arbiter: taste }));
     eq([r.result?.status, labels(r).filter((l) => l.startsWith("arbiter")).length], ["PARKED", 2], "sprint-flow: at most two arbiter rounds, then parked");
 
     // 7. the arbiter's answer needs a claim → back to the orchestrator (only it may touch main)
-    r = await run(c, A(), play({ exec: BLOCKED, arbiter: { ...taste, needs: "claim", needs_detail: "src/shared.ts" } }));
+    r = await runSF(c, A(), play({ exec: BLOCKED, arbiter: { ...taste, needs: "claim", needs_detail: "src/shared.ts" } }));
     eq([r.result?.status, r.result?.needs_claim_paths, r.result?.decisions.length], ["NEEDS_CLAIM", ["src/shared.ts"], 1], "sprint-flow: a decision that needs a claim returns NEEDS_CLAIM with the decision recorded");
-    r = await run(c, A(), play({ exec: BLOCKED, arbiter: { ...taste, needs: "scope", needs_detail: "adds an endpoint" } }));
+    r = await runSF(c, A(), play({ exec: BLOCKED, arbiter: { ...taste, needs: "scope", needs_detail: "adds an endpoint" } }));
     eq([r.result?.status, r.result?.question.class], ["PARKED", "reserved"], "sprint-flow: a decision that changes scope is the user's");
 
     // 8. ESCALATE → the next routing tier continues from the branch
     const ESC = (reason) => st("ESCALATE", { escalation: { reason, tried: "two attempts at the race", state: "wip committed", next: "needs a lock redesign" } });
-    r = await run(c, A(), play({ exec: [ESC("repeated-failure"), st("DONE")], review: clean }));
+    r = await runSF(c, A(), play({ exec: [ESC("repeated-failure"), st("DONE")], review: clean }));
     eq([r.calls[0].model, r.calls[1].model, r.result?.tier, r.result?.tier_assigned, r.result?.escalations], ["sonnet", "opus", "complex", "standard", [{ from: "standard", to: "complex", reason: "repeated-failure" }]], "sprint-flow: ESCALATE re-dispatches on the next tier and records it");
     check(r.calls[1].prompt.includes("TRIED: two attempts at the race") && r.calls[1].prompt.includes("Leave the sprint file's `tier:` as the planner assigned it"), "sprint-flow: the stronger executor gets the handover and leaves the assigned tier alone");
     eq([r.calls[2].agentType, r.calls[2].model, r.calls[2].effort, r.result?.outcome], ["reviewer", "opus", "high", "assigned=standard final=complex runs=1 escalations=1 arbiter=0 fix_rounds=0 findings=0/0"], "sprint-flow: an escalated sprint is reviewed at the tier it finished on, and the outcome records both tiers");
     // a routine sprint escalates one rung at a time: routine → standard
-    r = await run(c, A({}, { tier: "routine" }), play({ exec: [ESC("beyond-capability"), st("DONE")], review: clean }));
+    r = await runSF(c, A({}, { tier: "routine" }), play({ exec: [ESC("beyond-capability"), st("DONE")], review: clean }));
     eq([r.calls[0].effort, r.calls[1].effort, r.result?.escalations[0].to], ["medium", "high", "standard"], "sprint-flow: routine escalates to standard, not straight to the top");
     check(!labels(r).some((l) => l.startsWith("arbiter")), "sprint-flow: a plain capability escalation does not consult the arbiter");
 
     // 9. escalation past the top of the ladder → parked
-    r = await run(c, A({}, { tier: "critical" }), play({ exec: ESC("beyond-capability") }));
+    r = await runSF(c, A({}, { tier: "critical" }), play({ exec: ESC("beyond-capability") }));
     eq([r.result?.status, /escalation exhausted/.test(r.result?.question.reason)], ["PARKED", true], "sprint-flow: nowhere left to escalate → parked for the user");
-    r = await run(c, A({}, { tier: "complex" }), play({ exec: [ESC("beyond-capability"), st("DONE")], review: clean }));
+    r = await runSF(c, A({}, { tier: "complex" }), play({ exec: [ESC("beyond-capability"), st("DONE")], review: clean }));
     eq([r.result?.status, r.result?.tier, r.calls[1].effort], ["READY_TO_LAND", "critical", "xhigh"], "sprint-flow: complex still has one rung above it");
 
     // 10. carve-out uncertainty → the arbiter's read first
-    r = await run(c, A(), play({ exec: [ESC("carve-out-uncertainty"), st("DONE")], arbiter: taste, review: clean }));
+    r = await runSF(c, A(), play({ exec: [ESC("carve-out-uncertainty"), st("DONE")], arbiter: taste, review: clean }));
     eq(labels(r).slice(0, 3), ["exec:S-001", "arbiter:S-001", "exec:S-001"], "sprint-flow: carve-out uncertainty is put to the arbiter before any re-dispatch");
     check(r.calls[2].prompt.includes("The arbiter has ruled"), "sprint-flow: the ruling travels with the handover");
-    r = await run(c, A(), play({ exec: ESC("carve-out-uncertainty"), arbiter: { class: "reserved", decision: "", principle: "auth", needs: "none", needs_detail: "", record: "", ask_user: { question: "allow anonymous reads?", stake: "data exposure", options: ["no", "yes"], recommended: "no" } } }));
+    r = await runSF(c, A(), play({ exec: ESC("carve-out-uncertainty"), arbiter: { class: "reserved", decision: "", principle: "auth", needs: "none", needs_detail: "", record: "", ask_user: { question: "allow anonymous reads?", stake: "data exposure", options: ["no", "yes"], recommended: "no" } } }));
     eq([r.result?.status, r.result?.question.question], ["PARKED", "allow anonymous reads?"], "sprint-flow: a reserved carve-out decision parks the sprint");
 
     // 11. NEEDS_CLAIM / PLAN_GAP go straight back
-    r = await run(c, A(), play({ exec: st("NEEDS_CLAIM", { needs_claim_paths: ["src/b.ts"] }) }));
+    r = await runSF(c, A(), play({ exec: st("NEEDS_CLAIM", { needs_claim_paths: ["src/b.ts"] }) }));
     eq([r.result?.status, r.result?.needs_claim_paths, labels(r)], ["NEEDS_CLAIM", ["src/b.ts"], ["exec:S-001"]], "sprint-flow: NEEDS_CLAIM returns to the orchestrator");
-    r = await run(c, A(), play({ exec: st("PLAN_GAP", { plan_gap: "cited file is gone" }) }));
+    r = await runSF(c, A(), play({ exec: st("PLAN_GAP", { plan_gap: "cited file is gone" }) }));
     eq([r.result?.status, r.result?.plan_gap], ["PLAN_GAP", "cited file is gone"], "sprint-flow: PLAN_GAP returns to the orchestrator");
 
     // 12. a dead executor is re-dispatched once, then reported
-    r = await run(c, A(), play({ exec: [null, st("DONE")], review: clean }));
+    r = await runSF(c, A(), play({ exec: [null, st("DONE")], review: clean }));
     eq([r.result?.status, labels(r).filter((l) => l === "exec:S-001").length], ["READY_TO_LAND", 2], "sprint-flow: one re-dispatch after a death");
     check(r.calls[1].prompt.includes("died mid-run"), "sprint-flow: the re-dispatch is told to continue from the branch");
-    r = await run(c, A(), play({ exec: null }));
+    r = await runSF(c, A(), play({ exec: null }));
     eq([r.result?.status, r.result?.sprint], ["DIED", "S-001"], "sprint-flow: two deaths → DIED (with the sprint id, not an empty object)");
 
     // 13. high risk → three independent lenses, in parallel
-    r = await run(c, A({}, { risk: "high" }), play({ exec: st("DONE"), review: clean }));
+    r = await runSF(c, A({}, { risk: "high" }), play({ exec: st("DONE"), review: clean }));
     eq(labels(r).slice(1), ["review:S-001:correctness", "review:S-001:security", "review:S-001:tests"], "sprint-flow: a high-risk sprint gets three review lenses");
     check(/correctness, security, tests/.test(r.result?.review_record[0]) && /high-risk deep pass/.test(r.result.review_record[0]), "sprint-flow: the record names the lenses that ran");
     // 13b. the tests lens is routed apart (reviewer_lens.tests) on every tier but those in its `except`
     const lensRouting = (r) => r.calls.slice(1).map((x) => [x.model, x.effort]);
     eq(lensRouting(r), [["opus", "high"], ["opus", "high"], ["sonnet", "high"]], "sprint-flow: on a standard high-risk sprint the tests lens runs on reviewer_lens.tests");
-    r = await run(c, A({}, { risk: "high", tier: "complex" }), play({ exec: st("DONE"), review: clean }));
+    r = await runSF(c, A({}, { risk: "high", tier: "complex" }), play({ exec: st("DONE"), review: clean }));
     eq(lensRouting(r), [["opus", "high"], ["opus", "high"], ["sonnet", "high"]], "sprint-flow: on a complex high-risk sprint correctness and security stay on the tier's reviewer");
-    r = await run(c, A({}, { risk: "high", tier: "critical" }), play({ exec: st("DONE"), review: clean }));
+    r = await runSF(c, A({}, { risk: "high", tier: "critical" }), play({ exec: st("DONE"), review: clean }));
     eq(lensRouting(r), [["opus", "xhigh"], ["opus", "xhigh"], ["opus", "xhigh"]], "sprint-flow: a critical sprint keeps every lens on the tier's reviewer");
     {
       const { reviewer_lens: _drop, ...roles } = ROUTING.roles;
-      r = await run(c, A({ routing: { ...ROUTING, roles } }, { risk: "high" }), play({ exec: st("DONE"), review: clean }));
+      r = await runSF(c, A({ routing: { ...ROUTING, roles } }, { risk: "high" }), play({ exec: st("DONE"), review: clean }));
       eq(lensRouting(r), [["opus", "high"], ["opus", "high"], ["opus", "high"]], "sprint-flow: without reviewer_lens (an older routing.json) every lens runs on the tier's reviewer");
     }
 
     // 14. a confirmed finding is fixed, re-checked, and recorded with its commit
-    r = await run(c, A(), play({ exec: st("DONE"), review: { findings: [F("Critical"), F("Minor", "src/a.ts:9", "naming")], summary: "one bug" }, verify: { verdict: "confirmed", evidence: "src/a.ts:3", note: "real" }, fix: st("DONE", { commits: ["abc S-001: thing", "def S-001: address review — null path"], fixes: [{ id: "F1", disposition: "fixed", detail: "def" }] }), recheck: { resolved: true, evidence: "src/a.ts:3 guarded" } }));
+    r = await runSF(c, A(), play({ exec: st("DONE"), review: { findings: [F("Critical"), F("Minor", "src/a.ts:9", "naming")], summary: "one bug" }, verify: { verdict: "confirmed", evidence: "src/a.ts:3", note: "real" }, fix: st("DONE", { commits: ["abc S-001: thing", "def S-001: address review — null path"], fixes: [{ id: "F1", disposition: "fixed", detail: "def" }] }), recheck: { resolved: true, evidence: "src/a.ts:3 guarded" } }));
     eq(labels(r), ["exec:S-001", "review:S-001:review", "verify:S-001#1", "fix:S-001 r1", "recheck:S-001:F1"], "sprint-flow: review → verify (not the Minor) → fix → re-check");
     eq([r.result?.status, r.result?.review.rounds, r.result?.review.counts], ["READY_TO_LAND", 1, { raised: 2, confirmed: 1, fixed: 1, refuted: 0, overturned: 0, noted: 1, open: 0 }], "sprint-flow: fixed finding → READY_TO_LAND");
     eq(r.result?.outcome, "assigned=standard final=standard runs=1 escalations=0 arbiter=0 fix_rounds=1 findings=1/2", "sprint-flow: the outcome counts fix rounds and confirmed findings");
@@ -428,43 +472,43 @@ for (const rel of scripts) {
     eq(r.result?.commits, ["abc S-001: thing", "def S-001: address review — null path"], "sprint-flow: commits include the fix");
 
     // 15. a refuted finding costs no fix round
-    r = await run(c, A(), play({ exec: st("DONE"), review: { findings: [F("Important")], summary: "s" }, verify: { verdict: "refuted", evidence: "src/a.ts:1 handles it", note: "handled upstream" } }));
+    r = await runSF(c, A(), play({ exec: st("DONE"), review: { findings: [F("Important")], summary: "s" }, verify: { verdict: "refuted", evidence: "src/a.ts:1 handles it", note: "handled upstream" } }));
     eq([r.result?.status, labels(r).some((l) => l.startsWith("fix")), /refuted on verification: handled upstream/.test(r.result?.review_record[0])], ["READY_TO_LAND", false, true], "sprint-flow: refuted finding → no fix round, recorded as refuted");
     // … and a downgrade to Minor likewise
-    r = await run(c, A(), play({ exec: st("DONE"), review: { findings: [F("Critical")], summary: "s" }, verify: { verdict: "downgrade-minor", evidence: "e", note: "n" } }));
+    r = await runSF(c, A(), play({ exec: st("DONE"), review: { findings: [F("Critical")], summary: "s" }, verify: { verdict: "downgrade-minor", evidence: "e", note: "n" } }));
     eq([r.result?.status, r.result?.review.findings[0].severity, r.result?.review.findings[0].disposition], ["READY_TO_LAND", "Minor", "noted"], "sprint-flow: a finding downgraded to Minor is noted, not fixed");
 
     // 16. a finding that survives two fix rounds parks the sprint — never landed over
-    r = await run(c, A(), play({ exec: st("DONE"), review: { findings: [F("Critical")], summary: "s" }, verify: { verdict: "confirmed", evidence: "e", note: "n" }, fix: st("DONE", { fixes: [{ id: "F1", disposition: "fixed", detail: "def" }] }), recheck: { resolved: false, evidence: "src/a.ts:3 still unguarded" } }));
+    r = await runSF(c, A(), play({ exec: st("DONE"), review: { findings: [F("Critical")], summary: "s" }, verify: { verdict: "confirmed", evidence: "e", note: "n" }, fix: st("DONE", { fixes: [{ id: "F1", disposition: "fixed", detail: "def" }] }), recheck: { resolved: false, evidence: "src/a.ts:3 still unguarded" } }));
     eq([r.result?.status, r.result?.review.rounds, r.result?.review.counts.open, r.result?.question.class], ["PARKED", 2, 1, "reserved"], "sprint-flow: an unresolved Critical after two rounds is the user's decision");
     check(/OPEN: src\/a\.ts:3 still unguarded/.test(r.result?.review_record[0]), "sprint-flow: the open finding is recorded as OPEN with the re-check evidence");
 
     // 17. a disputed finding is the arbiter's call, on evidence
     const dispute = { exec: st("DONE"), review: { findings: [F("Critical")], summary: "s" }, verify: { verdict: "confirmed", evidence: "e", note: "n" }, fix: st("DONE", { fixes: [{ id: "F1", disposition: "disputed", detail: "src/a.ts:1 guards it" }] }) };
-    r = await run(c, A(), play({ ...dispute, arbiter: { ...taste, class: "mechanical", decision: "OVERTURNED — the guard at src/a.ts:1 covers it", principle: "src/a.ts:1" } }));
+    r = await runSF(c, A(), play({ ...dispute, arbiter: { ...taste, class: "mechanical", decision: "OVERTURNED — the guard at src/a.ts:1 covers it", principle: "src/a.ts:1" } }));
     eq([r.result?.status, r.result?.review.counts.overturned, /overturned by arbiter/.test(r.result?.review_record[0])], ["READY_TO_LAND", 1, true], "sprint-flow: a finding the arbiter overturns is closed");
-    r = await run(c, A(), play({ ...dispute, arbiter: { ...taste, class: "mechanical", decision: "STANDS — the guard is on another path", principle: "src/a.ts:3" } }));
+    r = await runSF(c, A(), play({ ...dispute, arbiter: { ...taste, class: "mechanical", decision: "STANDS — the guard is on another path", principle: "src/a.ts:3" } }));
     eq([r.result?.status, r.result?.review.counts.open], ["PARKED", 1], "sprint-flow: a finding the arbiter upholds stays open");
 
     // 18. a reviewer that never returned is not a clean review
-    r = await run(c, A(), play({ exec: st("DONE"), review: null }));
+    r = await runSF(c, A(), play({ exec: st("DONE"), review: null }));
     eq([r.result?.status, /did not complete/.test(r.result?.question.question), /REVIEW INCOMPLETE/.test(r.result?.review_record.join("\n"))], ["PARKED", true, true], "sprint-flow: a dead reviewer parks the sprint — never READY_TO_LAND");
 
     // 19. two lenses raising the same line is one finding
-    r = await run(c, A({}, { risk: "high" }), play({ exec: st("DONE"), review: { findings: [F("Important")], summary: "s" }, verify: { verdict: "refuted", evidence: "e", note: "n" } }));
+    r = await runSF(c, A({}, { risk: "high" }), play({ exec: st("DONE"), review: { findings: [F("Important")], summary: "s" }, verify: { verdict: "refuted", evidence: "e", note: "n" } }));
     eq(r.result?.review.counts.raised, 1, "sprint-flow: duplicate findings across lenses are de-duplicated");
 
     // 20. resume and train mode
-    r = await run(c, A({ resume: "answer: yes" }, { tier: "complex", assignedTier: "standard", attempt: 3 }), play({ exec: st("DONE"), review: clean }));
+    r = await runSF(c, A({ resume: "answer: yes" }, { tier: "complex", assignedTier: "standard", attempt: 3 }), play({ exec: st("DONE"), review: clean }));
     eq([r.result?.tier, r.result?.tier_assigned, /assigned=standard final=complex runs=3 /.test(r.result?.outcome)], ["complex", "standard", true], "sprint-flow: a re-launch keeps the escalated tier, the assigned tier and the run count");
-    r = await run(c, A({ resume: "claim granted for src/b.ts" }), play({ exec: st("DONE"), review: clean }));
+    r = await runSF(c, A({ resume: "claim granted for src/b.ts" }), play({ exec: st("DONE"), review: clean }));
     check(r.calls[0].prompt.includes("claim granted for src/b.ts") && r.calls[0].prompt.includes("You are continuing this sprint"), "sprint-flow: a resumed run tells the executor what was resolved");
-    r = await run(c, A({ mode: "train" }, { diffBase: "abc123" }), play({ exec: st("DONE"), review: clean }));
+    r = await runSF(c, A({ mode: "train" }, { diffBase: "abc123" }), play({ exec: st("DONE"), review: clean }));
     check(r.calls[1].prompt.includes('diff abc123..HEAD') && r.calls[0].prompt.includes("never rewrite commits before it"), "sprint-flow: train mode reviews from the predecessor's boundary");
 
     // 21. bad arguments
     for (const bad of [{ ...A(), sprint: { id: "nope", worktree: "/w" } }, { ...A(), routing: undefined }, { ...A(), sprint: { id: "S-001" } }]) {
-      r = await run(c, bad, () => null);
+      r = await runSF(c, bad, () => null);
       check(r.error instanceof Error, "sprint-flow: bad args should throw");
     }
   }
