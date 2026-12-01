@@ -47,6 +47,13 @@
 //                           (Whether the named signal holds is the brief-auditor's check.)
 //   touches-empty           WARN only, and only when <root>/scripts/sprint/claims.mjs exists
 //                           (full tier): `touches:` has no entries
+//   touches-malformed       (full tier) a `touches:` entry that, after one layer of YAML quoting,
+//                           still holds a quote, bracket, comma or surrounding space — it would
+//                           match no path, so every claims check would pass vacuously
+//   touches-unresolved      (full tier) FAIL: a token-shaped entry (no `/` or `.`) that is neither
+//                           a claims-tokens.json token nor a path at the repo root; WARN: a path
+//                           entry that does not exist under a top-level directory that does not
+//                           exist either (new files under existing directories are fine)
 // Plan record (--record <file>), a proposal or plan doc. A proposal's records may live
 // beside it: when `<file-without-.md>/record.md` exists and holds a `## Plan record`, it
 // is read instead of <file>. Passing that record.md directly works too.
@@ -173,18 +180,32 @@ function parseFrontmatter(lines) {
     const re = new RegExp(`^${key}:\\s*(.*)$`);
     for (let i = 1; i < end; i++) {
       const m = re.exec(lines[i]);
-      if (m) return { value: m[1].trim().replace(/^(["'])(.*)\1$/, "$2"), line: i };
+      if (m) return { value: m[1].trim().replace(/^(["'])(.*)\1$/, "$2"), raw: m[1], line: i };
     }
     return null;
   };
-  const block = (key) => {
+  // Block-list items as written (quotes and `# comments` kept), with their line index.
+  const blockLines = (key) => {
     const h = get(key);
     if (!h) return [];
     const out = [];
-    for (let i = h.line + 1; i < end && /^\s+-\s+/.test(lines[i]); i++) out.push(lines[i].replace(/^\s+-\s+/, "").trim());
+    for (let i = h.line + 1; i < end && /^\s+-\s+/.test(lines[i]); i++) out.push({ text: lines[i].replace(/^\s+-\s+/, "").replace(/\s#.*$/, ""), line: i });
     return out;
   };
-  return { ok: true, end, get, block };
+  const block = (key) => blockLines(key).map((e) => e.text.trim());
+  return { ok: true, end, get, block, blockLines };
+}
+// One YAML list item → its value: `"a"` / `'a'` lose one layer of quotes, bare is trimmed.
+function unquoteItem(text) {
+  const t = text.trim();
+  const m = /^"((?:[^"\\]|\\.)*)"$/.exec(t) ?? /^'((?:[^']|'')*)'$/.exec(t);
+  if (!m) return t;
+  if (t[0] === "'") return m[1].replace(/''/g, "'");
+  try { return JSON.parse(`"${m[1]}"`); } catch { return m[1]; }
+}
+// claims-tokens.json beside claims.mjs (full tier) → its tokens, or null when absent.
+function claimTokens(rootDir) {
+  try { return JSON.parse(readFileSync(join(rootDir, "scripts/sprint/claims-tokens.json"), "utf8")).tokens ?? {}; } catch { return null; }
 }
 // Flow array `[S-001, S-002]` → {ids} or {error}.
 function flowIds(value) {
@@ -441,12 +462,37 @@ for (const t of targets) {
     }
   }
 
-  // touches-empty (WARN, full tier only)
+  // touches-empty (WARN) · touches-malformed / touches-unresolved (FAIL) — full tier only
   if (fullTier && fm.ok) {
     const h = fm.get("touches");
-    const flow = h ? /^\[(.*)\]$/.exec(h.value) : null;
-    const entries = h ? (flow ? flow[1].split(",").map((s) => s.trim()).filter(Boolean) : h.value && h.value !== "null" ? [h.value] : fm.block("touches")) : [];
+    const raw = h ? h.raw.replace(/\s#.*$/, "").trim() : "";
+    const flow = /^\[(.*)\]$/.exec(raw);
+    const entries = h
+      ? flow
+        ? flow[1].split(",").map((x) => ({ text: x, line: h.line })).filter((e) => e.text.trim())
+        : raw && raw !== "null" ? [{ text: raw, line: h.line }] : fm.blockLines("touches")
+      : [];
     if (entries.length === 0) warn("touches-empty", h ? h.line : 0, "touches: has no entries — /sprint plan should populate the file-claims manifest");
+    const tokens = claimTokens(root);
+    for (const e of entries) {
+      // One layer of YAML quoting is legal; what is left must be a bare claim.
+      const v = unquoteItem(e.text);
+      if (/["'`,[\]]/.test(v) || v === "" || v !== v.trim()) {
+        fail("touches-malformed", e.line, `touches: ${e.text.trim()}  ← a claim is a bare path, \`dir/**\` or token; this one would match nothing`);
+        continue;
+      }
+      if (tokens && Object.hasOwn(tokens, v)) continue;
+      const path = v.endsWith("/**") ? v.slice(0, -3) : v;
+      if (existsSync(join(root, path))) continue;
+      if (!/[/.]/.test(v)) {
+        fail("touches-unresolved", e.line, `touches: ${v}  ← neither a claims-tokens.json token nor a path at the repo root`);
+        continue;
+      }
+      // A new file is a legal claim; a new file under a top-level directory that does not
+      // exist is usually a typo (it may be a new package — then say so in the brief).
+      const top = path.split("/")[0];
+      if (path.includes("/") && !existsSync(join(root, top))) warn("touches-unresolved", e.line, `touches: ${v}  ← no such path, and no top-level \`${top}/\` either — a typo, or a new package?`);
+    }
   }
 
   results.push({ id: t.id, file: t.file, dir: t.dir, failures, warnings, risk: riskVal, tier: tierVal, proposal: fm.ok ? fm.get("proposal")?.value ?? null : null, proposalLine: fm.ok ? fm.get("proposal")?.line ?? 0 : 0 });

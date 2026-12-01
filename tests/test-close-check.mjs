@@ -181,6 +181,26 @@ check("an unquoted summary passes", r.code === 0, r.out);
 r = run("sum-legacy.md", withSummary(undefined) + deliverables({ evidence: false }) + "\n## Completion Log\n\n- [ ] Implementation complete\n");
 check("a legacy file is not held to summary:", r.code === 0 && !/summary-field/.test(r.out), r.out);
 
+// 9b. doc-sync rows: open rows pass only with --awaiting-doc-sync; a "pending" row never passes
+{
+  const open = log().replace(/- \[x\] (Docs synced|New docs registered|ADR check) — .*/g, "- [ ] $1 — <outcome>");
+  r = run("open.md", FM + deliverables() + open);
+  check("open doc-sync rows fail the full lint", r.code === 5 && /checklist-unannotated/.test(r.out), r.out);
+  r = run("open.md", FM + deliverables() + open, "--awaiting-doc-sync");
+  check("--awaiting-doc-sync: open doc-sync rows pass and are counted", r.code === 0 && /awaiting-doc-sync=3/.test(r.out), r.out);
+  r = run("open2.md", FM + deliverables() + open.replace("- [x] Deferred work logged", "- [ ] Deferred work logged"), "--awaiting-doc-sync");
+  check("--awaiting-doc-sync: any other open row still fails", r.code === 5 && /checklist-unannotated/.test(r.out), r.out);
+  r = run("open3.md", FM + deliverables({ evidence: false }) + open, "--awaiting-doc-sync");
+  check("--awaiting-doc-sync: every other rule still applies", r.code === 5 && /criterion-unevidenced/.test(r.out), r.out);
+  const pend = log().replace(/- \[x\] (Docs synced|New docs registered|ADR check) — .*/g, "- [x] $1 — pending: doc-sync agent at land");
+  for (const flags of [[], ["--awaiting-doc-sync"]]) {
+    r = run("pend.md", FM + deliverables() + pend, ...flags);
+    check(`a "pending" row fails checklist-pending (${flags.join(" ") || "full"})`, r.code === 5 && (r.out.match(/FAIL checklist-pending/g) ?? []).length === 3, r.out);
+  }
+  r = run("tbd.md", FM + deliverables() + log({ deployed: "TBD after the push" }));
+  check("tbd is a deferral too", r.code === 5 && /checklist-pending/.test(r.out), r.out);
+}
+
 // 10. usage
 r = run("nofm.md", "# no frontmatter\n");
 check("no frontmatter exits 1", r.code === 1);

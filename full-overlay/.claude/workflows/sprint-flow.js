@@ -15,6 +15,15 @@
 //            ESCALATE → the next tier in routing.escalation continues from the branch.
 //            died     → one re-dispatch.
 //            NEEDS_CLAIM / PLAN_GAP → returned: only the orchestrator may touch main.
+//            The executor's DONE here is `stage: "execute"`: its record must pass
+//            close-check.mjs --awaiting-doc-sync (guard.mjs's DONE gate enforces it) — every
+//            rule except that the three doc-sync Close rows may still be unchecked.
+//   Doc-sync the `doc-sync` agent runs PROTOCOL Phase 3 Steps 2–3 over the branch diff and
+//            returns the doc edits it calls for and the three row annotations. The executor
+//            is dispatched once more (`stage: "close"`) to make those edits on its branch,
+//            tick `Docs synced` / `New docs registered` / `ADR check` with the REAL outcomes,
+//            and pass the full close-check. Rows are never ticked "pending", and never by the
+//            orchestrator — doc-sync no longer waits for land (ORCHESTRATION.md Step 5).
 //   Review   independent of the author, chosen here and not by the executor: one
 //            `reviewer` always; three focused lenses when the sprint is `risk: high`.
 //            The reviewer's model and effort follow the tier the sprint FINISHED on —
@@ -45,8 +54,11 @@
 //   } })                                      // resume: optional, when re-launching a parked sprint
 //
 // Returns { sprint, status, tier, tier_assigned, outcome, commits, gate, close_check,
-//           review, review_record, decisions, escalations, question, needs_claim_paths,
-//           plan_gap, concerns }
+//           doc_sync, review, review_record, decisions, escalations, question,
+//           needs_claim_paths, plan_gap, concerns }
+//   doc_sync: the doc-sync return (null if the run stopped before it) — the orchestrator
+//           drafts the semantic docs (DOC_HEALTH rows, ROADMAP) from it; the sprint file's
+//           Close rows already carry it, ticked by the executor
 //   status: READY_TO_LAND | PARKED | NEEDS_CLAIM | PLAN_GAP | DIED
 //   tier:   the tier the run ended on (pass it back as sprint.tier when re-launching)
 //   outcome: one line for the done-file's `outcome:` frontmatter (tiers.mjs reads it)
@@ -56,6 +68,7 @@ export const meta = {
   whenToUse: 'Launched by /sprint wave and /sprint train, one run per started sprint (ORCHESTRATION.md Step 4)',
   phases: [
     { title: 'Execute', detail: 'sprint-executor on the routed tier; arbiter on BLOCKED, next tier on ESCALATE' },
+    { title: 'Doc-sync', detail: 'doc-sync pass over the branch; the executor applies its edits and ticks the Close rows' },
     { title: 'Review', detail: 'independent reviewer(s), chosen by risk' },
     { title: 'Verify', detail: 'one finding-verifier per Critical/Important finding' },
     { title: 'Fix', detail: 'executor fixes surviving findings; reviewers re-check (max 2 rounds)' },
@@ -68,14 +81,15 @@ const MAX_FIX_ROUNDS = 2
 const STATUS_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['status', 'sprint', 'worktree', 'commits', 'gate', 'close_check', 'concerns'],
+  required: ['status', 'stage', 'sprint', 'worktree', 'commits', 'gate', 'close_check', 'concerns'],
   properties: {
     status: { enum: ['DONE', 'BLOCKED', 'NEEDS_CLAIM', 'PLAN_GAP', 'ESCALATE'] },
+    stage: { enum: ['execute', 'close', 'fix'], description: 'the stage your prompt names — it decides how the DONE gate lints your record' },
     sprint: { type: 'string', description: 'your sprint id, S-NNN' },
     worktree: { type: 'string', description: 'the absolute worktree path you worked in' },
     commits: { type: 'array', items: { type: 'string' }, description: 'git log --oneline lines for your commits on the branch' },
     gate: { type: 'string', description: 'the literal last line of gate.sh output ("" if not run)' },
-    close_check: { type: 'string', description: 'DONE: the SUMMARY line from close-check.mjs on the sprint file ("" otherwise)' },
+    close_check: { type: 'string', description: 'DONE: the SUMMARY line from close-check.mjs on the sprint file — with --awaiting-doc-sync in the execute stage, without it after ("" otherwise)' },
     concerns: { type: 'string', description: 'anything the orchestrator should know; "" if none' },
     question: {
       type: 'object',
@@ -173,6 +187,24 @@ const REVIEW_SCHEMA = {
   },
 }
 
+const DOCSYNC_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['docs_synced', 'new_docs_registered', 'adr_check', 'doc_edits', 'adr_needed', 'evidence'],
+  properties: {
+    docs_synced: { type: 'string', description: 'the `Docs synced` row annotation as it will read once doc_edits are applied: the docs updated, or "none: <reason>"' },
+    new_docs_registered: { type: 'string', description: 'the `New docs registered` annotation: the DOC_HEALTH/PROTOCOL rows for a new doc, or "none: no new docs"' },
+    adr_check: { type: 'string', description: 'the `ADR check` annotation: "ADR-NNN" once drafted, or "none: <reason>"' },
+    doc_edits: {
+      type: 'array',
+      description: 'edits the diff calls for in tracked docs on the branch (never INDEX.md / ROADMAP.md / DOC_HEALTH.md — main owns those)',
+      items: { type: 'object', additionalProperties: false, required: ['path', 'change'], properties: { path: { type: 'string' }, change: { type: 'string' } } },
+    },
+    adr_needed: { type: 'string', description: '"no", or the one-line decision an ADR must record' },
+    evidence: { type: 'string', description: '"ok", or "gap: <criterion> — <what the citation actually shows>"' },
+  },
+}
+
 const VERDICT_SCHEMA = {
   type: 'object',
   additionalProperties: false,
@@ -236,6 +268,7 @@ const attempt = Number.isInteger(sprint.attempt) && sprint.attempt > 0 ? sprint.
 
 const decisions = []
 const escalations = []
+let docSync = null // the Doc-sync phase's return, once it has run
 const diffSpec = mode === 'train' && sprint.diffBase ? `git -C "${wt}" diff ${sprint.diffBase}..HEAD` : `git -C "${wt}" diff main...HEAD`
 
 const base = `- Sprint: **${id}**
@@ -244,10 +277,17 @@ const base = `- Sprint: **${id}**
 - Wave ledger dir (your pointer report goes here): ${ledgerDir || `${repoRoot}/.claude/sprint-orchestration/${waveId}/`}
 - Mode: ${mode}${mode === 'train' && sprint.diffBase ? ` (diff-base SHA ${sprint.diffBase} — never rewrite commits before it)` : ''}`
 
-const executorPrompt = (directive) =>
+const STAGE_NOTE = {
+  execute: 'Your stage is **execute**: set `stage: "execute"` in your structured output. Fill the Completion Log, but leave the `Docs synced` / `New docs registered` / `ADR check` Close rows UNCHECKED — the doc-sync pass runs after you and you will be handed their outcomes. Lint with `close-check.mjs <file> --awaiting-doc-sync` (the DONE gate does the same).',
+  close: 'Your stage is **close**: set `stage: "close"` in your structured output. Your record must now pass the full `close-check.mjs <file>` (no flag).',
+  fix: 'Your stage is **fix**: set `stage: "fix"` in your structured output. Your record must keep passing the full `close-check.mjs <file>`.',
+}
+
+const executorPrompt = (directive, stage = 'execute') =>
   `You are the sprint-executor subagent for sprint **${id}** — follow your agent instructions (.claude/agents/sprint-executor.md).
 
 ${base}
+- ${STAGE_NOTE[stage]}
 ${
   directive
     ? `
@@ -274,6 +314,7 @@ const result = (status, last, extra) => ({
   commits: (last && last.commits) || [],
   gate: (last && last.gate) || '',
   close_check: (last && last.close_check) || '',
+  doc_sync: docSync,
   concerns: (last && last.concerns) || '',
   review: null,
   review_record: [],
@@ -301,67 +342,117 @@ Classify and decide per the policy, and return via the structured output. If act
 }
 
 // ------------------------------------------------------------------ Execute
+// Drive one executor stage to DONE. BLOCKED → arbiter, ESCALATE → next tier, died → one
+// re-dispatch; NEEDS_CLAIM / PLAN_GAP / a parked decision end the run. Returns
+// { done: <status> } or { ret: <the run's result> }. `task` is restated on every
+// continuation so a fresh executor knows which stage it is finishing.
 let last = null
-let directive = resume ? `The orchestrator resolved what stopped the previous run:\n${resume}` : null
-let arbiterRounds = 0
-let died = 0
 
-for (;;) {
-  last = await agent(executorPrompt(directive), { agentType: 'sprint-executor', schema: STATUS_SCHEMA, label: `exec:${id}`, phase: 'Execute', ...pick(role(tierName())) })
+async function drive(stage, phase, task, firstDirective) {
+  let directive = firstDirective
+  let arbiterRounds = 0
+  let died = 0
+  const withTask = (d) => [task, d].filter(Boolean).join('\n\n') || null
+  for (;;) {
+    const r = await agent(executorPrompt(withTask(directive), stage), { agentType: 'sprint-executor', schema: STATUS_SCHEMA, label: `${stage === 'execute' ? 'exec' : stage}:${id}`, phase, ...pick(role(tierName())) })
 
-  if (!last) {
-    if (++died > 1) return result('DIED', null, { concerns: 'executor died twice — committed work persists on the branch' })
-    log(`${id}: executor died — one re-dispatch from the branch`)
-    directive = 'The previous executor for this sprint died mid-run. Continue from the branch.'
-    continue
-  }
+    if (!r) {
+      if (++died > 1) return { ret: result('DIED', last, { concerns: `executor died twice in the ${stage} stage — committed work persists on the branch` }) }
+      log(`${id}: executor died (${stage}) — one re-dispatch from the branch`)
+      directive = 'The previous executor for this sprint died mid-run. Continue from the branch.'
+      continue
+    }
+    last = r
 
-  if (last.status === 'DONE') break
-  if (last.status === 'NEEDS_CLAIM') return result('NEEDS_CLAIM', last, { needs_claim_paths: last.needs_claim_paths || [] })
-  if (last.status === 'PLAN_GAP') return result('PLAN_GAP', last, { plan_gap: last.plan_gap || '' })
+    if (r.status === 'DONE') {
+      // The DONE gate linted the record for the stage the executor CLAIMED; a close-stage
+      // DONE that claims "execute" was only checked with --awaiting-doc-sync.
+      if (r.stage !== stage) return { ret: result('PARKED', r, { question: { question: `${id}: executor returned DONE for stage "${r.stage}" when dispatched for "${stage}"`, from: 'executor', reason: 'protocol error — the record was not linted for this stage' } }) }
+      return { done: r }
+    }
+    if (r.status === 'NEEDS_CLAIM') return { ret: result('NEEDS_CLAIM', r, { needs_claim_paths: r.needs_claim_paths || [] }) }
+    if (r.status === 'PLAN_GAP') return { ret: result('PLAN_GAP', r, { plan_gap: r.plan_gap || '' }) }
 
-  if (last.status === 'BLOCKED') {
-    const q = last.question || { question: last.concerns || 'executor returned BLOCKED without a question', context: '', options: [], default: '' }
-    if (autonomy === 'interactive') return result('PARKED', last, { question: { ...q, from: 'executor', reason: 'interactive mode — every non-mechanical decision is the user’s' } })
-    if (++arbiterRounds > MAX_ARBITER_ROUNDS) return result('PARKED', last, { question: { ...q, from: 'executor', reason: `still blocked after ${MAX_ARBITER_ROUNDS} arbiter decisions` } })
-    const a = await askArbiter(
-      `A sprint-executor is BLOCKED on a decision it may not make.\n- Question: ${q.question}\n- Context: ${q.context}\n- Options it sees: ${(q.options || []).join(' | ') || '(none given)'}\n- What it would do if forced: ${q.default}`,
-      '',
-    )
-    if (!a) return result('PARKED', last, { question: { ...q, from: 'executor', reason: 'arbiter did not return' } })
-    if (a.class === 'reserved') return result('PARKED', last, { question: { ...(a.ask_user || q), from: 'arbiter', class: 'reserved', reason: 'reserved decision — the user’s in every mode' } })
-    if (a.record) decisions.push(a.record)
-    if (a.needs === 'claim') return result('NEEDS_CLAIM', last, { needs_claim_paths: [a.needs_detail], concerns: `arbiter decided: ${a.decision} — needs the claim first` })
-    if (a.needs === 'scope') return result('PARKED', last, { question: { question: `Arbiter's answer changes the sprint's scope: ${a.needs_detail}`, stake: a.principle, options: [a.decision, q.default].filter(Boolean), recommended: a.decision, from: 'arbiter', class: 'reserved', reason: 'scope change' } })
-    log(`${id}: arbiter decided (${a.class}) — continuing`)
-    directive = `You returned BLOCKED; the arbiter has decided (${a.class}).\nANSWER: ${a.decision}\nPrinciple: ${a.principle}\nRecord this line verbatim in the sprint file's Pre-Sprint Decisions and include it in your next commit:\n${a.record}`
-    continue
-  }
+    if (r.status === 'BLOCKED') {
+      const q = r.question || { question: r.concerns || 'executor returned BLOCKED without a question', context: '', options: [], default: '' }
+      if (autonomy === 'interactive') return { ret: result('PARKED', r, { question: { ...q, from: 'executor', reason: 'interactive mode — every non-mechanical decision is the user’s' } }) }
+      if (++arbiterRounds > MAX_ARBITER_ROUNDS) return { ret: result('PARKED', r, { question: { ...q, from: 'executor', reason: `still blocked after ${MAX_ARBITER_ROUNDS} arbiter decisions` } }) }
+      const a = await askArbiter(
+        `A sprint-executor is BLOCKED on a decision it may not make.\n- Question: ${q.question}\n- Context: ${q.context}\n- Options it sees: ${(q.options || []).join(' | ') || '(none given)'}\n- What it would do if forced: ${q.default}`,
+        '',
+      )
+      if (!a) return { ret: result('PARKED', r, { question: { ...q, from: 'executor', reason: 'arbiter did not return' } }) }
+      if (a.class === 'reserved') return { ret: result('PARKED', r, { question: { ...(a.ask_user || q), from: 'arbiter', class: 'reserved', reason: 'reserved decision — the user’s in every mode' } }) }
+      if (a.record) decisions.push(a.record)
+      if (a.needs === 'claim') return { ret: result('NEEDS_CLAIM', r, { needs_claim_paths: [a.needs_detail], concerns: `arbiter decided: ${a.decision} — needs the claim first` }) }
+      if (a.needs === 'scope') return { ret: result('PARKED', r, { question: { question: `Arbiter's answer changes the sprint's scope: ${a.needs_detail}`, stake: a.principle, options: [a.decision, q.default].filter(Boolean), recommended: a.decision, from: 'arbiter', class: 'reserved', reason: 'scope change' } }) }
+      log(`${id}: arbiter decided (${a.class}) — continuing`)
+      directive = `You returned BLOCKED; the arbiter has decided (${a.class}).\nANSWER: ${a.decision}\nPrinciple: ${a.principle}\nRecord this line verbatim in the sprint file's Pre-Sprint Decisions and include it in your next commit:\n${a.record}`
+      continue
+    }
 
-  if (last.status === 'ESCALATE') {
-    const e = last.escalation || { reason: 'beyond-capability', tried: last.concerns || '', state: '', next: '' }
-    let advice = ''
-    // A doubt at a carve-out is a question first and a capability gap second.
-    if (e.reason === 'carve-out-uncertainty' && autonomy !== 'interactive') {
-      const a = await askArbiter(`A sprint-executor escalated with carve-out uncertainty (a trust boundary, a data-loss path, auth).\n- What it tried: ${e.tried}\n- Branch state: ${e.state}\n- The question to settle: ${e.next}`, '')
-      if (a && a.class === 'reserved') return result('PARKED', last, { question: { ...(a.ask_user || { question: e.next }), from: 'arbiter', class: 'reserved', reason: 'carve-out decision' } })
-      if (a && a.record) {
-        decisions.push(a.record)
-        advice = `\nThe arbiter has ruled on the open question (${a.class}): ${a.decision}\nRecord verbatim in Pre-Sprint Decisions: ${a.record}`
+    if (r.status === 'ESCALATE') {
+      const e = r.escalation || { reason: 'beyond-capability', tried: r.concerns || '', state: '', next: '' }
+      let advice = ''
+      // A doubt at a carve-out is a question first and a capability gap second.
+      if (e.reason === 'carve-out-uncertainty' && autonomy !== 'interactive') {
+        const a = await askArbiter(`A sprint-executor escalated with carve-out uncertainty (a trust boundary, a data-loss path, auth).\n- What it tried: ${e.tried}\n- Branch state: ${e.state}\n- The question to settle: ${e.next}`, '')
+        if (a && a.class === 'reserved') return { ret: result('PARKED', r, { question: { ...(a.ask_user || { question: e.next }), from: 'arbiter', class: 'reserved', reason: 'carve-out decision' } }) }
+        if (a && a.record) {
+          decisions.push(a.record)
+          advice = `\nThe arbiter has ruled on the open question (${a.class}): ${a.decision}\nRecord verbatim in Pre-Sprint Decisions: ${a.record}`
+        }
       }
+      const from = tier()
+      if (rung + 1 >= routing.escalation.length) {
+        return { ret: result('PARKED', r, { question: { question: `${id} escalated past the top of the routing ladder (${from}): ${e.next}`, context: `tried: ${e.tried} — state: ${e.state}`, options: [], default: '', from: 'executor', reason: `escalation exhausted (${e.reason})` } }) }
+      }
+      rung++
+      escalations.push({ from, to: tier(), reason: e.reason })
+      log(`${id}: ESCALATE (${e.reason}) — ${from} → ${tier()}`)
+      directive = `The previous executor (${from}) escalated this sprint to you: ${e.reason}.\nTRIED: ${e.tried}\nSTATE: ${e.state}\nNEXT: ${e.next}${advice}\nLeave the sprint file's \`tier:\` as the planner assigned it — the orchestrator records the escalation at land.`
+      continue
     }
-    const from = tier()
-    if (rung + 1 >= routing.escalation.length) {
-      return result('PARKED', last, { question: { question: `${id} escalated past the top of the routing ladder (${from}): ${e.next}`, context: `tried: ${e.tried} — state: ${e.state}`, options: [], default: '', from: 'executor', reason: `escalation exhausted (${e.reason})` } })
-    }
-    rung++
-    escalations.push({ from, to: tier(), reason: e.reason })
-    log(`${id}: ESCALATE (${e.reason}) — ${from} → ${tier()}`)
-    directive = `The previous executor (${from}) escalated this sprint to you: ${e.reason}.\nTRIED: ${e.tried}\nSTATE: ${e.state}\nNEXT: ${e.next}${advice}\nLeave the sprint file's \`tier:\` as the planner assigned it — the orchestrator records the escalation at land.`
-    continue
-  }
 
-  return result('PARKED', last, { question: { question: `executor returned an unknown status: ${last.status}`, from: 'executor', reason: 'protocol error' } })
+    return { ret: result('PARKED', r, { question: { question: `executor returned an unknown status: ${r.status}`, from: 'executor', reason: 'protocol error' } }) }
+  }
+}
+
+{
+  const ran = await drive('execute', 'Execute', null, resume ? `The orchestrator resolved what stopped the previous run:\n${resume}` : null)
+  if (ran.ret) return ran.ret
+}
+
+// ------------------------------------------------------------------ Doc-sync
+// PROTOCOL Phase 3 Steps 2–3 run HERE, before review, so the Close rows carry real outcomes
+// ticked by the executor — never "pending", never by the orchestrator at land.
+docSync = await agent(
+  `You are the doc-sync subagent. Follow your agent instructions (.claude/agents/doc-sync.md).
+
+- Worktree (read-only for you; operate via git -C and absolute paths, never EnterWorktree, never edit, never commit): ${wt}
+- The sprint's diff: \`${diffSpec}\`
+- Sprint file: the single file matching ${wt}/docs/sprints/in-progress/${id}-*.md
+- Repo root: ${repoRoot}
+- Wave ledger dir: ${ledgerDir || `${repoRoot}/.claude/sprint-orchestration/${waveId}/`}
+
+You run inside the sprint's run, after execution and before review: the executor applies the doc edits you name on its branch and ticks the three Close rows with your annotations. Return via the structured output.`,
+  { agentType: 'doc-sync', schema: DOCSYNC_SCHEMA, label: `doc-sync:${id}`, phase: 'Doc-sync', ...pick(role('doc-sync')) },
+)
+if (!docSync) return result('PARKED', last, { question: { question: `${id}: the doc-sync pass did not return — re-launch the run, or settle the Close rows another way?`, from: 'doc-sync', reason: 'the Close rows cannot carry real outcomes without it' } })
+
+const closeTask = `**Close stage — the doc-sync pass over your branch has returned.** Do exactly this, then return DONE:
+1. Apply these doc edits on your branch (a path outside your \`touches:\` → return NEEDS_CLAIM naming it; never edit INDEX.md / ROADMAP.md / DOC_HEALTH.md):
+${docSync.doc_edits.length ? docSync.doc_edits.map((e) => `   - ${e.path}: ${e.change}`).join('\n') : '   - none'}
+2. ${/^no\b/i.test(docSync.adr_needed.trim()) ? 'No ADR is needed.' : `An ADR is needed: ${docSync.adr_needed} — draft it on your branch per .claude/skills/adr/SKILL.md (\`/adr create\`; next free number on your branch; \`docs/decisions/\` must be in your touches:, else NEEDS_CLAIM).`}
+3. ${/^ok\b/i.test(docSync.evidence.trim()) ? 'Evidence spot-check: ok.' : `Evidence spot-check found a gap — fix the citation (or uncheck the criterion and return BLOCKED): ${docSync.evidence}`}
+4. Tick the three Close rows with the REAL outcome — what you actually did in 1–2, starting from these annotations (never "pending", never "awaiting"):
+   - [x] Docs synced — ${docSync.docs_synced}
+   - [x] New docs registered — ${docSync.new_docs_registered}
+   - [x] ADR check — ${docSync.adr_check}
+5. Run scripts/sprint/gate.sh if you changed anything but the sprint file, then \`close-check.mjs <file>\` with NO flag until exit 0, and commit \`${id}: close checklist — doc-sync outcomes\`.`
+{
+  const ran = await drive('close', 'Doc-sync', closeTask, null)
+  if (ran.ret) return ran.ret
 }
 
 // ------------------------------------------------------------------ Review → Verify → Fix
@@ -382,7 +473,7 @@ const reviewPrompt = (lens) =>
 - Repo root: ${repoRoot}
 - Focus: ${lens.focus}
 
-Not findings: in the sprint file's Completion Log, the \`### Review\` line and the Close-checklist rows annotated \`pending\` (docs synced, new docs, ADR check, deployed) are settled by the orchestrator at land — they are pending by design.
+Not findings: in the sprint file's Completion Log, the \`### Review\` line (\`— pending: independent review before land\` — your record replaces it at land) and the \`Deployed\` row (settles at the push). Every other Close-checklist row must carry a real outcome; a \`pending\` one there IS a finding.
 
 You have been given nothing of the author's reasoning, on purpose. Return your findings via the structured output — every Critical/Important with its file:line and the verbatim quote that motivates it; an empty findings list when the diff is clean.`
 
@@ -447,6 +538,7 @@ while (all.some((f) => f.disposition === 'open') && rounds < MAX_FIX_ROUNDS) {
 ${open.map((f) => `${f.id} [${f.severity}${f.verdict === 'unverified' ? ', unverified' : ''}] ${f.location} — ${f.description}\n    quoted: ${f.quote}\n    suggested fix: ${f.fix}`).join('\n')}
 
 Return status DONE with one \`fixes\` entry per finding id (fixed: the commit sha; disputed: your evidence).`,
+      'fix',
     ),
     { agentType: 'sprint-executor', schema: STATUS_SCHEMA, label: `fix:${id} r${rounds}`, phase: 'Fix', ...pick(role(tierName())) },
   )

@@ -145,17 +145,19 @@ acceptance-criteria **evidence** check — write each criterion's `- Evidence:` 
 worktree's sprint file (a checked box without an Evidence line does not count; Manual
 criteria are user-confirmed) → fill the **Completion Log** (Outcome / Review / Deviations /
 Deferred / Learnings + Close checklist), commit `S-NNN: completion log`, lint it with
-`node scripts/sprint/close-check.mjs <file>` → doc sync via `git diff` (on the branch) →
-**`/adr check` (mandatory; `ADR check` checklist row)** →
+`node scripts/sprint/close-check.mjs <file> --awaiting-doc-sync` → doc sync via `git diff`
+(on the branch; tick `Docs synced` / `New docs registered` with the real outcome) →
+**`/adr check` (mandatory; tick the `ADR check` row)** → lint again with no flag (never a
+`pending` row) →
 **`merge-sprint.sh prepare S-NNN-…`** (locked; on exit 3 re-run `gate.sh`) →
 **`merge-sprint.sh land S-NNN-…`** (re-lints the branch copy — exit 5 = incomplete record,
 main untouched, fix and re-run; merges to main, moves the file to its permanent
 `done/<bucket>/` home, stamps `### Commits`, regenerates the board and the Done ledger from
 the file's `summary:`; exits 4) →
 author the semantic docs on main (DOC_HEALTH.md, INDEX's ONE `_Last updated_` line —
-overwritten, never stacked — ROADMAP narrative, the done-file's `Docs synced`/`New
-docs`/`ADR check` rows)
-→ **`merge-sprint.sh finish S-NNN-…`** (commits, releases the lock, **never pushes** — the
+overwritten, never stacked — ROADMAP narrative; the doc-sync rows are already ticked)
+→ **`merge-sprint.sh finish S-NNN-…`** (commits the lifecycle files plus every tracked edit
+and new file of the pause, named in the commit body; releases the lock, **never pushes** — the
 completion commit intentionally carries no `[skip ci]`, since its eventual push is what
 lands the code) → **deploy gate**: ask via AskUserQuestion — **Push now (deploy)**
 (recommended: `bash scripts/sprint/push-main.sh --expect S-NNN`, then verify CI with the

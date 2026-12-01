@@ -108,6 +108,30 @@ check("missing claims-tokens.json: exit 2, says the file is missing",
 r = cli(bare, ["check", "--paths", "Makefile"]);
 check("missing claims-tokens.json: a real root file still claims fine", r.code === 0, JSON.stringify(r));
 
+// --- malformed claims: a quote kept by a parser matches nothing, so it must never pass -------
+threw = null;
+try { claimsOverlap('"src/a.ts"', "src/a.ts"); } catch (e) { threw = e; }
+check("a claim that kept its quotes throws (malformed)", threw && /malformed claim/.test(threw.message), threw?.message);
+for (const bad of ["src/a.ts,src/b.ts", "[src/a.ts]", " src/a.ts", ""]) {
+  threw = null;
+  try { claimsOverlap(bad, "src/a.ts"); } catch (e) { threw = e; }
+  check(`malformed claim ${JSON.stringify(bad)} throws`, threw && /malformed claim/.test(threw.message), threw?.message);
+}
+{
+  const mq = makeRepo("quoted", TOKENS);
+  // a quoted block-list entry is parsed to the bare path (S-044) and so really overlaps
+  writeFileSync(join(mq, "docs/sprints/in-progress/S-1-a.md"), sprintFile("S-1", "in-progress", ['"src/a.ts"']));
+  writeFileSync(join(mq, "docs/sprints/in-progress/S-2-b.md"), sprintFile("S-2", "in-progress", ["'src/a.ts'"]));
+  r = cli(mq, ["check", "--sprint", "S-1"]);
+  check("quoted block entries are real claims: the overlap is found", r.code === 2 && /OVERLAP/.test(r.out) && /src\/a\.ts {2}⟂ {2}src\/a\.ts/.test(r.out), JSON.stringify(r));
+  // a doubly quoted entry survives the parser with a quote in it → refused, not vacuous
+  writeFileSync(join(mq, "docs/sprints/in-progress/S-2-b.md"), sprintFile("S-2", "in-progress", [`'"src/a.ts"'`]));
+  r = cli(mq, ["check", "--sprint", "S-1"]);
+  check("check refuses a malformed claim held elsewhere", r.code === 2 && /malformed claim/.test(r.err), JSON.stringify(r));
+  const cov = spawnSync("node", [join(mq, "scripts/sprint/claims.mjs"), "covers", "--sprints", "S-2"], { cwd: mq, encoding: "utf8", input: "src/a.ts\n", env: { ...process.env, SPRINT_ROOT: mq } });
+  check("covers exits 4 on a malformed claim (land refuses, exit 6)", cov.status === 4 && /BAD-CLAIMS/.test(cov.stdout), JSON.stringify(cov));
+}
+
 // --- add: pushes only via ledger-push.sh, honours its exit codes -----------------
 git(repo, "add", "-A");
 git(repo, "commit", "-qm", "fixture sprints");
@@ -141,6 +165,12 @@ check("add --no-push: skips ledger-push, prints the deferred notice", r.code ===
 before = head();
 r = cli(repo, ["add", "S-1", "dpes"]);
 check("add: unknown token exits 2 and commits nothing", r.code === 2 && /"dpes"/.test(r.err) && head() === before, JSON.stringify(r));
+
+// frontmatter.mjs unquotes quoted list items, block and flow alike (its own --self-test)
+{
+  const fm = spawnSync("node", [join(repo, "scripts/sprint/frontmatter.mjs"), "--self-test"], { encoding: "utf8" });
+  check("frontmatter.mjs --self-test", fm.status === 0 && /self-test OK/.test(fm.stdout), fm.stdout + fm.stderr);
+}
 
 const src = readFileSync(join(SRC, "claims.mjs"), "utf8");
 check("claims.mjs has no raw git push", !/["']push["']/.test(src));

@@ -318,6 +318,21 @@ rejects("open-question-vague", { [`${BL}/S-001-x.md`]: sprint({ oq: "- [ ] How s
   check("claims.mjs present + touches filled: no warning", filled.code === 0 && !/touches-empty/.test(filled.out), filled.out);
 }
 
+// 12b. touches entries: one layer of quoting is fine; what survives must be a real claim
+{
+  const T = { "scripts/sprint/claims.mjs": "// stub\n", "scripts/sprint/claims-tokens.json": JSON.stringify({ tokens: { deps: ["package.json"] } }) };
+  const block = (...entries) => sprint({ touches: "" }).replace(/^touches:.*$/m, `touches:\n${entries.map((e) => `  - ${e}`).join("\n")}`);
+  const good = run(mkRoot({ [`${BL}/S-001-x.md`]: block('"src/a.js"', "'src/b.js'", "src/new.js   # a new file", "deps", "src/**"), ...T }));
+  check("quoted, commented, new-file, token and prefix entries pass", good.code === 0 && !/touches-/.test(good.out), good.out);
+  rejects("doubly quoted entry", { [`${BL}/S-001-x.md`]: block(`'"src/a.js"'`), ...T }, "touches-malformed");
+  rejects("flow entry with a bracket left in", { [`${BL}/S-001-x.md`]: sprint({ touches: "[src/a.js, [src/b.js]]" }), ...T }, "touches-malformed");
+  rejects("unknown token-shaped entry", { [`${BL}/S-001-x.md`]: block("depz"), ...T }, "touches-unresolved");
+  const warnOnly = run(mkRoot({ [`${BL}/S-001-x.md`]: block("nopkg/thing.js"), ...T }));
+  check("a path under a missing top-level dir is a WARN", warnOnly.code === 0 && /WARN touches-unresolved/.test(warnOnly.out), warnOnly.out);
+  const liteRoot = run(mkRoot({ [`${BL}/S-001-x.md`]: block(`'"src/a.js"'`) }));
+  check("lite tier (no claims.mjs): touches entries are not linted", liteRoot.code === 0, liteRoot.out);
+}
+
 // 13. explicit ids
 {
   const root = mkRoot({

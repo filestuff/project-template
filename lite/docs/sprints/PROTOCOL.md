@@ -275,8 +275,9 @@ acts on.
    `sprint: start S-NNN` commit). Then lint the record:
    `node scripts/sprint/close-check.mjs docs/sprints/in-progress/S-NNN-*.md` — exit 5 lists
    what is missing (unevidenced criteria, unannotated checklist rows, placeholders, an empty
-   `summary:` — the one-sentence frontmatter line that becomes the sprint's Done row); fix the
-   file and re-run until exit 0. There is no override in lite: if something genuinely cannot
+   `summary:` — the one-sentence frontmatter line that becomes the sprint's Done row, a row
+   annotated `pending` / `awaiting` / `tbd` — every row carries its real outcome from
+   Steps 2–3); fix the file and re-run until exit 0. There is no override in lite: if something genuinely cannot
    be recorded, say so under `### Deviations from brief` and in the close summary.
 1. Move the file to its permanent home and flip it:
    `H=$(node scripts/sprint/paths.mjs done-home S-NNN); mkdir -p "$H"; git mv docs/sprints/in-progress/S-NNN-*.md "$H/"`;
