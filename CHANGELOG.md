@@ -4,6 +4,95 @@ All notable changes to the project-template payload. Downstream repos read these
 entries during `/template-upgrade` — write every bullet for the person running a
 repo that installed this template, not for template maintainers.
 
+## [1.21.0] - 2026-12-11
+
+**Sprints stay anchored to the proposal they serve.** Sprints that `/plan NNN` cuts stay
+close to their proposal. Sprints written mid-course drift from it, and so do sprints that
+collect many decisions. Sometimes the drift is large. One downstream repo shows the
+pattern clearly:
+- In its proposal-linked sprints since November, `/plan` sprints quoted the proposal's
+  constraints verbatim 92% of the time. Other sprints did 61% of the time, and 12 had no
+  constraints line at all.
+- The worst drift came from decisions taken inside a sprint whose write-back was left to
+  "the master at land" and never made. In one case, a reserved owner decision moved
+  holdout data against the proposal's "the split is fixed before review" rule. In
+  another, a sprint overrode a proposal decision under its own "D-C".
+
+The causes were structural. Proposal fidelity was enforced once, at the `/plan`
+breakdown, and never again:
+- every follow-up, spin-out and reshape sprint went through `/sprint create`, which never
+  read the proposal;
+- certification checked the brief against the code, not the proposal;
+- decision questions were framed without the proposal in view;
+- answers that changed the proposal stayed in the sprint file;
+- `coverage-ghost` failed any sprint linked to a proposal outside a breakdown, so the
+  easy fix was to leave the link out.
+
+Changes:
+
+- **`/plan amend NNN "<gap>"`, the one door for a sprint the breakdown missed.** It reads
+  the proposal, names the gap (Expected / Found / Why), and maps it to a Goal or the
+  stage's `Delivers:` line. It runs the proposal lints: no Non-Goal, no rejected
+  alternative, no later stage, no contradicted `D-n`, no waived constraint. It cuts the
+  sprint as a breakdown would, with `proposal:`/`stage:`, the exact Source citation and
+  verbatim constraints. Then it appends an `— amend` entry to the Plan record. A gap
+  that maps to no Goal, or departs from the proposal, is reserved and goes to
+  `/proposal NNN` first. Everything that used to call `/sprint create` mid-course now
+  routes here when the work serves a proposal:
+  - `/sprint create` step 0;
+  - PROTOCOL's "spin out into a follow-up sprint";
+  - ORCHESTRATION's post-wave follow-ups and wave-reshape foundation sprints;
+  - the Phase 2 routing, now recut / amend / `/proposal`.
+- **A fidelity check at certification.** It applies when `proposal:` is set.
+  - `/sprint plan`'s readiness checklist (new item 9 lite / 10 full) checks that Binding
+    constraints match the proposal verbatim, and that nothing in the brief contradicts
+    the Direction, a Non-Goal or a `D-n`. It also checks every `D-n` newer than the old
+    `plan_date`.
+  - The `sprint-planner` does the same as duty 2, and returns `PROPOSAL_DRIFT`.
+    `plan-flow` puts any drift to the user as a reserved question, in every autonomy
+    mode, and never sends it to the arbiter.
+  - The `brief-auditor` reads the proposal's Goals / Non-Goals, Constraints and
+    Decisions, and blocks a brief that contradicts them. It now checks fidelity as well
+    as executability, but still does not judge the design.
+- **Decision questions show the proposal's position, and departures are reserved.** When
+  a sprint cites a proposal, `/sprint plan`, PROTOCOL's tradeoff round and the planner
+  label every option `consistent with D-n` or `departs from <section>`.
+  `DECISION_POLICY.md`'s "Overturning the user" now names departures from the cited
+  proposal explicitly.
+- **Write-back.** A sprint decision can change what the proposal (or one of its detail
+  files) says: a departure, a narrowed or widened Goal, a waived constraint. It is now
+  recorded in both places in the same commit: `— proposal: D-n` on the sprint line, and
+  `D-n … — source: S-NNN` in the register, with the proposal section edited to current
+  truth. A wave or train executor cannot edit the proposal, so it writes
+  `— proposal: pending` instead. Three catch nets follow:
+  - sprint close (PROTOCOL Step 3.6, every proposal-linked sprint);
+  - the wave and train master's proposal stage check, which now ends at `0 pending`;
+  - `/proposal`'s gate flow, which reconciles before it decides.
+- **`decisions.mjs --proposal NNN`.** It shows a proposal's register together with every
+  decision in the sprints that serve it, including unlinked sprints that cite it. It
+  prints `PENDING` for an unmade write-back and `DANGLING` for a `— proposal: D-n` naming
+  an entry that does not exist. The summary line gains `; N pending; N dangling`, and
+  `--json` gains `pending` and `dangling`.
+- **`plan-check.mjs` rules.**
+  - `constraints-missing` (FAIL): `proposal:` is set but Context has no filled
+    `Binding constraints:` line. `— none` passes.
+  - `proposal-unlinked` (WARN): the body cites `docs/proposals/NNN` while `proposal:`
+    is null.
+  - `coverage-ghost` now reads trailing `— amend` entries together with the breakdown
+    or recut they follow. A recut resets the window.
+- **Planner question ids are `Q-A`, `Q-B`, …** in the planner report, `plan-flow` and
+  the wave decision round. `D-n` names belong to the proposal register.
+
+**What to change:**
+- Nothing by hand for sprints already done. Their files are never rewritten, and the new
+  rules lint only backlog and in-progress sprints.
+- A backlog sprint with `proposal:` set but no `Binding constraints:` line now fails
+  `plan-check.mjs`. Add the line (copied from the proposal, or `— none`) when you next
+  plan it.
+- Run `node scripts/sprint/decisions.mjs --proposal NNN` on each active proposal once.
+  Write back any sprint decision that changed what the proposal says. The gate flow will
+  do it at the next gate if you don't.
+
 ## [1.20.0] - 2026-12-01
 
 **Four gaps in the sprint tooling that let a check pass without checking.** One

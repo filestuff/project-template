@@ -74,15 +74,24 @@ A single `---` rule, after Production notes, divides the file.
   `close-check.mjs` blocks the close without it. `scripts/sprint/ledger.mjs` renders it
   into INDEX.md's Recently done table and the sprint's `done/<bucket>/LEDGER.md`. Nobody
   writes Done rows by hand.
-- **`proposal:` / `stage:`** are informational backlinks that scripts ignore. `/plan` sets
-  them when the source is a proposal: `proposal: NNN`, `stage: k`, with `stage: 1` for
-  un-staged proposals. Sprint close (PROTOCOL Step 3.6) uses them, together with the
-  Context Source citation, to detect when a proposal stage's last sprint lands.
+- **`proposal:` / `stage:`** link the sprint to the proposal it serves. `/plan` sets them,
+  in a breakdown, a recut or an amend: `proposal: NNN`, `stage: k`, with `stage: 1` for
+  un-staged proposals.
+  - Sprint close (PROTOCOL Step 3.6) uses them, together with the Context Source
+    citation, to detect when a proposal stage's last sprint lands.
+  - `plan-check.mjs` (`constraints-missing`, `coverage-ghost`), `decisions.mjs
+    --proposal`, the planner's fidelity check and the brief-auditor all key on
+    `proposal:`.
+  - A body that cites `docs/proposals/NNN` with `proposal:` null draws a
+    `proposal-unlinked` warning. Link it, or remove the citation if the sprint only
+    shares a lineage with the proposal.
 
 ## Context
 
-Written by `/plan`, or by hand for standalone sprints. It answers why, from where, and
-under which constraints, before anything about how.
+Written by `/plan` — a breakdown, a recut or an amend — or by `/sprint create` for
+standalone sprints. A sprint that serves a proposal is never written by hand:
+`/plan amend` is the door for one the breakdown missed. Context answers why, from where,
+and under which constraints, before anything about how.
 
 - **Why:** two or three sentences. Say what problem this solves, what prompted it, and what
   the user can do afterwards that they cannot do now. `goal:` says what done looks like;
@@ -97,6 +106,12 @@ under which constraints, before anything about how.
   as stack pins, performance budgets and compatibility promises. Copy them **verbatim**;
   do not paraphrase. A constraint that lives only in the source plan is invisible to the
   executor.
+  - When `proposal:` is set, this line is required (`plan-check.mjs`
+    `constraints-missing`). Write `— none` when the proposal has no Constraints.
+  - Copy from the proposal's current text, not from a sibling sprint. A sibling's copy
+    may predate a `D-n` that changed it.
+  - Waiving or loosening one of these mid-sprint is a change to the proposal: a reserved
+    decision that is written back (§Pre-Sprint Decisions).
 - **Prerequisites:** external services, API keys, infrastructure, or accounts needed
   before work starts, or `— none`. Sprint-to-sprint ordering lives in
   `depends_on` / `blocks`, not here.
@@ -132,6 +147,13 @@ so an answer that lives only in a conversation is invisible to it.
   `- YYYY-MM-DD (<mode>, <mechanical|taste|reserved>, <agent|arbiter|orchestrator|user>):
   <decision> — principle: <which> — rejected: <option> — undo: <how>`
 - **Execution treats these as settled.** Do not re-litigate them mid-sprint.
+- **Write-back** (`docs/DECISION_POLICY.md` §The record). Some decisions change what the
+  cited proposal, or one of its detail files, says: a departure, a narrowed or widened
+  Goal or stage outcome, a waived constraint. Such a decision ends `— proposal: D-n`,
+  and the proposal gets the matching `D-n … — source: S-NNN` line with its section edited
+  to current truth, in the same commit. An executor that cannot edit the proposal writes
+  `— proposal: pending`, and the orchestrator resolves it. A decision that changes
+  nothing the proposal says carries no tag.
 
 ## Deliverables
 

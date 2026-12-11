@@ -6,7 +6,20 @@
 // Zero-dep, read-only.
 //
 //   decisions.mjs [--class mechanical,taste,reserved] [--decider agent,arbiter,orchestrator,user]
-//                 [--since YYYY-MM-DD] [--limit N] [--root <repo-root>] [--json]
+//                 [--since YYYY-MM-DD] [--proposal NNN] [--limit N] [--root <repo-root>] [--json]
+//
+// --proposal NNN keeps one proposal's decisions: its own register, plus every decision in a
+// sprint that serves it (frontmatter `proposal: NNN`, or — for a sprint that never got the
+// link — a body citing docs/proposals/NNN). It is the view /proposal's gate flow reads to
+// find sprint decisions that changed the proposal without being written back.
+//
+// Write-back links (v1.21.0): a sprint decision that changed its proposal ends
+// `— proposal: D-n`, and the register entry it produced ends `— source: S-NNN`. A
+// `— proposal: D-n` naming an id the sprint's proposal register does not hold is printed
+// as DANGLING (with --json: `dangling`). A decision whose write-back could not be made
+// where it was taken — an executor cannot edit the proposal, it is outside `touches:` —
+// ends `— proposal: pending`, and is printed as PENDING until the orchestrator writes the
+// D-n and replaces `pending` with it (with --json: `pending`).
 //
 // Reads every .md in each sprint folder (scripts/sprint/paths.mjs: backlog/, in-progress/,
 // done/<bucket>/ and the legacy done/ + done/archive/, rejected/) and docs/proposals/. A decision line is
@@ -32,15 +45,17 @@ const deciders = list("--decider");
 const since = flag("--since");
 const limit = flag("--limit") === null ? Number.POSITIVE_INFINITY : Number(flag("--limit"));
 const root = flag("--root") || process.cwd();
+const proposalArg = flag("--proposal");
 const json = argv.includes("--json");
-const usage = () => { console.error("usage: decisions.mjs [--class mechanical,taste,reserved,unclassified] [--decider agent,arbiter,orchestrator,user] [--since YYYY-MM-DD] [--limit N] [--root <repo-root>] [--json]"); process.exit(1); };
+const usage = () => { console.error("usage: decisions.mjs [--class mechanical,taste,reserved,unclassified] [--decider agent,arbiter,orchestrator,user] [--since YYYY-MM-DD] [--proposal NNN] [--limit N] [--root <repo-root>] [--json]"); process.exit(1); };
 if ((classes?.some((c) => !CLASSES.includes(c))) || (deciders?.some((d) => !DECIDERS.includes(d)))) usage();
 if (since !== null && !/^\d{4}-\d{2}-\d{2}$/.test(since)) usage();
+if (proposalArg !== null && !/^\d+$/.test(proposalArg)) usage();
 if (!(limit === Number.POSITIVE_INFINITY || (Number.isInteger(limit) && limit > 0))) usage();
 
 const DIRS = [...sprintDirs(root).map((d) => `${SPRINTS}/${d.dir}`), "docs/proposals"];
 const LINE = /^\s*-\s+(?:D-(\d+)\s+)?(\d{4}-\d{2}-\d{2})\s+\(([^)]+)\):\s*(.+)$/;
-const KEYS = "principle|rejected|undo|changes|supersedes";
+const KEYS = "principle|rejected|undo|changes|supersedes|proposal|source";
 const part = (text, key) => {
   const m = text.match(new RegExp(`—\\s*${key}:\\s*(.*?)(?=\\s+—\\s*(?:${KEYS}):|$)`, "i"));
   return m ? m[1].trim() : "";
@@ -53,6 +68,18 @@ for (const dir of DIRS) {
   for (const name of readdirSync(abs)) {
     if (!name.endsWith(".md") || /TEMPLATE|README|LEDGER/.test(name)) continue;
     const lines = readFileSync(join(abs, name), "utf8").split("\n");
+    // Which proposal this file belongs to: a proposal's own number, a sprint's
+    // `proposal:` key, or (an unlinked sprint) the first docs/proposals/NNN it cites.
+    let owner = null;
+    if (dir === "docs/proposals") owner = (name.match(/^(\d+)/) ?? [null, null])[1];
+    else {
+      const fmEnd = lines[0] === "---" ? lines.indexOf("---", 1) : -1;
+      for (let i = 1; i < fmEnd; i++) {
+        const pm = /^proposal:\s*["']?(\d+)["']?\s*(?:#.*)?$/.exec(lines[i]);
+        if (pm) owner = pm[1];
+      }
+      if (owner === null) owner = (lines.join("\n").match(/docs\/proposals\/(\d+)/) ?? [null, null])[1];
+    }
     let fence = false;
     let comment = false;
     lines.forEach((raw, i) => {
@@ -81,26 +108,36 @@ for (const dir of DIRS) {
       const decision = text.split(new RegExp(`\\s+—\\s*(?:${KEYS}):`, "i"))[0].trim();
       const sprint = (name.match(/^S-\d+/) ?? [null])[0];
       const where = sprint ?? name.replace(/\.md$/, "");
-      entries.push({ date: m[2], mode, class: cls, decider, decision, principle: part(text, "principle"), rejected: part(text, "rejected"), undo: part(text, "undo"), changes: part(text, "changes"), supersedes: part(text, "supersedes"), id, where: id ? `${where} ${id}` : where, file: `${dir}/${name}`, line: i + 1 });
+      entries.push({ date: m[2], mode, class: cls, decider, decision, principle: part(text, "principle"), rejected: part(text, "rejected"), undo: part(text, "undo"), changes: part(text, "changes"), supersedes: part(text, "supersedes"), proposalRef: part(text, "proposal"), source: part(text, "source"), proposal: owner === null ? null : String(Number(owner)), id, where: id ? `${where} ${id}` : where, file: `${dir}/${name}`, line: i + 1 });
     });
   }
 }
 entries.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : a.file.localeCompare(b.file) || a.line - b.line));
-const picked = entries.filter((e) => (!classes || classes.includes(e.class)) && (!deciders || deciders.includes(e.decider)) && (since === null || e.date >= since));
+const wantProposal = proposalArg === null ? null : String(Number(proposalArg));
+const picked = entries.filter((e) => (!classes || classes.includes(e.class)) && (!deciders || deciders.includes(e.decider)) && (since === null || e.date >= since) && (wantProposal === null || e.proposal === wantProposal));
+// A sprint decision that says it was written back must point at a register entry that exists.
+const register = new Set(entries.filter((e) => e.id && e.file.startsWith("docs/proposals/")).map((e) => `${e.proposal} ${e.id}`));
+const pending = picked.filter((e) => !e.id && /^pending\b/i.test(e.proposalRef));
+const dangling = picked.filter((e) => !e.id && e.proposalRef && !/^pending\b/i.test(e.proposalRef)).filter((e) => {
+  const ids = e.proposalRef.match(/D-\d+/g) ?? [];
+  return e.proposal === null || ids.length === 0 || ids.some((d) => !register.has(`${e.proposal} ${d}`));
+});
 const shown = picked.slice(0, limit);
 const count = (k) => picked.filter((e) => e.class === k).length;
 // A taste decision with no rejected option or no undo is not auditable — flag it.
 const thin = picked.filter((e) => e.class === "taste" && e.decider !== "user" && (!e.rejected || !e.undo) && e.mode !== "train, auto");
 
 if (json) {
-  console.log(JSON.stringify({ total: picked.length, shown: shown.length, counts: { mechanical: count("mechanical"), taste: count("taste"), reserved: count("reserved"), unclassified: count("unclassified") }, thin: thin.length, entries: shown }, null, 2));
+  console.log(JSON.stringify({ total: picked.length, shown: shown.length, counts: { mechanical: count("mechanical"), taste: count("taste"), reserved: count("reserved"), unclassified: count("unclassified") }, thin: thin.length, pending: pending.map((e) => ({ file: e.file, line: e.line, proposal: e.proposal, decision: e.decision })), dangling: dangling.map((e) => ({ file: e.file, line: e.line, proposal: e.proposal, ref: e.proposalRef })), entries: shown }, null, 2));
 } else {
   for (const e of shown) {
     console.log(`${e.date}  ${e.class.padEnd(12)} ${e.decider.padEnd(12)} ${e.where}: ${e.decision}`);
-    const extra = [e.changes && `changes: ${e.changes}`, e.principle && `principle: ${e.principle}`, e.rejected && `rejected: ${e.rejected}`, e.undo && `undo: ${e.undo}`, e.supersedes && `supersedes: ${e.supersedes}`].filter(Boolean).join(" · ");
+    const extra = [e.changes && `changes: ${e.changes}`, e.principle && `principle: ${e.principle}`, e.rejected && `rejected: ${e.rejected}`, e.undo && `undo: ${e.undo}`, e.supersedes && `supersedes: ${e.supersedes}`, e.proposalRef && `proposal: ${e.proposalRef}`, e.source && `source: ${e.source}`].filter(Boolean).join(" · ");
     if (extra) console.log(`            ${extra}`);
     console.log(`            ${e.file}:${e.line}`);
   }
   for (const e of thin) console.log(`THIN ${e.file}:${e.line} — taste decision without ${!e.rejected ? "a rejected option" : "an undo"}`);
-  console.log(`SUMMARY decisions: ${shown.length} of ${picked.length} shown — ${count("mechanical")} mechanical, ${count("taste")} taste, ${count("reserved")} reserved, ${count("unclassified")} unclassified; ${thin.length} thin`);
+  for (const e of pending) console.log(`PENDING ${e.file}:${e.line} — write-back to proposal ${e.proposal ?? "(unlinked)"} not yet made: ${e.decision}`);
+  for (const e of dangling) console.log(`DANGLING ${e.file}:${e.line} — proposal: ${e.proposalRef} ${e.proposal === null ? "but the sprint links no proposal" : `is not in proposal ${e.proposal}'s ## Decisions`}`);
+  console.log(`SUMMARY decisions: ${shown.length} of ${picked.length} shown — ${count("mechanical")} mechanical, ${count("taste")} taste, ${count("reserved")} reserved, ${count("unclassified")} unclassified; ${thin.length} thin; ${pending.length} pending; ${dangling.length} dangling`);
 }

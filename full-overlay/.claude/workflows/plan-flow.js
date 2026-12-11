@@ -7,6 +7,8 @@
 //   Audit   `brief-auditor` cold-reads it; INSUFFICIENT → one planner repair → re-audit.
 //           A planner cannot certify its own brief: only a SUFFICIENT audit lets
 //           plan_date stand (the orchestrator resets it for `uncertified` members).
+//           A planner's PROPOSAL_DRIFT (the brief departs from its proposal) is never
+//           ruled on by anyone but the user: it is returned in `ask` as reserved.
 //   Decide  (gated / unattended runs) each open question goes to the `arbiter`, which
 //           classifies it under docs/DECISION_POLICY.md: mechanical and taste decisions
 //           come back decided, with their record line; reserved ones come back shaped
@@ -43,7 +45,7 @@ export const meta = {
 const VERDICT_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['verdict', 'tier', 'tier_reason', 'touches_delta', 'staleness', 'contract_drift', 'questions', 'cross_sprint'],
+  required: ['verdict', 'tier', 'tier_reason', 'touches_delta', 'staleness', 'contract_drift', 'proposal_drift', 'questions', 'cross_sprint'],
   properties: {
     verdict: { enum: ['READY', 'READY_WITH_QUESTIONS', 'NOT_READY', 'SPLIT_SUGGESTED'] },
     verdict_detail: { type: 'string', description: 'reason for NOT_READY / how to SPLIT; empty otherwise' },
@@ -54,6 +56,7 @@ const VERDICT_SCHEMA = {
     touches_delta: { type: 'string', description: '"unchanged" or "+added / -removed" paths' },
     staleness: { type: 'array', items: { type: 'string' }, description: 'one line per fixed finding; empty if none' },
     contract_drift: { type: 'string', description: '"none" or what changed and how Consumes was updated / needs decision' },
+    proposal_drift: { type: 'string', description: '"none" (also when the sprint cites no proposal) or where the brief departs from its proposal — the Non-Goal / D-n / Direction line it contradicts, a constraint missing from Binding constraints, a D-n newer than the old plan_date it conflicts with' },
     questions: {
       type: 'array',
       items: {
@@ -61,7 +64,7 @@ const VERDICT_SCHEMA = {
         additionalProperties: false,
         required: ['id', 'question', 'options', 'recommended'],
         properties: {
-          id: { type: 'string', description: 'D-A, D-B, …' },
+          id: { type: 'string', description: 'Q-A, Q-B, … (sprint-local; D-n names belong to the proposal register)' },
           question: { type: 'string' },
           options: { type: 'array', items: { type: 'string' }, description: '2-4 concrete options with plan/touches implications' },
           recommended: { type: 'string', description: 'the option you recommend, a one-line why, and the stake if it is wrong' },
@@ -210,6 +213,12 @@ for (const v of verdicts) {
     else if (r && r.class === 'reserved' && r.ask_user) ask.push({ sprint: v.sprint, id: q.id, class: 'reserved', ...r.ask_user })
     else ask.push({ sprint: v.sprint, id: q.id, class: r ? r.class : 'unclassified', question: q.question, stake: '', options: q.options || [], recommended: q.recommended || '' })
   }
+}
+// A brief that departs from its proposal is the user's call in every mode: the user
+// approved the proposal (docs/DECISION_POLICY.md — overturning the user).
+for (const v of verdicts) {
+  const d = typeof v.proposal_drift === 'string' ? v.proposal_drift.trim() : ''
+  if (d && !/^none\b/i.test(d)) ask.unshift({ sprint: v.sprint, id: 'PROPOSAL', class: 'reserved', question: `${v.sprint} departs from its proposal: ${d}`, stake: 'the sprint would build against what the proposal says, and the next sprint cut from the proposal would not know', options: ['Change the brief to match the proposal', 'Change the proposal — the planner writes it back as a D-n (`— source: S-NNN`)'], recommended: 'Change the brief, unless execution evidence shows the proposal is wrong' })
 }
 log(`decisions: ${decided.length} decided by the arbiter (${decided.filter((d) => d.class === 'taste').length} taste), ${ask.length} for the user`)
 return { waveId, verdicts, missing, uncertified, decided, ask }

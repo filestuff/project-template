@@ -78,7 +78,54 @@ try {
   check(jd.total === 1 && jd.entries[0].id === "D-3" && jd.entries[0].decider === "user" && jd.entries[0].supersedes === "D-2" && jd.entries[0].changes === "Direction", `--json carries id / changes / supersedes: ${JSON.stringify(jd.entries[0])}`);
   check(JSON.parse(run("--json", "--decider", "user", "--since", "2026-11-20")).total === 2, "--decider user finds owner decisions");
 
-  for (const bad of [["--class", "nope"], ["--since", "yesterday"], ["--limit", "0"], ["--decider", "me"]]) {
+  // v1.21.0: --proposal NNN — the register plus every decision in a sprint serving it;
+  // `— proposal: D-n` write-back links must name a register entry that exists.
+  w("docs/proposals/041-register.md", `## Decisions
+
+- D-1 2026-11-20 (interactive, reserved, owner): cache in memory — changes: Direction — rejected: do nothing
+- D-2 2026-11-21 (gated, taste, agent): TTL defaults to 60s — changes: Direction — principle: reversible
+  — rejected: 5m — undo: change one constant
+- D-3 2026-11-22 (interactive, taste, owner): back to 5m — changes: Direction — supersedes: D-2
+- D-4 2026-11-24 (interactive, reserved, owner): evict by size, not age — changes: Direction — source: S-041
+`);
+  w("docs/sprints/done/0000-0099/S-041-linked.md", `---
+sprint: S-041
+proposal: 041
+---
+
+## Pre-Sprint Decisions
+
+- 2026-11-24 (interactive, reserved, user): evict by size, not age — rejected: age-based TTL — proposal: D-4
+- 2026-11-25 (interactive, taste, user): log evictions at debug — rejected: info — undo: one line — proposal: D-9
+- 2026-11-25 (wave, reserved, arbiter): drop the per-tenant cap — rejected: keep it — proposal: pending
+`);
+  w("docs/sprints/backlog/S-042-unlinked.md", `---
+sprint: S-042
+proposal: null
+---
+
+## Context
+
+- Source: docs/proposals/041-register.md (stage 2)
+
+## Pre-Sprint Decisions
+
+- 2026-11-26 (interactive, reserved, user): add a size cap per tenant — rejected: one global cap
+`);
+  w("docs/sprints/backlog/S-043-elsewhere.md", "---\nsprint: S-043\nproposal: 7\n---\n\n## Pre-Sprint Decisions\n\n- 2026-11-27 (interactive, taste, user): unrelated — rejected: x — undo: y\n");
+  out = run("--proposal", "41");
+  check(/SUMMARY decisions: 8 of 8 shown/.test(out), `--proposal 41 = 4 register + 3 linked + 1 unlinked-but-citing:\n${out}`);
+  check(/PENDING docs\/sprints\/done\/0000-0099\/S-041-linked\.md:\d+ — write-back to proposal 41 not yet made: drop the per-tenant cap/.test(out) && /1 pending; 1 dangling$/m.test(out), `proposal: pending is PENDING, not DANGLING:\n${out}`);
+  check(!/unrelated/.test(out) && !/one queue not two/.test(out), `--proposal excludes other proposals' sprints and registers:\n${out}`);
+  check(/S-042: add a size cap per tenant/.test(out), `an unlinked sprint citing the proposal is included:\n${out}`);
+  check(/proposal: D-4/.test(out) && /source: S-041/.test(out), `write-back links are shown on both ends:\n${out}`);
+  check(/DANGLING docs\/sprints\/done\/0000-0099\/S-041-linked\.md:\d+ — proposal: D-9 is not in proposal 41's ## Decisions/.test(out), `a write-back to a missing D-n is DANGLING:\n${out}`);
+  check((out.match(/^DANGLING /gm) ?? []).length === 1 && /1 dangling$/m.test(out), `exactly one dangling (D-4 resolves):\n${out}`);
+  const jp = JSON.parse(run("--json", "--proposal", "041"));
+  check(jp.total === 8 && jp.pending.length === 1 && jp.dangling.length === 1 && jp.dangling[0].ref === "D-9" && jp.entries.every((e) => e.proposal === "41"), `--json --proposal shape: ${JSON.stringify(jp.dangling)}`);
+  check(JSON.parse(run("--json", "--proposal", "41", "--since", "2026-11-25")).total === 3, "--proposal composes with --since");
+
+  for (const bad of [["--class", "nope"], ["--since", "yesterday"], ["--limit", "0"], ["--decider", "me"], ["--proposal", "abc"]]) {
     const r = spawnSync("node", [SCRIPT, "--root", tmp, ...bad], { encoding: "utf8" });
     check(r.status === 1 && /usage:/.test(r.stderr), `bad args ${bad.join(" ")} should exit 1`);
   }

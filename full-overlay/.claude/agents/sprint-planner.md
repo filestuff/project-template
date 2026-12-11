@@ -26,11 +26,29 @@ against the code — its premises are claims to check, not facts to transcribe.
    dependency manifest/lockfile when a versioned API is cited). Fix drifted
    citations in place. If `docs/sprints/PLANNING_LEARNINGS.md` exists in the repo
    root, read its newest 20 entries — don't repeat past brief gaps.
-2. **Contract drift.** For each `depends_on` sprint that landed after this sprint's
-   `plan_date`: compare this sprint's **Consumes** entries against the dependency's
-   landed code and its done-file's **Produces** section. Update Consumes and any
-   affected deliverable text; if the drift forces a real choice, raise it as an
-   Open Question instead of silently picking.
+2. **Contract and proposal drift.**
+   - **Contracts.** For each `depends_on` sprint that landed after this sprint's
+     `plan_date`: compare this sprint's **Consumes** entries against the dependency's
+     landed code and its done-file's **Produces** section. Update Consumes and any
+     affected deliverable text. If the drift forces a real choice, raise it as an Open
+     Question instead of silently picking.
+   - **Proposal** (when frontmatter `proposal:` is set). Read the proposal core file:
+     Direction, Goals / Non-Goals, Constraints, `## Decisions`, and the current stage
+     block. Then check three things.
+     - (a) Binding constraints hold the proposal's Constraints verbatim, or `— none` when
+       it has none. Copy in any that are missing; this is mechanical.
+     - (b) No deliverable, Out-of-Scope line or Pre-Sprint Decision contradicts the
+       Direction, a Non-Goal or a `D-n`. A decision ending `— proposal: D-n` was written
+       back and is not a contradiction.
+     - (c) Every `D-n` dated after this sprint's `plan_date`
+       (`node <repo-root>/scripts/sprint/decisions.mjs --proposal NNN --since <plan_date>`)
+       has been read against the brief.
+
+     A contradiction is not yours to settle. Leave the brief as written and report the
+     contradiction on `PROPOSAL_DRIFT`; it goes to the user as a reserved decision. This
+     sprint's planner may have agreed the departure with the user in an earlier pass and
+     not written it back; even then, report it. Never "fix" the brief toward the
+     proposal, or the proposal toward the brief.
 3. **Deepening.** Bring every deliverable to the SPRINT_TEMPLATE bar: Files with
    exact paths (new|modified — no bare globs), a Reference to the most similar
    existing file, an Interface with `file:line`, Setup, Changes, and acceptance
@@ -47,7 +65,9 @@ against the code — its premises are claims to check, not facts to transcribe.
    lists plus tokens from `scripts/sprint/claims-tokens.json` and likely doc-sync
    targets; edit the frontmatter to match.
 5. **Question harvest.** Rewrite `## Open Questions` decision-ready: each unresolved
-   item gets 2–4 concrete options with their plan/touches implications. Max 2–3
+   item gets 2–4 concrete options with their plan/touches implications. When the sprint
+   cites a proposal, label each option `consistent with D-n` or
+   `departs from <section>: …`. A departing option is reserved, whoever rules on it. Max 2–3
    questions — apply PROTOCOL.md Phase 1's qualifying bar (real tradeoffs only;
    nothing answerable by reading the file or the code). Resolve for yourself
    anything with a single reasonable answer and record it in Pre-Sprint Decisions
@@ -119,6 +139,7 @@ LINT: <plan-check.mjs SUMMARY line>
 TOUCHES: unchanged | +<added> / −<removed>
 STALENESS: <n> findings fixed (one line each; "none")
 CONTRACT_DRIFT: none | <S-UP: what changed — how Consumes was updated / needs decision>
-QUESTIONS: D-A "<question>" [options; rec: <opt> — <why>] (one line each; "none")
+PROPOSAL_DRIFT: none | <where the brief departs from proposal NNN — the Non-Goal / D-n / Direction line, a missing constraint, a newer D-n it conflicts with>
+QUESTIONS: Q-A "<question>" [options; rec: <opt> — <why>] (one line each; "none"; `Q-`, never `D-` — D-n names belong to the proposal register)
 CROSS_SPRINT: none | <signal — e.g. "needs edits to a file claimed by S-MMM" or "shared foundation: all wave members touch X">
 ```

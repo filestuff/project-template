@@ -45,6 +45,14 @@
 //   tier-unreasoned         `tier: complex|critical` — the most expensive settings — with
 //                           no `tier_reason:` naming the rubric signal that decided it.
 //                           (Whether the named signal holds is the brief-auditor's check.)
+//   proposal-unlinked       WARN only: the body cites `docs/proposals/NNN` while `proposal:` is
+//                           null — the sprint serves a proposal that cannot see it (stage
+//                           close, the gate flow, coverage-ghost and the fidelity checks all
+//                           key on the frontmatter link)
+//   constraints-missing     `proposal: NNN` set, but ## Context has no `- Binding constraints:`
+//                           line with content (`— none` counts; presence, not correctness —
+//                           whether it matches the proposal is the planner's and the
+//                           brief-auditor's check)
 //   touches-empty           WARN only, and only when <root>/scripts/sprint/claims.mjs exists
 //                           (full tier): `touches:` has no entries
 //   touches-malformed       (full tier) a `touches:` entry that, after one layer of YAML quoting,
@@ -63,7 +71,9 @@
 //                           UNRESOLVED DECISIONS: bullet list)
 //   record-unresolved       the section carries an `UNRESOLVED DECISIONS:` list with bullets
 //   coverage-ghost          (backlog mode only) a linted sprint whose `proposal:` equals the
-//                           record file's number is not mentioned in the latest entry
+//                           record file's number is not mentioned in the latest entry — or,
+//                           when the latest entries are `— amend` entries (/plan amend), in
+//                           them or in the breakdown/recut entry they follow
 //
 // Human output: `FAIL <rule> <S-NNN> L<n>: <excerpt>` / `WARN …` lines, then
 // `SUMMARY plan-check: <ok|FAILED> — <k> sprint(s), <n> failure(s), <w> warning(s)`.
@@ -495,7 +505,32 @@ for (const t of targets) {
     }
   }
 
-  results.push({ id: t.id, file: t.file, dir: t.dir, failures, warnings, risk: riskVal, tier: tierVal, proposal: fm.ok ? fm.get("proposal")?.value ?? null : null, proposalLine: fm.ok ? fm.get("proposal")?.line ?? 0 : 0 });
+  // proposal-unlinked (WARN) · constraints-missing (FAIL) — the proposal anchor
+  const propH = fm.ok ? fm.get("proposal") : null;
+  const propVal = propH && /^\d+$/.test(propH.value) ? propH.value : null;
+  if (propVal === null) {
+    for (let i = start; i < lines.length; i++) {
+      const m = /docs\/proposals\/(\d+)/.exec(lines[i]);
+      if (!m) continue;
+      warn("proposal-unlinked", i, `body cites proposal ${m[1]} but \`proposal:\` is null — link it (frontmatter proposal:/stage:) so stage close, the gate flow and the fidelity checks see this sprint`);
+      break;
+    }
+  } else {
+    const ctx = doc.sectionOf("Context", 2);
+    let ok = false;
+    if (ctx) {
+      for (let i = ctx.start; i < ctx.end; i++) {
+        const m = /^\s*[-*]\s+(?:\*\*)?Binding constraints:?(?:\*\*)?:?\s*(.*)$/.exec(lines[i]);
+        if (!m) continue;
+        // Content on the line, or an indented sub-list right below it.
+        if (m[1].trim() !== "" || (i + 1 < ctx.end && /^\s{2,}[-*]\s+\S/.test(lines[i + 1]))) ok = true;
+        break;
+      }
+    }
+    if (!ok) fail("constraints-missing", ctx ? ctx.heading : 0, `proposal: ${propVal} but ## Context has no filled \`- Binding constraints:\` line — copy the proposal's constraints verbatim, or write \`— none\``);
+  }
+
+  results.push({ id: t.id, file: t.file, dir: t.dir, failures, warnings, risk: riskVal, tier: tierVal, proposal: propVal, proposalLine: propH?.line ?? 0 });
 }
 
 // --- dependency-cycle ----------------------------------------------------------------------------------
@@ -554,7 +589,14 @@ if (recordArg !== null) {
     const es = subs.length ? subs[subs.length - 1].i : sec.start;
     const entry = [];
     for (let i = es; i < sec.end; i++) if (!doc.fence[i]) entry.push(i);
-    entryText = entry.map((i) => lines[i]).join("\n");
+    // coverage-ghost reads the newest breakdown/recut entry plus every `— amend` entry
+    // appended after it: an amend adds one sprint without re-mapping the whole stage.
+    let from = subs.length - 1;
+    while (from > 0 && /—\s*amend\b/i.test(lines[subs[from].i])) from--;
+    const ghostStart = subs.length ? subs[from].i : sec.start;
+    const ghostLines = [];
+    for (let i = ghostStart; i < sec.end; i++) if (!doc.fence[i]) ghostLines.push(lines[i]);
+    entryText = ghostLines.join("\n");
     const cov = entry.filter((i) => /^\s*(\||[-*]\s|\d+\.\s)/.test(lines[i]) && /S-\d+/.test(lines[i]));
     if (cov.length === 0) fail("record-coverage-missing", es, "latest Plan record entry has no coverage map (a table/list whose lines reference S-NNN)");
     let last = -1;

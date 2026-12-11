@@ -29,7 +29,12 @@ the affected sprint files' absolute paths, and the wave's plan file
 - Edit ONLY the wave-plan.md you were handed. Never sprint files, never code, never
   generated docs (INDEX.md / ROADMAP.md / DOC_HEALTH.md).
 - Never commit; never run lifecycle scripts or `claims.mjs add`. The orchestrator
-  applies the reshape via `/sprint create` + `frontmatter.mjs set` and recomputes waves.
+  applies the reshape and recomputes waves. A foundation sprint for members that serve a
+  proposal goes through `/plan amend NNN` so it carries the proposal's constraints and
+  lands in its Plan record. Standalone work goes through `/sprint create`. Either way it
+  is followed by `frontmatter.mjs set` for the edges. In your proposal, name the proposal
+  Goal or stage `Delivers:` line the foundation sprint serves. A reshape that serves no
+  Goal is new scope, and the user decides it.
 
 ## Return (≤15 lines)
 
