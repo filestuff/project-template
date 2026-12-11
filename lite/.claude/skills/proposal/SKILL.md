@@ -394,10 +394,23 @@ exception, or the sprint-close protocol routed here). Never runs for the LAST st
 has no gate; its completion flips the proposal to `delivered YYYY-MM-DD` at sprint close
 (or via entry gate 3's fallback).
 
-1. **Re-ground** (mini Step 0): re-verify the next stage's premises against the now-changed
-   code; Grep `docs/sprints/done/` for this proposal's citations and read those sprints'
-   Completion Logs (`### Outcome`, the criteria's `- Evidence:` lines, `### Deviations from
-   brief`) — landed evidence, not the original plan, feeds the decision. When the
+1. **Reconcile, then re-ground.** First bring the proposal up to date with what its
+   sprints decided.
+   - Run `node scripts/sprint/decisions.mjs --proposal NNN --since <the date the stage was
+     planned>`.
+   - Write back every `PENDING` line.
+   - Read the sprint decisions with no `— proposal:` tag, and each landed sprint's
+     `### Deviations from brief`. Write back any that changed what this proposal says:
+     edit the section to current truth, add a `D-n` with `— source: S-NNN`, and tag the
+     sprint line.
+   - A `DANGLING` line is fixed to name the real entry.
+
+   The gate is decided on the proposal as it now stands, not as it stood before the
+   stage ran. Then re-ground (mini Step 0): re-verify the next stage's premises against
+   the now-changed code. Grep `docs/sprints/done/` for this proposal's citations and read
+   those sprints' Completion Logs: `### Outcome`, the criteria's `- Evidence:` lines, and
+   `### Deviations from brief`. Landed evidence, not the original plan, feeds the
+   decision. When the
    delivered stage touched several modules, the Step 0 Explore fan-out applies here too.
 2. **Decide via AskUserQuestion** using the stage's Gate spec verbatim (its question and
    options; add "stop here" if absent), with the gathered evidence quoted against the

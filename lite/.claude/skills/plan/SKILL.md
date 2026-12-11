@@ -3,9 +3,11 @@ name: plan
 description: >
   Breaks a reviewed plan into sprint files with dependencies and story points. Invoke when
   asked to "break this down into sprints", "create sprints from the plan", "convert to
-  sprints", or "seed the backlog" — and, as "/plan recut", when execution has invalidated
-  un-started backlog sprints ("recut the plan", "replan the backlog").
-argument-hint: "[feature description | proposal number | plan document path | recut <NNN | S-A S-B …>]"
+  sprints", or "seed the backlog" — as "/plan recut", when execution has invalidated
+  un-started backlog sprints ("recut the plan", "replan the backlog") — and, as "/plan amend",
+  when a proposal being executed needs a sprint its breakdown missed ("add a sprint for
+  proposal NNN", "a follow-up sprint", "fill this gap").
+argument-hint: "[feature description | proposal number | plan document path | recut <NNN | S-A S-B …> | amend <NNN> \"<gap>\"]"
 allowed-tools: "Read Edit Write Glob Grep Bash AskUserQuestion Skill Agent Task Workflow WebSearch WebFetch"
 ---
 
@@ -15,8 +17,10 @@ Takes a reviewed plan and breaks it into sprint files in `docs/sprints/backlog/`
 
 ## Boundaries
 
-In scope: breaking a reviewed plan into backlog sprint files, and re-cutting un-started
-backlog sprints when execution invalidates their premises (Recut flow, below). Out of
+In scope: breaking a reviewed plan into backlog sprint files, re-cutting un-started
+backlog sprints when execution invalidates their premises (Recut flow, below), and adding
+a sprint an active proposal's breakdown missed (Amend flow, below — the ONE door for a
+mid-course sprint that serves a proposal). Out of
 scope: reviews of the SOURCE plan (those run separately first if used — this skill
 *consumes* their reports, Phase 1; the breakdown this skill produces is reviewed by its own
 panel in Phase 4), per-sprint certification (`/sprint plan` — this skill leaves
@@ -413,7 +417,8 @@ mid-sprint stop-and-ask or a 2nd PLAN_GAP (full tier) revealed a wrong premise t
 more than the current brief, a dependency landed differently than its Produces contract
 promised, or the codebase moved under a long-lived backlog. PROTOCOL/ORCHESTRATION route
 premise-level failures here; direction changes are NOT recuts — those go through
-`/proposal` (a gate decision or a new proposal) and then a normal `/plan` pass.
+`/proposal` (a gate decision or a new proposal) and then a normal `/plan` pass; and a
+missing sprint whose siblings' premises still hold is an **amend** (below), not a recut.
 
 1. **Structured mismatch first.** The recut's input is: **Expected** (what the plan
    assumed, with the sprint/plan citation) / **Found** (what the code or execution
@@ -448,10 +453,93 @@ premise-level failures here; direction changes are NOT recuts — those go throu
    `sprint: recut S-X..S-Y — [reason] (from /plan recut) [skip ci]`
    (full tier: on `main` under the lock, like Phase 4).
 
+## Amend flow (`/plan amend NNN "<gap>"`)
+
+For when a proposal being executed needs a sprint its breakdown did not cut. Examples: a
+follow-up from a sprint's evidence check or a post-wave review, a foundation sprint a wave
+reshape extracts, a requirement the coverage map missed, or a hole found mid-stage. Before
+this door existed, `/sprint create` wrote those sprints from whatever the conversation
+remembered. Nobody read the proposal, no constraints were copied, nothing linted them and
+nothing recorded them, so they were the sprints that drifted from their proposal.
+`/sprint create`, PROTOCOL's spin-out option and ORCHESTRATION's follow-up and reshape
+steps all route here when the work serves a proposal.
+
+What is not an amend:
+- A premise that died under un-started sprints is a **recut**.
+- A change of direction, or scope the proposal never asked for, goes through
+  **`/proposal`** first.
+
+1. **Read the anchor.**
+   - The proposal core file: Summary, Goals / Non-Goals, Constraints, Direction,
+     `## Decisions`, and the current stage's block and Status row. Phase 1 step 2 decides
+     which stage is current and how state is read.
+   - The latest `## Plan record` entry, in `NNN-title/record.md` when the folder exists.
+   - The sprints already cut for this stage: what they cover, their Produces, and their
+     Pre-Sprint Decisions.
+2. **Name the gap.** State Expected / Found / Why it matters, as Recut does:
+   - Expected: what the breakdown assumed.
+   - Found: what execution or review actually showed, as `file:line` or a landed sprint's
+     evidence.
+   - Why it matters: what goes undelivered without the new sprint.
+
+   Elicit any part the caller did not give. An amend without a named gap is new scope in
+   disguise.
+3. **Anchor check (blocking).** Map the gap to the Goal, or the current stage's
+   `Delivers:` line, that it serves, and quote it. Then run the Phase 4 proposal lints
+   over the gap. The gap must not:
+   - deliver a Non-Goal;
+   - build a rejected alternative's distinctive feature;
+   - pre-build a later stage;
+   - contradict a `D-n`;
+   - waive or loosen one of the proposal's Constraints.
+
+   A gap that maps to no Goal and no stage outcome is **new scope**. A gap that trips a
+   lint is a **departure**. Both are reserved (`docs/DECISION_POLICY.md`): stop and ask
+   via AskUserQuestion, offering:
+   - **"Decide it in the proposal first: `/proposal NNN`"** (recommended). It writes the
+     `D-n` and updates the section, then this flow resumes on current truth.
+   - **"Not this proposal's work: a standalone sprint."** Use `/sprint create` with
+     `Source: — none`.
+   - **"Drop it."** Add a `docs/TODOS.md` row.
+
+   Never cut a sprint that departs from the proposal without recording it.
+
+   Work that only shares a wave or a lineage with the proposal, such as a repo-wide hook
+   fix a wave turned up, maps to no Goal. It is standalone. Do not link it to the
+   proposal.
+4. **Cut** the sprint per Phase 3, exactly as a breakdown sprint is written:
+   - `proposal: NNN` and `stage: k`.
+   - The exact staged Source citation.
+   - Binding constraints copied verbatim from the proposal's current text. A sibling's
+     copy may be stale.
+   - A Why tied to the Goal or `Delivers:` line it serves.
+   - `depends_on` / `blocks` wired against the stage's other sprints. A sprint the amend
+     makes a new blocker of gets the edge too, with matching Produces / Consumes.
+   - `plan_date: null`.
+
+   One amend may add several sprints; the Phase 2 cutting rules apply to them.
+5. **Exit gate + record.**
+   - Run `plan-check.mjs` over the new sprint(s), and run the Phase 4 proposal lints over
+     their bodies.
+   - The plan panel runs only when the amend adds 3+ sprints or any `risk: high` one.
+     Otherwise say in one line that it was skipped.
+   - Append `### YYYY-MM-DD — amend (S-X[..S-Y]) — <gap in a few words>` to the
+     `## Plan record`. It holds the Expected / Found / Why, the Goal or `Delivers:` line
+     the gap maps to, one coverage row per sprint (gap → S-ID), the scope-decisions rows
+     the amend made, and the sentinel last line.
+   - `coverage-ghost` reads an amend entry together with the breakdown it follows, so the
+     earlier sprints stay covered. Re-run `plan-check.mjs --record <proposal path>`.
+   - On a staged proposal, widen the State cell to cover the new id:
+     `planned (S-first..S-last, S-X)`.
+6. **Commit** the sprint(s), INDEX, the record and the State cell together:
+   `sprint: amend S-X — [gap] (from /plan amend NNN) [skip ci]`. In the full tier, commit
+   on `main` under the lock, as Phase 4 does; `regen.mjs` refreshes the waves.
+
 ## Arguments
 
 - Number → proposal number (`docs/proposals/NNN-*.md`).
 - Path → plan document.
 - Text → feature description.
 - `recut <NNN | S-A S-B …>` → Recut flow (above).
+- `amend <NNN> "<gap>"` → Amend flow (above).
 - None → `docs/execution-plan.md` if present, else ask.

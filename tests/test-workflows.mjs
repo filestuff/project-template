@@ -210,7 +210,7 @@ for (const rel of scripts) {
   if (c) {
     const ROUTING = { roles: { planner: { model: "opus", effort: "high" }, "brief-auditor": { model: "sonnet", effort: "medium" }, arbiter: { model: "opus", effort: "xhigh" } } };
     const args = (ids, extra = {}) => ({ waveId: "W-1", repoRoot: "/r", rosterSummary: "roster", routing: ROUTING, members: ids.map((s) => ({ sprint: s, file: `/r/wt/${s}.md`, landedSince: "none" })), ...extra });
-    const verdict = (v, questions = []) => ({ verdict: v, touches_delta: "unchanged", staleness: [], contract_drift: "none", questions, cross_sprint: "none" });
+    const verdict = (v, questions = [], extra = {}) => ({ verdict: v, touches_delta: "unchanged", staleness: [], contract_drift: "none", proposal_drift: "none", questions, cross_sprint: "none", ...extra });
     const audit = (v, blocking = []) => ({ verdict: v, lint: "SUMMARY plan-check: ok", blocking, assumptions: [] });
     const Q = (id) => ({ id, question: `q ${id}?`, options: ["a", "b"], recommended: "a — simpler" });
     const types = (r) => r.calls.map((x) => x.label);
@@ -259,22 +259,36 @@ for (const rel of scripts) {
     r = await run(c, args(["S-001"]), (o) => {
       if (o.agentType === "brief-auditor") return audit("SUFFICIENT");
       if (o.agentType === "arbiter") {
-        if (o.label.endsWith("D-A")) return { class: "taste", decision: "a", principle: "KISS", rejected: "b", undo: "swap", record: "- 2026-11-12 (wave, taste, arbiter): a — principle: KISS — rejected: b — undo: swap" };
-        if (o.label.endsWith("D-B")) return { class: "reserved", decision: "", principle: "security posture", record: "", ask_user: { question: "relax auth?", stake: "exposure", options: ["x", "y"], recommended: "x" } };
-        return null; // D-C: the arbiter never returned
+        if (o.label.endsWith("Q-A")) return { class: "taste", decision: "a", principle: "KISS", rejected: "b", undo: "swap", record: "- 2026-11-12 (wave, taste, arbiter): a — principle: KISS — rejected: b — undo: swap" };
+        if (o.label.endsWith("Q-B")) return { class: "reserved", decision: "", principle: "security posture", record: "", ask_user: { question: "relax auth?", stake: "exposure", options: ["x", "y"], recommended: "x" } };
+        return null; // Q-C: the arbiter never returned
       }
-      return verdict("READY_WITH_QUESTIONS", [Q("D-A"), Q("D-B"), Q("D-C")]);
+      return verdict("READY_WITH_QUESTIONS", [Q("Q-A"), Q("Q-B"), Q("Q-C")]);
     });
-    eq(types(r), ["plan:S-001", "audit:S-001", "decide:S-001:D-A", "decide:S-001:D-B", "decide:S-001:D-C"], "plan-flow: one arbiter per open question");
-    eq(r.result?.decided.map((d) => [d.sprint, d.id, d.class]), [["S-001", "D-A", "taste"]], "plan-flow: taste ruling comes back decided, with its record");
+    eq(types(r), ["plan:S-001", "audit:S-001", "decide:S-001:Q-A", "decide:S-001:Q-B", "decide:S-001:Q-C"], "plan-flow: one arbiter per open question");
+    eq(r.result?.decided.map((d) => [d.sprint, d.id, d.class]), [["S-001", "Q-A", "taste"]], "plan-flow: taste ruling comes back decided, with its record");
     check(r.result?.decided[0].record.includes("(wave, taste, arbiter)"), "plan-flow: the decided entry carries the record line");
-    eq(r.result?.ask.map((a) => [a.id, a.class, a.question]), [["D-B", "reserved", "relax auth?"], ["D-C", "unclassified", "q D-C?"]], "plan-flow: reserved and un-ruled questions go to the user — none is dropped");
+    eq(r.result?.ask.map((a) => [a.id, a.class, a.question]), [["Q-B", "reserved", "relax auth?"], ["Q-C", "unclassified", "q Q-C?"]], "plan-flow: reserved and un-ruled questions go to the user — none is dropped");
     check(r.calls.filter((x) => x.agentType === "arbiter").every((x) => x.model === "opus" && x.effort === "xhigh"), "plan-flow: arbiter runs on its routed model");
 
     // Decide: interactive → no arbiter; every question is the user's
-    r = await run(c, args(["S-001"], { autonomy: "interactive" }), (o) => (o.agentType === "brief-auditor" ? audit("SUFFICIENT") : verdict("READY_WITH_QUESTIONS", [Q("D-A")])));
+    r = await run(c, args(["S-001"], { autonomy: "interactive" }), (o) => (o.agentType === "brief-auditor" ? audit("SUFFICIENT") : verdict("READY_WITH_QUESTIONS", [Q("Q-A")])));
     check(!r.calls.some((x) => x.agentType === "arbiter"), "plan-flow: interactive runs do not consult the arbiter");
     eq([r.result?.decided.length, r.result?.ask.length], [0, 1], "plan-flow: interactive → all questions asked");
+
+    // proposal drift: reserved in every mode, asked first, never sent to the arbiter
+    for (const autonomy of ["gated", "interactive"]) {
+      r = await run(c, args(["S-001", "S-002"], { autonomy }), (o) => {
+        if (o.agentType === "brief-auditor") return audit("SUFFICIENT");
+        if (o.agentType === "arbiter") return { class: "taste", decision: "a", principle: "KISS", rejected: "b", undo: "swap", record: "- 2026-11-12 (wave, taste, arbiter): a — principle: KISS — rejected: b — undo: swap" };
+        return o.label === "plan:S-001" ? verdict("READY_WITH_QUESTIONS", [Q("Q-A")], { proposal_drift: "deliverable 2 builds per-tenant caches — Non-Goal 2 of proposal 041" }) : verdict("READY", [], { proposal_drift: "none" });
+      });
+      const pd = r.result?.ask.filter((a) => a.id === "PROPOSAL") ?? [];
+      eq(pd.map((a) => [a.sprint, a.class]), [["S-001", "reserved"]], `plan-flow (${autonomy}): proposal drift is one reserved ask, only for the drifting sprint`);
+      check(r.result?.ask[0]?.id === "PROPOSAL" && /Non-Goal 2 of proposal 041/.test(pd[0]?.question ?? ""), `plan-flow (${autonomy}): the drift is asked first and names what it contradicts`);
+      check(!r.calls.some((x) => x.label.includes("PROPOSAL")), `plan-flow (${autonomy}): no arbiter rules on proposal drift`);
+    }
+    check(/required: \[[^\]]*'proposal_drift'/.test(c.src), "plan-flow: the verdict schema requires proposal_drift");
 
     r = await run(c, { ...args([]), members: [] }, () => null);
     check(r.error instanceof Error, "plan-flow: empty roster throws");

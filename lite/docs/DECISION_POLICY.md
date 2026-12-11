@@ -20,7 +20,10 @@ Ask. Never auto-decide, whatever the autonomy mode, however obvious the answer l
 - **Whether and what to build** — a proposal's direction, its scope appetite, a stage
   gate, dropping or adding scope the user confirmed.
 - **Overturning the user** — anything that contradicts what the user said or approved,
-  including a recorded Pre-Sprint Decision.
+  including a recorded Pre-Sprint Decision, and including an option that departs from the
+  cited proposal: its Direction, a Goal, a Non-Goal, a Constraint or a `D-n` entry. The
+  user approved the proposal. A sprint-level answer that quietly overturns it is how a
+  sprint drifts from the proposal it serves.
 - **Irreversible or destructive change** — deleting or rewriting stored data, a migration
   that cannot be reversed, rewriting published history, removing a public API.
 - **Security posture** — authentication, authorization, secrets handling, what crosses a
@@ -159,11 +162,32 @@ name the entry it replaces:
 ```
 
 `owner` and `user` are the same decider. An entry is at most three lines; the detail of a
-decision belongs in the section it changed. (Proposals written before v1.18 call the
+decision belongs in the section it changed.
+
+**Write-back.** A decision taken in a sprint can change what its proposal says: a
+departure the user chose, a Goal or stage outcome narrowed or widened, a Constraint
+waived, a proposal detail file amended. Such a decision is recorded in **both** places,
+linked both ways:
+
+```
+sprint:   - YYYY-MM-DD (interactive, reserved, user): <decision> — rejected: <option> — proposal: D-12
+proposal: - D-12 YYYY-MM-DD (interactive, reserved, owner): <decision> — changes: <section> — source: S-NNN
+```
+
+The proposal section it changed is edited to say what is true now, so the next sprint cut
+from the proposal starts from the decision, not from the text it replaced. Where the
+decider cannot edit the proposal, the sprint line ends `— proposal: pending`. A wave or
+train executor is such a decider: the proposal is outside its `touches:`. The
+orchestrator writes it back at the wave's proposal stage check, and the solo session
+writes it back at sprint close. `decisions.mjs --proposal NNN` prints each `pending` as
+PENDING, and each `— proposal: D-n` naming a missing entry as DANGLING. Most sprint
+decisions change nothing the proposal says, and carry no tag. (Proposals written before v1.18 call the
 section `## Decision log` and do not number it; both are read.)
 
 `node scripts/sprint/decisions.mjs` lists them across every artifact (`--class taste`
-shows what was decided on the user's behalf; `--since YYYY-MM-DD` narrows it). There is no
+shows what was decided on the user's behalf; `--since YYYY-MM-DD` narrows it;
+`--proposal NNN` shows one proposal's register with every decision in the sprints that
+serve it). There is no
 second store: the script reads the artifacts.
 
 ## What this file does not do

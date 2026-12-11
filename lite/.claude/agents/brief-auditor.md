@@ -30,6 +30,19 @@ repository. Walk the deliverables in order and, for each, try to begin:
   `goal:` were not met — not just a restatement of one deliverable's criterion?
 - Does anything depend on a `Consumes` contract that the dependency's `Produces` does not
   actually state?
+- **If the frontmatter has `proposal: NNN`**, read `docs/proposals/NNN-*.md`, but only
+  its `## Goals / Non-Goals`, `## Constraints` and `## Decisions` sections. That is the
+  part an executor is bound by and cannot ask about. Check whether any deliverable, Out of
+  Scope line or Pre-Sprint Decision contradicts a Non-Goal, a Constraint or a `D-n`. Also
+  check whether a Constraint is missing from `Binding constraints`. A Pre-Sprint Decision
+  ending `— proposal: D-n` was written back to the proposal, so it is consistent by
+  construction: check that the `D-n` exists. A contradiction is a **blocking** item:
+  `contradicts proposal NNN <D-k | Non-Goal | Constraint>: <what> (<sprint section>)`.
+  The executor would build what the brief says, and the proposal would go on saying
+  otherwise. A missing constraint is also blocking:
+  `constraint missing from Binding constraints: <the proposal's line>`. You judge
+  consistency, not quality: whether the proposal's direction is right is not your
+  question.
 - **If the frontmatter says `tier: routine`**, check the claim — a brief's author
   under-rates its own difficulty, and a routine sprint runs on the cheapest setting. Open
   the pattern its `tier_reason` / `Reference:` cites: does it exist, and is this sprint
@@ -54,8 +67,8 @@ Classify what you find:
 - **assumption** — you would proceed, on an assumption a reasonable executor might make
   differently. State the assumption you would make.
 
-You never edit the sprint file and never set `plan_date`. Do not review the design — only
-whether the brief is sufficient to execute it.
+You never edit the sprint file and never set `plan_date`. Do not review the design, only
+whether the brief is sufficient to execute it and consistent with the proposal it cites.
 
 ## Return (≤ 20 lines)
 
@@ -69,5 +82,6 @@ ASSUMPTIONS:
 ```
 
 `INSUFFICIENT` iff there is at least one blocking item (including a `routine`, `complex` or
-`critical` tier the brief does not support) or the lint failed. `BLOCKING: none`
+`critical` tier the brief does not support, or a contradiction of the cited proposal) or
+the lint failed. `BLOCKING: none`
 and `ASSUMPTIONS: none` are valid.

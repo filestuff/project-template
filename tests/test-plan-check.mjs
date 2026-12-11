@@ -48,6 +48,7 @@ const BL = "docs/sprints/backlog";
 const sprint = ({
   id = "S-001", points = "3", risk = "low", tier = "standard", depends = "[]", blocks = "[]", proposal = "null",
   touches = "[]", deliverables, produces = "— none", consumes = "— none", notes = "", oq, risks, title,
+  context = /^\d+$/.test(proposal) ? "- Source: — none\n- Binding constraints: — none" : "- Source: — none",
 } = {}) => `---
 sprint: ${id}
 status: backlog
@@ -71,7 +72,7 @@ touches: ${touches}
 
 ## Context
 
-- Source: — none
+${context}
 
 ## Scope
 
@@ -453,6 +454,28 @@ recordRejects("record-unresolved", RECORD({ tail: "UNRESOLVED DECISIONS:\n- whic
   check("coverage-ghost: S-001 is covered by the S-001 mention (word-bounded)", rp.code === 0, rp.out);
 }
 {
+  // v1.21.0: /plan amend appends a one-sprint entry; coverage-ghost reads it with the entry it follows
+  const files = {
+    [`${BL}/S-001-first.md`]: sprint({ id: "S-001", proposal: "7", blocks: "[S-002]", produces: "- `Widget` — `src/a.js`: sig" }),
+    [`${BL}/S-002-second.md`]: B({ proposal: "7" }),
+    [`${BL}/S-003-third.md`]: sprint({ id: "S-003", proposal: "7" }),
+  };
+  const amend = (id, gap) => `### 2026-09-10 — amend (${id}) — ${gap}\n\nExpected: x. Found: y.\n\n| Requirement | Sprint |\n|---|---|\n| ${gap} | ${id} |\n\nNO UNRESOLVED DECISIONS\n`;
+  const withAmend = RECORD({ tail: `NO UNRESOLVED DECISIONS\n\n${amend("S-003", "eviction")}`.replace(/\nNO UNRESOLVED DECISIONS\n$/, "\nNO UNRESOLVED DECISIONS") });
+  const ok = withRecord(withAmend, "007-cache.md", files);
+  const r = run(ok.root, ["--record", ok.rec]);
+  check("coverage-ghost: an amend entry covers its sprint and keeps the breakdown's", r.code === 0, r.out + r.err);
+  const two = withRecord(RECORD({ tail: `NO UNRESOLVED DECISIONS\n\n${amend("S-003", "eviction")}\n${amend("S-004", "metrics")}`.replace(/\n+$/, "") }), "007-cache.md", { ...files, [`${BL}/S-004-fourth.md`]: sprint({ id: "S-004", proposal: "7" }) });
+  const r2 = run(two.root, ["--record", two.rec]);
+  check("coverage-ghost: consecutive amend entries all count", r2.code === 0, r2.out + r2.err);
+  const unlisted = withRecord(withAmend, "007-cache.md", { ...files, [`${BL}/S-005-fifth.md`]: sprint({ id: "S-005", proposal: "7" }) });
+  const r3 = run(unlisted.root, ["--record", unlisted.rec]);
+  check("coverage-ghost: a sprint in no entry still fails after an amend", r3.code === 5 && /FAIL coverage-ghost S-005/.test(r3.out), r3.out);
+  const recutAfter = RECORD({ tail: `NO UNRESOLVED DECISIONS\n\n${amend("S-003", "eviction")}\n### 2026-09-12 — recut (S-002 → S-006)\n\n| wiring | S-006 |\n\nNO UNRESOLVED DECISIONS` });
+  const r4 = run(withRecord(recutAfter, "007-cache.md", files).root, ["--record", "docs/proposals/007-cache.md"]);
+  check("coverage-ghost: a later recut resets the window (amend entries before it no longer count)", r4.code === 5 && /FAIL coverage-ghost S-003/.test(r4.out), r4.out);
+}
+{
   // v1.18: a proposal's records may live beside it, in <proposal>/record.md
   const CORE = "---\nstatus: active\nrigor: light\ncreated: 2026-09-01\n---\n\n# Proposal 007: Cache\n\n## Problem\n\nSlow.\n";
   const SIDE = RECORD().replace(/^[\s\S]*?(?=## Plan record)/, "# Record — proposal 007\n\n");
@@ -516,6 +539,33 @@ recordRejects("record-unresolved", RECORD({ tail: "UNRESOLVED DECISIONS:\n- whic
     const r = run(mkRoot({ [`${BL}/S-001-x.md`]: sprint({ tier: "standard" }) }));
     check("tier: standard needs no reason and does not warn", r.code === 0 && !/tier-un/.test(r.out), r.out);
   }
+}
+
+// proposal anchor (v1.21.0): an unlinked citation warns; a linked sprint must carry its constraints
+{
+  const cites = "- Source: `docs/proposals/007-cache.md` (stage 1/2 — gate on completion: keep it?)";
+  const r = run(mkRoot({ [`${BL}/S-001-x.md`]: sprint({ context: cites }) }));
+  check("proposal-unlinked: a body citation with proposal: null warns, does not fail", r.code === 0 && /WARN proposal-unlinked S-001 L\d+/.test(r.out), r.out);
+  const once = run(mkRoot({ [`${BL}/S-001-x.md`]: sprint({ context: `${cites}\n- Why: see docs/proposals/007-cache.md again` }) }));
+  check("proposal-unlinked: reported once per sprint", (once.out.match(/proposal-unlinked/g) ?? []).length === 1, once.out);
+  const linked = run(mkRoot({ [`${BL}/S-001-x.md`]: sprint({ proposal: "7", context: `${cites}\n- Binding constraints: — none` }) }));
+  check("proposal-unlinked: silent once proposal: is set", linked.code === 0 && !/proposal-unlinked/.test(linked.out), linked.out);
+  const inComment = run(mkRoot({ [`${BL}/S-001-x.md`]: sprint({ context: "- Source: — none\n<!-- was docs/proposals/007-cache.md -->" }) }));
+  check("proposal-unlinked: a citation inside an HTML comment is ignored", !/proposal-unlinked/.test(inComment.out), inComment.out);
+
+  rejects("constraints-missing: proposal set, no Binding constraints line", { [`${BL}/S-001-x.md`]: sprint({ proposal: "7", context: cites }) }, "constraints-missing", [], "S-001");
+  rejects("constraints-missing: an empty Binding constraints line", { [`${BL}/S-001-x.md`]: sprint({ proposal: "7", context: `${cites}\n- Binding constraints:` }) }, "constraints-missing");
+  for (const [label, line] of [
+    ["inline value", "- Binding constraints: Node 20 only (proposal §Constraints)"],
+    ["`— none`", "- Binding constraints: — none"],
+    ["bold label", "- **Binding constraints**: p95 < 200 ms"],
+    ["indented sub-list", "- Binding constraints:\n  - Node 20 only\n  - no new datastore"],
+  ]) {
+    const ok = run(mkRoot({ [`${BL}/S-001-x.md`]: sprint({ proposal: "7", context: `${cites}\n${line}` }) }));
+    check(`constraints-missing: passes with ${label}`, ok.code === 0, ok.out);
+  }
+  const unlinked = run(mkRoot({ [`${BL}/S-001-x.md`]: sprint({ context: "- Source: — none" }) }));
+  check("constraints-missing: not applied to a standalone sprint", unlinked.code === 0 && !/constraints-missing/.test(unlinked.out), unlinked.out);
 }
 
 if (failed) { console.error(`${failed} check(s) failed`); process.exit(1); }

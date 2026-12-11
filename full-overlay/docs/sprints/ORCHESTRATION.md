@@ -282,8 +282,10 @@ reports' `CROSS_SPRINT` / `CONTRACT_DRIFT` lines. Record everything in the wave'
 members need, contract misalignment between members), dispatch one **`wave-planner`**
 subagent to read the affected sprint files + code and propose a reshape — classic outcome:
 extract a **foundation sprint** that the members then `depends_on` (create it via
-`/sprint create` + `/sprint plan`, add the edges with `frontmatter.mjs set`, recompute
-waves; affected members drop out of this wave — `--drop` them).
+`/plan amend NNN` when the members serve a proposal, so the new sprint carries the
+proposal's constraints and lands in its Plan record, or via `/sprint create` for
+standalone work; then `/sprint plan` it, add the edges with `frontmatter.mjs set`, and
+recompute waves; affected members drop out of this wave — `--drop` them).
 
 **2d — Locked commit #1 (deepen).** `lock.sh acquire wave-plan-deepen-W-<id>` → copy the
 planners' edits onto the ledger:
@@ -304,7 +306,8 @@ questions (`docs/DECISION_POLICY.md`):
   They go into 2f as written. Nothing to ask.
 - **`ask`** — reserved questions (with the arbiter's stake, options and recommendation),
   plus any question the arbiter did not rule on. Batch them into AskUserQuestion calls
-  (≤4 questions each), labeled `S-NNN D-A: …`.
+  (≤4 questions each), labeled `S-NNN Q-A: …` (`Q-`, never `D-`: a proposal's register
+  owns the `D-n` names, and a sprint-local "D-B" next to them reads as one).
 
 Then show the gate brief once: the **taste** rulings from `decided`, numbered, one line
 each (decision — principle — rejected option). The user accepts them with a word or
@@ -323,7 +326,11 @@ own edits take seconds — the ledger must not sit dirty outside it):
 `- YYYY-MM-DD (wave, <class>, <arbiter|user>): [decision] — principle: … — rejected: … — undo: …`
 (the arbiter's RECORD line verbatim; for a user answer, `(wave, reserved, user)`) — check
 off the answered Open Questions items, apply any option-implied edits the planner
-pre-declared → re-run `claims.mjs waves` if decisions shifted touches → commit
+pre-declared → **write back** any answer that changes what a member's proposal says (a
+departure the user chose, a Goal or stage outcome narrowed or widened, a Binding
+constraint waived): edit the proposal section to current truth, add its `D-n` ending
+`— source: S-NNN`, and end the Pre-Sprint Decision `— proposal: D-n` — same commit →
+re-run `claims.mjs waves` if decisions shifted touches → commit
 `sprint: wave decisions W-<id> — S-A,S-B,… [skip ci]`, release (no push — see Push policy).
 Zero questions → 2e/2f collapse to nothing. Finally remove the planning worktree (`--force`:
 it still holds the planners' uncommitted edits, which 2d already copied and committed):
@@ -620,8 +627,9 @@ rule applies to train checkpoint reviews (base = `pre_wave_sha` from the train's
 reservation — see "Close the train" below).
 
 The master does **not** perform this review itself: it adjudicates the returned findings
-list — fix now (small), spin a follow-up sprint, or accept — and records the disposition in
-wave-plan.md.
+list — fix now (small), spin a follow-up sprint (`/plan amend NNN "<gap>"` when the wave
+serves a proposal, so the follow-up is anchored and recorded; `/sprint create` only for
+standalone work), or accept — and records the disposition in wave-plan.md.
 
 **Outside voice (conditional — at most one extra agent per wave, never per sprint).**
 Dispatch a *second* fresh `reviewer` only if (a) the wave's merged diff touches the
@@ -643,6 +651,20 @@ delivered). For a non-final stage, report: the stage's gate is now due — offer
 `/proposal NNN`. For the FINAL stage (no gate by design), also set the proposal's status
 to delivered in the same commit and say so. Never fold a gate decision
 into the wave close; it needs the proposal's evidence spec, not the wave report.
+**Write-back sweep (same check, every cited proposal, stage finished or not).** Executors
+cannot edit a proposal, so an in-flight decision that changes one reaches you as
+`— proposal: pending`. If nobody writes it back here, nobody ever does: "the master
+records it" is the step that got skipped. Do the following in the same locked commit:
+1. Run `node scripts/sprint/decisions.mjs --proposal NNN`.
+2. Write back every `PENDING` line from this wave's sprints. Edit the section to current
+   truth, add the `D-n` ending `— source: S-NNN`, and replace `pending` with the id in the
+   landed sprint file.
+3. Read each landed sprint's `### Deviations from brief` for a change to the proposal that
+   nobody tagged, and write it back the same way.
+4. Name every un-started sprint of the proposal whose Binding constraints quote text that
+   just changed. It is re-planned before it starts.
+
+The sweep ends at `0 pending`.
 **Where proposal state is written.** A proposal that opens with a `---` header (v1.18+):
 stage state is the stage's row in its `## Status` table (State column), and proposal
 status is the header's `status:` key, with `closed:` set to the date. An older proposal:
@@ -1067,7 +1089,9 @@ carries the full duties; the prompt carries only the per-sprint variables:
   archive. A gap that invalidates the premises
   of **other un-started members or backlog sprints** — not just this brief — escalates
   past in-place repair: drop or finish the affected in-flight work, then route to
-  `/plan recut` for the un-started remainder rather than hand-editing the backlog
+  `/plan recut` for the un-started remainder rather than hand-editing the backlog (a gap
+  that needs a sprint the breakdown never cut, with the other sprints' premises intact, is
+  `/plan amend NNN` instead)
   (a 2nd PLAN_GAP on the same sprint is the hard-stop signal to consider it). Then
   re-dispatch a
   `sprint-planner` in post-start mode against the **worktree copy** of the in-progress file

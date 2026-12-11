@@ -115,6 +115,7 @@ taste` lists what was decided on your behalf.
 | Long-lived proposal format (header state, decision register, rolling-wave stages, `record.md`, size budgets, opt-in `/proposal NNN restructure`) | ✅ | ✅ |
 | Independent review panels for proposals and plans (`design-reviewer` per lens, verified findings, pass mark) | ✅ | ✅ |
 | Planning lints (`proposal-check.mjs`, `plan-check.mjs`) + cold-read brief certification (`brief-auditor`) | ✅ | ✅ (also inside the wave planning pass) |
+| Proposal anchoring (`/plan amend` for mid-course sprints, a proposal-fidelity check in planning and the cold read, sprint decisions written back to the proposal as `D-n` entries, `decisions.mjs --proposal`) | ✅ | ✅ (also in the wave planning pass and the wave's proposal stage check) |
 | Learnings read back into review (`learnings.mjs`, recurring-rule promotion) | ✅ | ✅ |
 | Decision policy (`docs/DECISION_POLICY.md`: mechanical / taste / reserved, one approval gate, `arbiter` agent, `decisions.mjs` audit view) | ✅ | ✅ (waves run gated, trains unattended) |
 | Guard hooks (`scripts/hooks/guard.mjs`) | main-branch force-push / delete protection | + claim-guard, lifecycle-guard, done-gate, subagent event log |

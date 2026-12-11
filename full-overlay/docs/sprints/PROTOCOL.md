@@ -134,6 +134,10 @@ warn (a solo start may proceed after asking; `/sprint wave` instead runs a plann
 such sprints before dispatch, see `ORCHESTRATION.md`). If `plan_date` predates a dependency's
 `end_date` (the waves output tags this `⚠ stale plan`), the plan's `file:line` premises may
 cite code that landed work has since moved — re-verify them before trusting the brief.
+The same holds for the proposal. If `proposal:` is set and `node scripts/sprint/decisions.mjs
+--proposal NNN --since <plan_date>` lists a register `D-n` newer than the brief, that
+decision may have superseded something the brief quotes, such as a constraint or a Goal.
+Re-verify the brief against it, or re-plan, before trusting the brief.
 
 ### Step 2: Dependency Check
 
@@ -259,6 +263,11 @@ do not re-ask them. Then read Context (Why), Scope, Technical Details and Verifi
 surface only the **non-obvious** decisions still open via AskUserQuestion (2–4 max, grouped
 in one call) — starting with any Open Questions items explicitly deferred to start:
 
+**Read the proposal first** when the sprint has `proposal:` set: its Direction, Goals /
+Non-Goals, Constraints and `## Decisions`. Each option you put to the user is labelled
+`consistent with D-n` or `departs from <section>: …`, so that neither of you picks the
+locally neat answer that quietly overturns the proposal.
+
 **Classify before asking** (`docs/DECISION_POLICY.md`). A question the brief, an ADR, the
 decision ladder or the code's convention already settles is *mechanical*: decide it and
 record it — do not ask. What is left is *taste* (reversible, contained) or *reserved*
@@ -280,6 +289,21 @@ permits the branch editing its own sprint file in place) and check off the resol
 Questions item. The sprint file is the entire brief for whoever executes — an answer that
 lives only in this conversation never reaches them. (In wave flows this step is normally
 already done by the planning pass — see `ORCHESTRATION.md` Step 2.)
+
+**Write back what changes the proposal.** Some answers change what the cited proposal,
+or one of its detail files, says. Examples: a departure the user chose, a Goal or stage
+outcome narrowed or widened, a Binding constraint waived. Write that answer back:
+- edit the proposal section so it says what is true now;
+- add a `D-n` line to its `## Decisions` ending `— source: S-NNN`;
+- end the Pre-Sprint Decision with `— proposal: D-n`.
+
+A solo sprint makes these edits in its worktree. Claim the proposal file first
+(`claims.mjs check --paths docs/proposals/NNN-….md`), and the edit lands with the sprint.
+A wave or train executor cannot edit the proposal. It ends the decision
+`— proposal: pending` instead, and the master writes it back at the wave's proposal stage
+check (ORCHESTRATION.md). A decision recorded only in the sprint leaves the proposal
+stating something that is no longer true, and the next sprint cut from it inherits the
+drift.
 
 ---
 
@@ -332,7 +356,10 @@ already done by the planning pass — see `ORCHESTRATION.md` Step 2.)
   target: claim the file if editing it mid-sprint, full tier).
   A gap that invalidates the premises of **other un-started backlog sprints** — not just
   this brief — escalates past in-place repair: finish or descope the current sprint, then
-  route to `/plan recut` rather than hand-editing the backlog.
+  route to `/plan recut` rather than hand-editing the backlog. A gap that leaves the other
+  sprints intact but needs **a sprint the breakdown never cut** routes to `/plan amend NNN`
+  when the sprint serves a proposal. A change of direction routes to `/proposal NNN`. An
+  in-flight decision that changes the proposal follows Phase 1 Step 6's write-back rule.
 - **Deferred work:** anything descoped or discovered-but-not-done goes to `docs/TODOS.md`
   with a backlink to this sprint — not into a comment, not into thin air. (`docs/TODOS.md`
   edits are doc-sync targets; claim the file if editing it mid-sprint.)
@@ -374,7 +401,9 @@ automated criterion, ask via AskUserQuestion:
 - A: "Implement the missing piece now"
 - B: "Descope — leave the box unchecked, append `— descoped: <why> (TODOS #N)` to the
   criterion, and add the TODOS row"
-- C: "Spin out into a follow-up sprint"
+- C: "Spin out into a follow-up sprint": `/plan amend NNN "<gap>"` when this sprint
+  cites a proposal (it anchors the new sprint to the proposal and records it);
+  `/sprint create` only for standalone work
 
 Artifacts that don't fit a line — screenshots, smoke transcripts, measurement or
 investigation reports, operator runbooks — go in
@@ -460,6 +489,18 @@ stage state is the stage's row in its `## Status` table (State column), and prop
 status is the header's `status:` key, with `closed:` set to the date. An older proposal:
 stage state is the stage's `- Status:` line, and proposal status is the `**Status**:`
 line, written `delivered YYYY-MM-DD`.
+
+**Write-back check (every sprint that cites a proposal, last or not).**
+1. Run `node scripts/sprint/decisions.mjs --proposal NNN`.
+2. Every `PENDING` line from this sprint is written back now, in the worktree, with the
+   proposal file claimed. Edit the section to current truth, add the `D-n` with
+   `— source: S-NNN`, and replace `pending` with the id.
+3. Re-read `### Deviations from brief` and the Pre-Sprint Decisions that carry no
+   `— proposal:` tag. Does any of them change what the proposal says (Direction, a Goal,
+   a Non-Goal, a Constraint, a stage outcome, a detail file)? If so, write it back the
+   same way.
+4. Name any un-started sprint of this proposal whose Binding constraints still quote the
+   text that changed. It needs `/sprint plan` again before it starts.
 
 If this was the last:
 - **Staged proposal** → set that stage's state to `delivered YYYY-MM-DD` in the

@@ -168,6 +168,15 @@ it; push later with `push-main.sh --expect S-NNN`, which carries the CI check wi
 
 ### `/sprint create [title]`
 
+0. **Does this serve a proposal?** Check whether the work serves an active proposal. Look
+   at what prompted it (a follow-up to a proposal's sprint, a reshape inside a proposal's
+   wave, a gap in a stage), and at the open `docs/proposals/` whose header `status:` is
+   `active`. If it does, stop here and run **`/plan amend NNN "<gap>"`**. That flow reads
+   the proposal, checks that the gap maps to a Goal, copies the constraints, and records
+   the sprint in the Plan record. A sprint cut here would have none of that, and those
+   sprints are the ones that drift. Proceed below only for standalone work. Work that
+   merely shares a wave or a lineage with a proposal is still standalone: write
+   `Source: — none` and leave `proposal:` null.
 1. `node scripts/sprint/paths.mjs next-id` — the next number, on main (never glob for it:
    ids live in five kinds of folder, and a missed one reuses an id).
 2. **Check `docs/TODOS.md`** for deferred items this sprint could absorb; offer them.
@@ -204,6 +213,17 @@ past briefs failed; don't repeat those gaps.
 3. Zero unresolved Open Questions: resolve each via AskUserQuestion during this pass
    (recording answers as dated Pre-Sprint Decisions entries), or explicitly rewrite it as
    an ask-at-start question with 2–4 concrete options.
+   - **When the sprint has `proposal:` set**, read the proposal's Direction, Goals /
+     Non-Goals, Constraints and `## Decisions` before shaping any question.
+   - Label every option `consistent with D-n` or `departs from <section>: …`. An option
+     that departs is reserved (`docs/DECISION_POLICY.md`): the user approved what it
+     overturns.
+   - **Write-back:** an answer that changes what the proposal (or one of its detail files)
+     says goes back to the proposal in this pass's commit. That includes choosing a
+     departure, narrowing or widening a Goal or a stage outcome, and waiving a Binding
+     constraint. Edit the section to current truth, add a `D-n` line ending
+     `— source: S-NNN`, and end the Pre-Sprint Decision with `— proposal: D-n`.
+   - A Pre-Sprint Decision that stays inside the sprint needs no tag.
 4. Every acceptance criterion states an observable difference — not "works correctly" —
    and is classified **Automated** (with the exact command that demonstrates it) or
    **Manual** (human-confirmed only, per `docs/sprints/sprint-file-guide.md`). A criterion that can't name
@@ -235,7 +255,22 @@ past briefs failed; don't repeat those gaps.
    `tier_reason:` naming the signal or the pattern (`follows src/x.ts:12-40 — same handler
    shape`). You may lower `/plan`'s provisional tier when the code shows the work is
    simpler than the plan implied — with the reason on the record.
-10. **Independent cold read** — you wrote this brief, so you cannot certify it. Dispatch
+10. **Proposal fidelity** (only when `proposal:` is set). Read the proposal core file:
+   Direction, Goals / Non-Goals, Constraints, `## Decisions`, and the current stage
+   block. Confirm three things:
+   - (a) Binding constraints hold every proposal Constraint verbatim, or `— none` when it
+     has none.
+   - (b) No deliverable, Out-of-Scope line or Pre-Sprint Decision contradicts the
+     Direction, a Non-Goal or a `D-n`, unless that decision carries
+     `— proposal: D-n`, which means it was written back.
+   - (c) Every `D-n` dated after this sprint's previous `plan_date` has been read against
+     the brief (`node scripts/sprint/decisions.mjs --proposal NNN --since <plan_date>`).
+     A later decision can quietly invalidate a brief that was certified before it.
+
+   A contradiction is never settled by a silent edit. It is a reserved question
+   (item 3): either the brief changes to match the proposal, or the proposal changes and
+   gets a `D-n`.
+11. **Independent cold read** — you wrote this brief, so you cannot certify it. Dispatch
    one `brief-auditor` subagent (Agent tool; prompt: the sprint file path and the repo
    root — nothing else, least of all your reasoning). `SUFFICIENT` → certify.
    `INSUFFICIENT` → fix every BLOCKING item in the file (an item that needs the user is
@@ -243,7 +278,7 @@ past briefs failed; don't repeat those gaps.
    second `INSUFFICIENT` leaves `plan_date: null`. Write its ASSUMPTIONS into the file
    where they bite — an assumption the executor would have to make is a sentence the
    brief is missing. If subagents cannot run, say so in your report ("cold read: could
-   not run — [why]") and certify on items 1–9 alone; never report a cold read that did
+   not run — [why]") and certify on items 1–10 alone; never report a cold read that did
    not happen.
 
 All pass → `node scripts/sprint/frontmatter.mjs set <file> plan_date "$(date +%F)"`. Any

@@ -27,6 +27,12 @@ If `plan_date` is null the sprint was never certified implementation-ready by `/
 warn and offer via AskUserQuestion: run `/sprint plan S-NNN` first (recommended), or proceed
 with the thin plan.
 
+If `proposal:` is set, run `node scripts/sprint/decisions.mjs --proposal NNN --since
+<plan_date>`. If the proposal's own register gained a `D-n` after the brief was certified,
+the brief may quote what that decision changed: a superseded constraint, a narrowed Goal.
+Offer the same choice, with re-planning recommended. A brief certified against an older
+proposal is stale in the same way a brief certified against older code is.
+
 ### Step 2: Dependency Check
 
 For each sprint in `depends_on` (`node scripts/sprint/paths.mjs find S-NNN` says where it is):
@@ -74,6 +80,11 @@ do not re-ask them. Then read Context (Why), Scope, Technical Details and Verifi
 surface only the **non-obvious** decisions still open via AskUserQuestion (2–4 max, grouped in
 one call) — starting with any Open Questions items explicitly deferred to start.
 
+**Read the proposal first** when the sprint has `proposal:` set: its Direction, Goals /
+Non-Goals, Constraints and `## Decisions`. Each option you put to the user is labelled
+`consistent with D-n` or `departs from <section>: …`, so that neither of you picks the
+locally neat answer that quietly overturns the proposal.
+
 **Classify before asking** (`docs/DECISION_POLICY.md`). A question the brief, an ADR, the
 decision ladder or the code's convention already settles is *mechanical*: decide it and
 record it — do not ask. What is left is *taste* (reversible, contained) or *reserved*
@@ -92,6 +103,18 @@ principle: [which] — rejected: [option] — undo: [how]`; `node scripts/sprint
 lists them across sprints) and check off the resolved Open Questions
 item. An answer that lives only in this conversation is lost to any later session that picks
 the sprint up.
+
+**Write back what changes the proposal.** Some answers change what the cited proposal,
+or one of its detail files, says. Examples: a departure the user chose, a Goal or stage
+outcome narrowed or widened, a Binding constraint waived. Write that answer back in the
+same commit:
+- edit the proposal section so it says what is true now;
+- add a `D-n` line to its `## Decisions` ending `— source: S-NNN`;
+- end the Pre-Sprint Decision with `— proposal: D-n`.
+
+A decision recorded only in the sprint leaves the proposal stating something that is no
+longer true. The next sprint cut from the proposal then inherits the stale text, and the
+drift compounds. Most decisions stay inside the sprint and need no tag.
 
 ---
 
@@ -147,12 +170,17 @@ Phase 2 solo exactly as written.
 - **Blockers/ambiguity:** do NOT guess or skip — ask via AskUserQuestion with concrete
   alternatives. If a deliverable turns out unnecessary, ask whether to skip and update the
   sprint file. Hit an unexpected bug or failing test? Use `/debug` — root-cause before fixing.
+  An in-flight decision that changes the proposal follows the same
+  write-back rule as Phase 1 Step 5, in the deliverable's commit.
   If the stop was caused by a brief gap (stale premise, missing file, unevaluable criterion),
   log one line in `docs/sprints/PLANNING_LEARNINGS.md` after resolving it (create if absent;
   newest first — readers read the newest 20, older entries are never deleted: they are the
   archive). A gap that invalidates the premises of **other un-started backlog
   sprints** — not just this brief — escalates past in-place repair: finish or descope the
-  current sprint, then route to `/plan recut` rather than hand-editing the backlog.
+  current sprint, then route to `/plan recut` rather than hand-editing the backlog. A gap
+  that leaves the other sprints intact but needs **a sprint the breakdown never cut**
+  routes to `/plan amend NNN` when the sprint serves a proposal. A change of direction
+  routes to `/proposal NNN`.
 - **Deferred work:** anything descoped or discovered-but-not-done goes to `docs/TODOS.md`
   with a backlink to this sprint — not into a comment, not into thin air.
 
@@ -186,7 +214,9 @@ AskUserQuestion:
 - A: "Implement the missing piece now"
 - B: "Descope — leave the box unchecked, append `— descoped: <why> (TODOS #N)` to the
   criterion, and add the TODOS row"
-- C: "Spin out into a follow-up sprint"
+- C: "Spin out into a follow-up sprint": `/plan amend NNN "<gap>"` when this sprint
+  cites a proposal (it anchors the new sprint to the proposal and records it);
+  `/sprint create` only for standalone work
 
 Artifacts that don't fit a line — screenshots, smoke transcripts, measurement or
 investigation reports, operator runbooks — go in
@@ -242,6 +272,21 @@ stage state is the stage's row in its `## Status` table (State column), and prop
 status is the header's `status:` key, with `closed:` set to the date. An older proposal:
 stage state is the stage's `- Status:` line, and proposal status is the `**Status**:`
 line, written `delivered YYYY-MM-DD`.
+
+**Write-back check (every sprint that cites a proposal, last or not).**
+1. Run `node scripts/sprint/decisions.mjs --proposal NNN`.
+2. Every `PENDING` line from this sprint is written back now. Edit the section to current
+   truth, add the `D-n` with `— source: S-NNN`, and replace `pending` with the id.
+3. Re-read `### Deviations from brief` and the Pre-Sprint Decisions that carry no
+   `— proposal:` tag. Does any of them change what the proposal says (Direction, a Goal,
+   a Non-Goal, a Constraint, a stage outcome, a detail file)? If so, write it back the
+   same way.
+4. Name any un-started sprint of this proposal whose Binding constraints still quote the
+   text that changed. It needs `/sprint plan` again before it starts.
+
+All of these edits ride Step 4's close commit. A sprint that closes having changed the
+proposal without saying so leaves the next sprint planned against a proposal that is no
+longer true.
 
 If this was the last:
 - **Staged proposal, non-final stage** → set that stage's state to
