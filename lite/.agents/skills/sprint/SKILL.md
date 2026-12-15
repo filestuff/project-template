@@ -41,7 +41,7 @@ Execute **Phase 3: Post-Sprint** from `docs/sprints/PROTOCOL.md`:
 4. **Step 3.5 Risk-Tiered Review (cross-provider Claude model)**: for high-risk diffs (`docs/sprints/review-calibration.md`), run an independent **Claude** review via:
    ```bash
    node scripts/sprint/cross-review.mjs \
-     --role reviewer --host gemini --tier <tier> --lens review \
+     --role reviewer --host gemini --tier <tier> --risk high --lens review \
      --worktree "$(pwd)" --diff-spec "git diff <start-sha>..HEAD" \
      --sprint-file "<path to in-progress sprint file>" --repo-root "$(pwd)"
    ```

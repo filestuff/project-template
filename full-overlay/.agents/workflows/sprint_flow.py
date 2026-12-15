@@ -6,7 +6,10 @@
 #             pro for complex/critical); BLOCKED -> arbiter (pro); ESCALATE -> next tier.
 #   Doc-sync  doc-sync (flash) over the branch diff; executor applies edits & ticks Close rows.
 #   Review    cross-provider Claude reviewer(s) via scripts/sprint/cross-review.mjs --host gemini
-#             (1 pass or 3 focused lenses for risk: high; respects reviewer_lens.tests).
+#             (1 pass or 3 focused lenses for risk: high; respects reviewer_lens.tests). The script
+#             budgets the cross-provider quota (security/tests lenses run on the host unless the tier
+#             is critical) and steps down / falls back on a quota limit — except critical / risk:
+#             high, which park. The review record names who actually reviewed each lens.
 #   Verify    host-provider Gemini finding-verifier (flash) refutes Critical/Important findings.
 #   Fix       bounded fix loop (max 2 rounds) on sprint-executor + finding-verifier re-checks.
 import asyncio
@@ -649,6 +652,8 @@ async def run_cross_code_review(lens_obj):
         "gemini",
         "--tier",
         current_tier(),
+        "--risk",
+        "high" if high_risk else "low",
         "--lens",
         lens_obj["key"],
         "--model-class",
@@ -697,7 +702,7 @@ async def verify_code_finding(idx, f):
     prompt = (
         "You are the finding-verifier subagent. Follow your agent instructions "
         "(.agents/agents/finding-verifier.md).\n\n"
-        f"A cross-provider Claude code reviewer raised this finding on `{diff_spec}`. "
+        f"An independent code reviewer raised this finding on `{diff_spec}`. "
         "Try to refute it against the code at the branch HEAD.\n\n"
         f"- Severity claimed: {f['severity']} (Critical = correctness/security/data-loss; Important = will bite; Minor = note only). Map downgrade to downgrade-major (-> Important) or downgrade-minor (-> Minor).\n"
         f"- Location: {f['location']}\n"
@@ -738,6 +743,7 @@ ran_lenses = [
         "lens": LENSES[i]["key"],
         "ok": bool(reviews[i]),
         "summary": reviews[i].get("summary", "") if reviews[i] else "reviewer did not return",
+        **({"reviewed_by": reviews[i]["reviewed_by"]} if reviews[i] and reviews[i].get("reviewed_by") else {}),
     }
     for i in range(len(LENSES))
 ]
@@ -902,6 +908,16 @@ else:
     lens_names = ", ".join(r["lens"] for r in ran_lenses)
     pass_label = "high-risk deep pass" if high_risk else "standard pass"
     review_record = [f"— no material issues found ({lens_names}; cross-provider Claude review, {pass_label})"]
+
+# Who actually reviewed — a degraded review (budget / quota step-down / quota fallback) is never silent.
+reviewers = [r for r in ran_lenses if r.get("reviewed_by")]
+if reviewers:
+    parts = []
+    for r in reviewers:
+        rb = r["reviewed_by"]
+        why = f"; {rb['reason']}" if rb.get("reason") else ""
+        parts.append(f"{r['lens']} — {rb.get('model')} ({rb.get('provider')} via {rb.get('via')}{why})")
+    review_record.append(f"- Reviewed by: {'; '.join(parts)}")
 
 if unreviewed:
     review_record.append(f"- REVIEW INCOMPLETE — lens(es) that did not run: {', '.join(unreviewed)}")

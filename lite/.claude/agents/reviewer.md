@@ -14,9 +14,16 @@ another) after implementation is complete and before opening a PR.
 
 ## Cross-provider execution (mandatory in Claude Code)
 
-When running in **Claude Code**, sprint, wave, and train code reviews MUST execute on a
-**Gemini 4** model (`gemini-4-neon-*` or `gemini-4-hydrogen-*` per tier/lens) via the
-shared runner so the reviewer is from a different provider than the author. After checking
+When running in **Claude Code**, sprint, wave, and train code reviews MUST execute through
+the shared runner, which sends them to a **Gemini 4** model (`gemini-4-neon-*` or
+`gemini-4-hydrogen-*` per tier/lens) so the reviewer is from a different provider than the
+author. Cross-provider quota is limited, so the runner budgets it: the `review` and
+`correctness` lenses always go to Gemini; `security` and `tests` go to Gemini only on a
+`critical` sprint, otherwise the runner runs them itself on the host provider in a fresh
+context. On a quota or rate-limit error it retries once, steps down a Gemini model, then
+falls back to the host provider — except on `critical` / `risk: high` sprints, where it
+exits `5` instead. The choice is the runner's, never yours; every result says who reviewed
+it (`reviewed_by`, or the `reviewed-by` comment line). After checking
 the diff-base guard below (never review an empty diff on the default branch), do NOT
 review the diff yourself — on your first turn run:
 
@@ -25,6 +32,7 @@ node <repo-root>/scripts/sprint/cross-review.mjs \
   --role reviewer \
   --host claude \
   --tier <routine|standard|complex|critical> \
+  --risk <low|high> \
   --lens <review|correctness|security|tests> \
   --worktree "<abs-worktree-or-repo-path>" \
   --diff-spec "<exact git diff command>" \
@@ -37,11 +45,11 @@ node <repo-root>/scripts/sprint/cross-review.mjs \
 ```
 
 Pass `--json` when structured output was requested and emit the returned JSON verbatim as
-your structured output (without editing, adding, or filtering Gemini's findings). When
-dispatched without a schema, return the runner's text output verbatim. **Fail closed**: if
-`cross-review.mjs` exits non-zero (other than `CROSS_REVIEW=off` set explicitly by the
-user), do NOT substitute a Claude self-review — report the error so the review is recorded
-as incomplete. Only follow the in-agent procedure below if the user explicitly set
+your structured output (without editing, adding, or filtering the findings, and keeping
+`reviewed_by`). When dispatched without a schema, return the runner's text output verbatim.
+**Fail closed**: if `cross-review.mjs` exits non-zero (other than `CROSS_REVIEW=off` set
+explicitly by the user), do NOT substitute a Claude self-review — report the error (exit `5`
+= quota exhausted, no fallback allowed) so the review is recorded as incomplete. Only follow the in-agent procedure below if the user explicitly set
 `CROSS_REVIEW=off`.
 
 ## Scope

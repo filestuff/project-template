@@ -99,7 +99,14 @@ proposal, plan, and sprint review steps (`design-reviewer` and `reviewer`),
 **opposite provider** — Gemini 4 (via `agy -p`) when running in Claude Code, and Claude
 (via `claude -p`, with fallback to `agy -p --model claude-...`) when running in
 Antigravity — while `finding-verifier` and `brief-auditor` stay on the host provider for
-adversarial second-opinion verification. The planner assigns `tier:` when it certifies the brief, having just read the code,
+adversarial second-opinion verification. The other provider's plan has limited usage, so that
+routing is budgeted (`cross_review` in `routing.json`): the single review pass and the
+`correctness` lens always go cross-provider; `security` and `tests` only on a `critical`
+sprint, otherwise they run on the host in a fresh context; in a design panel only the first
+lens does. A quota or rate-limit error is retried once, stepped down to a smaller model of
+that provider, then run on the host — except for `critical` or `risk: high` sprints, which
+stop and park for you (`cross-review.mjs` exit 5). Every review records who actually ran it
+(provider, model, and why it was not the planned model). The planner assigns `tier:` when it certifies the brief, having just read the code,
 and records why. `standard` is the default and both ends are earned: a sprint is `routine` only if it
 meets every item on a checklist, and `complex` or `critical` only on a named signal the
 brief shows — a lint and an independent cold reader verify both. Risk does not set the

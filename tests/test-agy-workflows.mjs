@@ -111,7 +111,7 @@ const argv = process.argv.slice(2);
 const flag = (k) => { const i = argv.indexOf("--" + k); return i >= 0 ? argv[i + 1] : null; };
 const lens = flag("lens") || "review";
 const logFile = process.env.MOCK_CR_LOG;
-if (logFile) appendFileSync(logFile, JSON.stringify({ role: flag("role"), host: flag("host"), tier: flag("tier"), lens, modelClass: flag("model-class"), effort: flag("effort"), sprintFiles: flag("sprint-files") }) + "\\n");
+if (logFile) appendFileSync(logFile, JSON.stringify({ role: flag("role"), host: flag("host"), tier: flag("tier"), risk: flag("risk"), panelIndex: flag("panel-index"), lens, modelClass: flag("model-class"), effort: flag("effort"), sprintFiles: flag("sprint-files") }) + "\\n");
 const table = JSON.parse(readFileSync(process.env.MOCK_CR_TABLE, "utf8"));
 const entry = table[lens] ?? table["*"];
 if (!entry || entry.fail) { process.stderr.write("mock review failed\\n"); process.exit(1); }
@@ -207,6 +207,23 @@ for (const rel of SCRIPTS) {
   check(r.result?.pass === false, "design_review.py: failed cross-review fails gate");
   eq(r.result?.failing, ["architecture"], "design_review.py: failed lens listed in failing");
 
+  // Panel index: each lens is told its 0-based position; reviewed_by reaches the result
+  r = runPyWorkflow(
+    "lite/.agents/workflows/design_review.py",
+    { args: base, agents: [] },
+    {
+      feasibility: { lens: "feasibility", score: 9, findings: [], summary: "ok", reviewed_by: { provider: "claude", model: "opus", via: "claude" } },
+      architecture: { lens: "architecture", score: 8, findings: [], summary: "ok", reviewed_by: { provider: "gemini", model: "gemini-4-neon-high", via: "agy", reason: "budget" } },
+    },
+  );
+  // Lenses run in parallel, so the call order varies — compare order-independently.
+  eq(
+    Object.fromEntries(r.crCalls.map((c) => [c.lens, c.panelIndex]).sort(([a], [b]) => a.localeCompare(b))),
+    { architecture: "1", feasibility: "0" },
+    "design_review.py: passes --panel-index per lens",
+  );
+  eq(r.result?.lenses.map((l) => l.reviewed_by?.reason ?? null), [null, "budget"], "design_review.py: reviewed_by reaches the returned lenses");
+
   // Plan kind forwards sprintFiles
   r = runPyWorkflow(
     "lite/.agents/workflows/design_review.py",
@@ -284,8 +301,8 @@ for (const rel of SCRIPTS) {
       ],
     },
     {
-      correctness: { findings: [{ severity: "Critical", confidence: 9, location: "a.ts:3", quote: "bad()", description: "null crash", fix: "guard" }], summary: "1 issue" },
-      security: { findings: [], summary: "clean" },
+      correctness: { findings: [{ severity: "Critical", confidence: 9, location: "a.ts:3", quote: "bad()", description: "null crash", fix: "guard" }], summary: "1 issue", reviewed_by: { provider: "claude", model: "claude-opus-5-5-high", via: "claude" } },
+      security: { findings: [], summary: "clean", reviewed_by: { provider: "claude", model: "opus", via: "claude", reason: "budget" } },
       tests: { findings: [], summary: "clean" },
     },
   );
@@ -299,6 +316,9 @@ for (const rel of SCRIPTS) {
     [...r.crCalls].sort((a, b) => a.lens.localeCompare(b.lens)).map((c) => [c.lens, [c.host, c.modelClass, c.effort]]),
   );
   eq(crByLens, { correctness: ["gemini", "opus", "high"], security: ["gemini", "opus", "high"], tests: ["gemini", "sonnet", "high"] }, "sprint_flow.py: 3-lens Claude cross-review respects reviewer_lens.tests");
+  check(r.crCalls.every((c) => c.risk === "high"), "sprint_flow.py: a high-risk sprint passes --risk high to every lens");
+  const by = (r.result?.review_record ?? []).find((l) => l.startsWith("- Reviewed by:")) ?? "";
+  check(by.includes("security — opus (claude via claude; budget)") && by.includes("correctness — claude-opus-5-5-high"), `sprint_flow.py: the review record names who reviewed each lens: ${by}`);
 }
 
 if (failed) {

@@ -312,16 +312,19 @@ and the evidence rules; the Rigor tier selects the lenses:
 | standard | feasibility, architecture, scope |
 | critical | feasibility, architecture, scope, operability, tests — plus security (auth, secrets, payments, trust boundary) and data (stored data or schema) when touched |
 
-**Running it.** Each `design-reviewer` lens executes cross-provider on **Gemini 4** via
-`scripts/sprint/cross-review.mjs --role design-reviewer --host claude` (while
-`finding-verifier` stays on Claude for adversarial verification). When the Workflow tool is
+**Running it.** Each `design-reviewer` lens runs via
+`scripts/sprint/cross-review.mjs --role design-reviewer --host claude`, which budgets the
+limited Gemini quota: the panel's first lens (`--panel-index 0`) executes cross-provider on
+**Gemini 4**, the rest on the host in a fresh context; on a quota limit it retries, steps
+down, then falls back to the host, and each result's `reviewed_by` says who actually ran it
+(`finding-verifier` stays on Claude for adversarial verification). When the Workflow tool is
 available, run
 `Workflow({ name: "design-review", args: { kind: "proposal", artifact:
 "<abs path to the proposal>", repoRoot: "<abs repo root>", lenses: [...] } })` — it runs
 the lenses, verifies the findings and returns the structured result below. Otherwise do
 the same by hand with the Agent tool (named Task on older harnesses): dispatch every
 lens's `design-reviewer` in ONE message (prompt: the proposal path, the repo root, the
-lens name — nothing of your own reasoning), then dispatch one `finding-verifier` per
+lens name and its 0-based panel index — nothing of your own reasoning), then dispatch one `finding-verifier` per
 `blocker` / `major` finding, again in one message.
 
 **Verification before action.** A reviewer's finding is a claim. Every `blocker` and
@@ -351,7 +354,8 @@ before recording the review.
 
 **Record it.** Append to `## Review record` — in `docs/proposals/{NNN}-{kebab-title}/record.md`
 when that folder exists, otherwise at the end of the proposal: per round, a dated entry
-with one row per lens (score; findings kept / refuted / fixed) and the last line exactly
+with one row per lens (score; findings kept / refuted / fixed; and `reviewed_by` — model,
+plus its reason when it was not the planned cross-provider model) and the last line exactly
 `REVIEW: PASS` or `REVIEW: OPEN — [n] finding(s) carried to Open questions`. `/plan`
 refuses a proposal whose record is missing (the lint's `review-missing` rule fires once
 status leaves `draft`). Then re-run `proposal-check.mjs` — fixes can break citations.

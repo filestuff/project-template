@@ -2,9 +2,10 @@
 // Tests scripts/sprint/cross-review.mjs: provider/model/effort resolution across all
 // roles/tiers/lenses/hosts, JSON & text envelope parsing via mock agy/claude binaries,
 // automatic claude -> agy-claude fallback with xhigh -> high clamping, fail-closed errors,
-// and CROSS_REVIEW=off opt-out.
+// CROSS_REVIEW=off opt-out, and (v1.23) the cross-provider budget plus quota handling:
+// retry -> step-down -> host fallback, never a fallback on critical / risk high (exit 5).
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -85,12 +86,61 @@ function makeMockBin(name, scriptBody) {
     eq(p.transports[1].model, wantAgyClaude, `gemini host reviewer tier=${tier} fallback -> ${wantAgyClaude}`);
   }
 
-  // reviewer_lens.tests: cheaper model below critical, full reviewer on critical
+  // reviewer_lens.tests: cheaper model below critical, full reviewer on critical. Below critical
+  // the tests lens is also budgeted to the HOST provider (v1.23), still on the cheaper model.
   r = run(["--role", "reviewer", "--host", "claude", "--tier", "standard", "--lens", "tests", "--repo-root", FULL_ROUTING_DIR, "--dry-run"]);
-  eq(JSON.parse(r.stdout).transports[0].model, "gemini-4-hydrogen-high", "tests lens on standard -> gemini-4-hydrogen-high");
+  p = JSON.parse(r.stdout);
+  eq([p.route, p.provider, p.transports.map((t) => [t.transport, t.model, t.effort])], ["host", "claude", [["claude", "sonnet", "high"]]], "tests lens on standard -> host claude sonnet/high (budget)");
 
   r = run(["--role", "reviewer", "--host", "claude", "--tier", "critical", "--lens", "tests", "--repo-root", FULL_ROUTING_DIR, "--dry-run"]);
   eq(JSON.parse(r.stdout).transports[0].model, "gemini-4-neon-xhigh", "tests lens on critical -> gemini-4-neon-xhigh (except=[critical])");
+
+  // ---- budget routing (v1.23): which passes go cross-provider
+  const plan = (extra) => JSON.parse(run(["--repo-root", FULL_ROUTING_DIR, "--dry-run", ...extra]).stdout);
+  const routeOf = (extra) => {
+    const q = plan(extra);
+    return [q.route, q.provider, q.transports[0].transport];
+  };
+  for (const lens of ["review", "correctness"]) {
+    eq(routeOf(["--role", "reviewer", "--host", "claude", "--tier", "standard", "--lens", lens]), ["cross", "gemini", "agy"], `lens ${lens} is always cross-provider (host claude)`);
+    eq(routeOf(["--role", "reviewer", "--host", "gemini", "--tier", "routine", "--lens", lens]), ["cross", "claude", "claude"], `lens ${lens} is always cross-provider (host gemini)`);
+  }
+  for (const lens of ["security", "tests"]) {
+    for (const tier of ["routine", "standard", "complex"]) {
+      eq(routeOf(["--role", "reviewer", "--host", "claude", "--tier", tier, "--lens", lens]), ["host", "claude", "claude"], `lens ${lens} on ${tier} runs on the host (claude -p)`);
+      eq(routeOf(["--role", "reviewer", "--host", "gemini", "--tier", tier, "--lens", lens]), ["host", "gemini", "agy"], `lens ${lens} on ${tier} runs on the host (agy gemini)`);
+    }
+    eq(routeOf(["--role", "reviewer", "--host", "claude", "--tier", "critical", "--lens", lens]), ["cross", "gemini", "agy"], `lens ${lens} on critical goes cross-provider`);
+  }
+  // the host route is a fresh claude -p / agy -p with the same read-only tooling as the cross route
+  p = plan(["--role", "reviewer", "--host", "claude", "--tier", "standard", "--lens", "security"]);
+  eq([p.routeReason, p.hostFallback.allowed, p.transports.length], ["budget", false, 1], "a budgeted host route has no further fallback and one transport");
+  check(p.transports[0].args.includes("--allowedTools") && p.transports[0].args.includes("dontAsk"), "host claude route keeps the read-only tool allowlist");
+  p = plan(["--role", "reviewer", "--host", "gemini", "--tier", "standard", "--lens", "security"]);
+  eq(p.transports[0].model, "gemini-4-neon-high", "host gemini route uses the gemini model for the tier");
+
+  // design panel: only the first lens is cross-provider
+  const design = ["--role", "design-reviewer", "--host", "claude", "--artifact", "/tmp/p.md"];
+  eq(routeOf([...design, "--panel-index", "0", "--lens", "feasibility"]), ["cross", "gemini", "agy"], "design panel index 0 goes cross-provider");
+  eq(routeOf([...design, "--panel-index", "1", "--lens", "architecture"]), ["host", "claude", "claude"], "design panel index 1 runs on the host");
+  eq(routeOf([...design, "--panel-index", "3", "--lens", "risk"]), ["host", "claude", "claude"], "design panel index 3 runs on the host");
+  eq(routeOf([...design, "--lens", "feasibility"]), ["cross", "gemini", "agy"], "design review without --panel-index stays cross-provider (old callers)");
+  eq(routeOf(["--role", "design-reviewer", "--host", "gemini", "--artifact", "/tmp/p.md", "--panel-index", "2"]), ["host", "gemini", "agy"], "design panel index 2 on a gemini host runs on agy gemini");
+
+  // fallback policy shown in the plan: critical / risk high never fall back
+  const fb = (extra) => plan(["--role", "reviewer", "--host", "claude", "--lens", "review", ...extra]).hostFallback;
+  eq([fb(["--tier", "standard"]).allowed, fb(["--tier", "standard"]).transports.map((t) => t.model)], [true, ["opus"]], "standard sprint may fall back to the host");
+  eq([fb(["--tier", "critical"]).allowed, fb(["--tier", "critical"]).blockedBy], [false, ["tier critical"]], "critical sprint never falls back");
+  eq([fb(["--tier", "standard", "--risk", "high"]).allowed, fb(["--tier", "standard", "--risk", "high"]).blockedBy], [false, ["risk high"]], "risk high never falls back");
+  eq(fb(["--tier", "standard", "--no-host-fallback"]).allowed, false, "--no-host-fallback blocks the fallback");
+  eq(plan(["--role", "reviewer", "--host", "claude", "--tier", "standard"]).transports[0].step_down, "gemini-4-hydrogen-high", "the plan names the step-down model");
+
+  // built-in defaults apply when routing.json predates the cross_review key
+  const oldDir = join(tmp, "old-routing-repo");
+  mkdirSync(join(oldDir, "scripts/sprint"), { recursive: true });
+  writeFileSync(join(oldDir, "scripts/sprint/routing.json"), JSON.stringify({ roles: { reviewer: { model: "opus", effort: "high" } } }));
+  p = JSON.parse(run(["--role", "reviewer", "--host", "claude", "--lens", "security", "--repo-root", oldDir, "--dry-run"]).stdout);
+  eq([p.route, p.quota.retries, p.hostFallback.allowed], ["host", 1, false], "a routing.json without cross_review gets the built-in budget policy");
 
   // --no-fallback removes agy-claude
   r = run(["--role", "reviewer", "--host", "gemini", "--tier", "standard", "--no-fallback", "--repo-root", FULL_ROUTING_DIR, "--dry-run"]);
@@ -187,6 +237,41 @@ const mockFail = makeMockBin("mock-fail", `process.stderr.write("auth expired\\n
   check(r.status === 0 && r.stdout.startsWith("<!-- reviewed-by: opus (claude via claude) -->"), `text mode attribution header: ${r.stdout}`);
 }
 
+// reviewed_by names who reviewed; no reason when the planned cross-provider model ran
+{
+  const r = run(
+    ["--role", "design-reviewer", "--host", "claude", "--kind", "proposal", "--lens", "feasibility", "--panel-index", "0", "--artifact", "/tmp/p.md", "--repo-root", FULL_ROUTING_DIR, "--json"],
+    { CROSS_REVIEW_AGY_BIN: mockAgyOk },
+  );
+  eq(JSON.parse(r.stdout).reviewed_by, { provider: "gemini", model: "gemini-4-neon-high", via: "agy" }, "reviewed_by on a planned cross-provider review carries no reason");
+}
+
+// Budgeted lens runs on the host and says so
+{
+  const r = run(
+    ["--role", "reviewer", "--host", "claude", "--tier", "standard", "--lens", "security", "--worktree", "/tmp/wt", "--repo-root", FULL_ROUTING_DIR, "--json"],
+    { CROSS_REVIEW_CLAUDE_BIN: mockClaudeOk, CROSS_REVIEW_AGY_BIN: mockFail },
+  );
+  check(r.status === 0, `budgeted host review failed: ${r.stderr}`);
+  eq(JSON.parse(r.stdout).reviewed_by, { provider: "claude", model: "opus", via: "claude", reason: "budget" }, "budgeted lens runs on host claude, reason budget");
+  check(/reason=budget/.test(r.stderr), `stderr logs the reason: ${r.stderr}`);
+  const t = run(
+    ["--role", "reviewer", "--host", "claude", "--tier", "standard", "--lens", "security", "--worktree", "/tmp/wt", "--repo-root", FULL_ROUTING_DIR],
+    { CROSS_REVIEW_CLAUDE_BIN: mockClaudeOk },
+  );
+  check(t.stdout.startsWith("<!-- reviewed-by: opus (claude via claude; budget) -->"), `text header carries the reason: ${t.stdout}`);
+}
+
+// Host=gemini mirror: budgeted lens runs on agy gemini
+{
+  const r = run(
+    ["--role", "reviewer", "--host", "gemini", "--tier", "standard", "--lens", "tests", "--worktree", "/tmp/wt", "--repo-root", FULL_ROUTING_DIR, "--json"],
+    { CROSS_REVIEW_CLAUDE_BIN: mockFail, CROSS_REVIEW_AGY_BIN: mockAgyOk },
+  );
+  check(r.status === 0, `budgeted gemini-host review failed: ${r.stderr}`);
+  eq(JSON.parse(r.stdout).reviewed_by, { provider: "gemini", model: "gemini-4-hydrogen-high", via: "agy", reason: "budget" }, "host=gemini budgeted lens runs on agy gemini (tests lens -> sonnet class -> hydrogen)");
+}
+
 // Fail-closed when all transports fail
 {
   const r = run(
@@ -227,6 +312,142 @@ const mockFail = makeMockBin("mock-fail", `process.stderr.write("auth expired\\n
 
   r = run([...base, "--sprint-file", join(wt, "docs/sprints/in-progress/S-999-*.md")], { CROSS_REVIEW_AGY_BIN: echoPrompt, TMPDIR: childTmp });
   check(JSON.parse(r.stdout).summary.includes("S-999-*.md"), "an unmatched glob is passed through unchanged");
+}
+
+// ---------------------------------------------------------------- 3. quota handling
+// A scripted mock provider: each call appends to a log and replays the next scripted outcome
+// for the model it was asked for ("quota" | "ok" | "fail"); past the script it answers ok.
+function scriptedBin(name, script) {
+  const logFile = join(tmp, `${name}.log`);
+  writeFileSync(logFile, "");
+  const bin = makeMockBin(
+    name,
+    `
+import { appendFileSync, readFileSync } from "node:fs";
+const args = process.argv.slice(2);
+const model = args[args.indexOf("--model") + 1];
+const log = ${JSON.stringify(logFile)};
+const seen = readFileSync(log, "utf8").split("\\n").filter(Boolean).length;
+appendFileSync(log, model + "\\n");
+const script = ${JSON.stringify(script)};
+const step = script[seen] ?? "ok";
+if (step === "quota") { process.stderr.write("Error 429: RESOURCE_EXHAUSTED — quota exceeded for " + model + "\\n"); process.exit(1); }
+if (step === "quota-json") { process.stdout.write(JSON.stringify({ status: "ERROR", error: "You have reached your usage limit" })); process.exit(0); }
+if (step === "fail") { process.stderr.write("auth expired\\n"); process.exit(1); }
+const structured = { findings: [], summary: "clean (" + model + ")" };
+process.stdout.write(JSON.stringify({ status: "SUCCESS", is_error: false, response: JSON.stringify(structured), result: JSON.stringify(structured), structured_output: structured }));
+`,
+  );
+  return { bin, calls: () => readFileSync(logFile, "utf8").split("\n").filter(Boolean) };
+}
+
+const NOWAIT = { CROSS_REVIEW_QUOTA_WAIT: "0" };
+const code = (extra) => ["--role", "reviewer", "--host", "claude", "--lens", "review", "--worktree", "/tmp/wt", "--repo-root", FULL_ROUTING_DIR, "--json", ...extra];
+
+// quota -> retry (same model) -> success: not a degraded review, no reason
+{
+  const agy = scriptedBin("agy-retry", ["quota", "ok"]);
+  const r = run(code(["--tier", "standard"]), { CROSS_REVIEW_AGY_BIN: agy.bin, ...NOWAIT });
+  check(r.status === 0, `quota retry should succeed: ${r.stderr}`);
+  eq(agy.calls(), ["gemini-4-neon-high", "gemini-4-neon-high"], "quota is retried once on the same model");
+  eq(JSON.parse(r.stdout).reviewed_by, { provider: "gemini", model: "gemini-4-neon-high", via: "agy" }, "a retry that succeeds leaves reviewed_by unchanged");
+}
+
+// quota, quota -> step down to the next smaller gemini -> success
+{
+  const agy = scriptedBin("agy-stepdown", ["quota", "quota", "ok"]);
+  const r = run(code(["--tier", "standard"]), { CROSS_REVIEW_AGY_BIN: agy.bin, ...NOWAIT });
+  check(r.status === 0, `step-down should succeed: ${r.stderr}`);
+  eq(agy.calls(), ["gemini-4-neon-high", "gemini-4-neon-high", "gemini-4-hydrogen-high"], "after the retry the model steps down neon -> hydrogen");
+  eq(JSON.parse(r.stdout).reviewed_by, { provider: "gemini", model: "gemini-4-hydrogen-high", via: "agy", reason: "quota-step-down" }, "step-down is recorded");
+}
+
+// quota everywhere -> host fallback (claude -p), reason quota-fallback
+{
+  const agy = scriptedBin("agy-allquota", ["quota", "quota", "quota", "quota"]);
+  const claude = scriptedBin("claude-host", ["ok"]);
+  const r = run(code(["--tier", "standard"]), { CROSS_REVIEW_AGY_BIN: agy.bin, CROSS_REVIEW_CLAUDE_BIN: claude.bin, ...NOWAIT });
+  check(r.status === 0, `host fallback should succeed: ${r.stderr}`);
+  eq(agy.calls().length, 3, "retry + step-down are tried before falling back (3 agy calls)");
+  eq(claude.calls(), ["opus"], "fallback runs one fresh claude -p on the planned model class");
+  eq(JSON.parse(r.stdout).reviewed_by, { provider: "claude", model: "opus", via: "claude", reason: "quota-fallback" }, "fallback is recorded as quota-fallback");
+  const t = run(code(["--tier", "standard"]).filter((a) => a !== "--json"), { CROSS_REVIEW_AGY_BIN: scriptedBin("agy-q2", ["quota", "quota", "quota"]).bin, CROSS_REVIEW_CLAUDE_BIN: scriptedBin("claude-h2", []).bin, ...NOWAIT });
+  check(/^<!-- reviewed-by: opus \(claude via claude; quota-fallback\) -->/.test(t.stdout), `text header names the fallback: ${t.stdout}`);
+}
+
+// quota detected from the structured agy error (exit 0, status != SUCCESS)
+{
+  const agy = scriptedBin("agy-qjson", ["quota-json", "ok"]);
+  const r = run(code(["--tier", "standard"]), { CROSS_REVIEW_AGY_BIN: agy.bin, ...NOWAIT });
+  check(r.status === 0 && agy.calls().length === 2, `a quota status in the agy envelope is retried: ${r.stderr}`);
+}
+
+// critical tier: quota never falls back — distinct exit code 5
+{
+  const agy = scriptedBin("agy-crit", ["quota", "quota", "quota", "quota"]);
+  const claude = scriptedBin("claude-crit", []);
+  const r = run(code(["--tier", "critical"]), { CROSS_REVIEW_AGY_BIN: agy.bin, CROSS_REVIEW_CLAUDE_BIN: claude.bin, ...NOWAIT });
+  eq(r.status, 5, `critical + quota must exit 5, got ${r.status}: ${r.stderr}`);
+  const err = JSON.parse(r.stderr);
+  eq([err.ok, err.reason, err.noFallbackBecause], [false, "quota", ["tier critical"]], "critical quota error is structured with reason quota");
+  eq(claude.calls(), [], "critical never touches the host provider");
+}
+
+// risk high: same
+{
+  const agy = scriptedBin("agy-risk", ["quota", "quota", "quota", "quota"]);
+  const claude = scriptedBin("claude-risk", []);
+  const r = run(code(["--tier", "standard", "--risk", "high"]), { CROSS_REVIEW_AGY_BIN: agy.bin, CROSS_REVIEW_CLAUDE_BIN: claude.bin, ...NOWAIT });
+  eq(r.status, 5, `risk high + quota must exit 5, got ${r.status}`);
+  eq([JSON.parse(r.stderr).noFallbackBecause, claude.calls()], [["risk high"], []], "risk high never falls back");
+  const d = run(["--role", "design-reviewer", "--host", "claude", "--lens", "scope", "--artifact", "/tmp/p.md", "--panel-index", "0", "--repo-root", FULL_ROUTING_DIR, "--json", "--no-host-fallback"], { CROSS_REVIEW_AGY_BIN: scriptedBin("agy-nf", ["quota", "quota", "quota"]).bin, ...NOWAIT });
+  eq(d.status, 5, "--no-host-fallback + quota exits 5 for a design review");
+}
+
+// Gemini-host direction is symmetric: claude quota -> step down opus -> sonnet -> fall back to agy gemini
+{
+  const claude = scriptedBin("claude-q", ["quota", "quota", "quota", "quota"]);
+  const agy = scriptedBin("agy-host", ["fail", "ok"]);
+  const gcode = ["--role", "reviewer", "--host", "gemini", "--tier", "standard", "--lens", "review", "--worktree", "/tmp/wt", "--repo-root", FULL_ROUTING_DIR, "--json"];
+  const r = run(gcode, { CROSS_REVIEW_CLAUDE_BIN: claude.bin, CROSS_REVIEW_AGY_BIN: agy.bin, ...NOWAIT });
+  eq(claude.calls().slice(0, 3), ["opus", "opus", "sonnet"], "claude provider retries then steps down opus -> sonnet");
+  // the agy-claude transport (claude-opus-5-5) is the second cross transport; it fails here, then the host answers
+  eq(agy.calls().length, 2, "agy was asked for agy-claude (failed) then the gemini host fallback");
+  eq(JSON.parse(r.stdout).reviewed_by, { provider: "gemini", model: "gemini-4-neon-high", via: "agy", reason: "quota-fallback" }, "host=gemini falls back to agy gemini");
+}
+
+// A non-quota failure stays fail-closed: no retry, no step-down, no host fallback
+{
+  const agy = scriptedBin("agy-authfail", ["fail", "ok", "ok"]);
+  const claude = scriptedBin("claude-nf", []);
+  const r = run(code(["--tier", "standard"]), { CROSS_REVIEW_AGY_BIN: agy.bin, CROSS_REVIEW_CLAUDE_BIN: claude.bin, ...NOWAIT });
+  eq(r.status, 1, `non-quota failure exits 1, got ${r.status}`);
+  const err = JSON.parse(r.stderr);
+  eq([err.reason, agy.calls().length, claude.calls().length], [undefined, 1, 0], "non-quota failure: one call, no fallback, no reason");
+}
+
+// quota that persists even on the fallback: exit 1 with its own reason
+{
+  const agy = scriptedBin("agy-fbq", ["quota", "quota", "quota"]);
+  const claude = scriptedBin("claude-fbq", ["fail"]);
+  const r = run(code(["--tier", "standard"]), { CROSS_REVIEW_AGY_BIN: agy.bin, CROSS_REVIEW_CLAUDE_BIN: claude.bin, ...NOWAIT });
+  eq([r.status, JSON.parse(r.stderr).reason], [1, "quota-fallback-failed"], "a failed fallback is reported, not swallowed");
+}
+
+// A budgeted host lens that is itself quota-limited fails with exit 5 (nothing to fall back to)
+{
+  const claude = scriptedBin("claude-hq", ["quota", "quota", "quota"]);
+  const r = run(code(["--tier", "standard", "--lens", "security"]), { CROSS_REVIEW_CLAUDE_BIN: claude.bin, ...NOWAIT });
+  eq(r.status, 5, `budgeted host lens + quota exits 5, got ${r.status}`);
+}
+
+// The retry wait is injectable: routing default is 20s, the env var overrides (and 0 skips it)
+{
+  const agy = scriptedBin("agy-wait", ["quota", "ok"]);
+  const t0 = Date.now();
+  run(code(["--tier", "standard"]), { CROSS_REVIEW_AGY_BIN: agy.bin, CROSS_REVIEW_QUOTA_WAIT: "1" });
+  const dt = Date.now() - t0;
+  check(dt >= 900 && dt < 15000, `CROSS_REVIEW_QUOTA_WAIT=1 waits about a second before the retry (took ${dt}ms)`);
 }
 
 if (failed) {

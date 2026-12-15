@@ -28,6 +28,10 @@
 //            `reviewer` always; three focused lenses when the sprint is `risk: high`.
 //            The reviewer's model and effort follow the tier the sprint FINISHED on —
 //            a sprint that escalated is reviewed at the level that completed it.
+//            Cross-provider quota is budgeted by cross-review.mjs: correctness / the single pass
+//            always go cross-provider, security / tests only on a `critical` sprint (else the
+//            host, fresh context), and a quota limit steps down then falls back to the host —
+//            except on `critical` / `risk: high`, which park. `review_record` names who reviewed.
 //   Verify   every Critical / Important finding goes to a `finding-verifier` told to
 //            refute it.
 //   Fix      the executor fixes what survived, re-gates, commits; reviewers re-check.
@@ -168,6 +172,13 @@ const REVIEW_SCHEMA = {
   required: ['findings', 'summary'],
   properties: {
     summary: { type: 'string', description: 'one sentence; "no material issues found" when clean' },
+    reviewed_by: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['provider', 'model', 'via'],
+      description: 'who actually ran the review — added by cross-review.mjs, returned verbatim; `reason` (budget | quota-step-down | quota-fallback) is present only when it was not the planned cross-provider model',
+      properties: { provider: { type: 'string' }, model: { type: 'string' }, via: { type: 'string' }, reason: { type: 'string' } },
+    },
     findings: {
       type: 'array',
       items: {
@@ -474,8 +485,8 @@ const reviewPrompt = (lens) => {
 - Repo root: ${repoRoot}
 - Focus: ${lens.focus}
 
-Execute the mandatory cross-provider Gemini review immediately via Bash and return its JSON verbatim as your structured output:
-\`node "${repoRoot}/scripts/sprint/cross-review.mjs" --role reviewer --host claude --tier ${tier()} --lens ${lens.key} --model-class ${lr.model || 'opus'} --effort ${lr.effort || 'high'} --worktree "${wt}" --diff-spec '${diffSpec}' --sprint-file "${wt}/docs/sprints/in-progress/${id}-*.md" --repo-root "${repoRoot}" --json\`
+Execute the mandatory review immediately via Bash — the script decides which provider runs it (cross-provider Gemini by default; the host in a fresh context when its budget or a quota limit says so) — and return its JSON verbatim as your structured output, \`reviewed_by\` included:
+\`node "${repoRoot}/scripts/sprint/cross-review.mjs" --role reviewer --host claude --tier ${tier()} --risk ${highRisk ? 'high' : 'low'} --lens ${lens.key} --model-class ${lr.model || 'opus'} --effort ${lr.effort || 'high'} --worktree "${wt}" --diff-spec '${diffSpec}' --sprint-file "${wt}/docs/sprints/in-progress/${id}-*.md" --repo-root "${repoRoot}" --json\`
 
 Do NOT substitute a self-review if the command fails.
 
@@ -488,7 +499,7 @@ const key = (f) => `${f.location}::${f.description}`.toLowerCase().replace(/\s+/
 
 async function reviewAndVerify(round) {
   const reviews = await parallel(LENSES.map((lens) => () => agent(reviewPrompt(lens), { agentType: 'reviewer', schema: REVIEW_SCHEMA, label: `review:${id}:${lens.key}${round > 1 ? ` r${round}` : ''}`, phase: 'Review', ...pick(lensRole(lens)) })))
-  const ran = LENSES.map((lens, i) => ({ lens: lens.key, ok: Boolean(reviews[i]), summary: reviews[i] ? reviews[i].summary : 'reviewer did not return' }))
+  const ran = LENSES.map((lens, i) => ({ lens: lens.key, ok: Boolean(reviews[i]), summary: reviews[i] ? reviews[i].summary : 'reviewer did not return', ...(reviews[i] && reviews[i].reviewed_by ? { reviewed_by: reviews[i].reviewed_by } : {}) }))
   const seen = new Set()
   const raised = []
   reviews.forEach((r, i) => {
@@ -605,6 +616,9 @@ const stillOpen = all.filter((f) => f.disposition === 'open')
 const review_record = all.length
   ? all.map(line)
   : [`— no material issues found (${ran.map((r) => r.lens).join(', ')}; independent review, ${highRisk ? 'high-risk deep pass' : 'standard pass'})`]
+// Who actually reviewed — a degraded review (budget / quota step-down / quota fallback) is never silent.
+const reviewers = ran.filter((r) => r.reviewed_by)
+if (reviewers.length) review_record.push(`- Reviewed by: ${reviewers.map((r) => `${r.lens} — ${r.reviewed_by.model} (${r.reviewed_by.provider} via ${r.reviewed_by.via}${r.reviewed_by.reason ? `; ${r.reviewed_by.reason}` : ''})`).join('; ')}`)
 if (unreviewed.length) review_record.push(`- REVIEW INCOMPLETE — lens(es) that did not run: ${unreviewed.join(', ')}`)
 
 const review = {

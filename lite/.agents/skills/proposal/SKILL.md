@@ -76,7 +76,7 @@ Fix until exit 0 and paste its SUMMARY line.
 
 ### Step 6 — Cross-Provider Review Panel (Claude review, Gemini verification)
 
-After confirmation, the proposal is reviewed by independent fresh-context **Claude** reviewers — one per lens, in parallel, blind to each other and to this conversation — and every `blocker` / `major` finding is then checked by a host **Gemini** `finding-verifier` (adversarial cross-provider verification). `docs/proposals/review-lenses.md` defines the lenses and scoring scale:
+After confirmation, the proposal is reviewed by independent fresh-context reviewers — one per lens, in parallel, blind to each other and to this conversation; the panel's first lens runs on **Claude** (cross-provider), the rest on host Gemini, to spare the limited Claude quota (a quota limit retries, steps down, then falls back to the host; each result's `reviewed_by` says who ran it) — and every `blocker` / `major` finding is then checked by a host **Gemini** `finding-verifier` (adversarial cross-provider verification). `docs/proposals/review-lenses.md` defines the lenses and scoring scale:
 
 | Rigor | Lenses |
 |---|---|
@@ -97,13 +97,13 @@ run_workflow(
   },
 )
 ```
-`design_review.py` invokes `node scripts/sprint/cross-review.mjs --role design-reviewer --host gemini --json` in parallel per lens (running **Claude Opus / High** via `claude -p`, with fallback to `agy -p --model claude-opus-5-5-high`) and pipelines each `blocker`/`major` finding into a host **Gemini** `finding-verifier` (`flash` / Gemini 4 Hydrogen).
+`design_review.py` invokes `node scripts/sprint/cross-review.mjs --role design-reviewer --host gemini --panel-index <n> --json` in parallel per lens (lens 0 runs **Claude Opus / High** via `claude -p`, with fallback to `agy -p --model claude-opus-5-5-high`) and pipelines each `blocker`/`major` finding into a host **Gemini** `finding-verifier` (`flash` / Gemini 4 Hydrogen).
 
-**Fallback without `run_workflow`**: invoke `node <repo-root>/scripts/sprint/cross-review.mjs --role design-reviewer --host gemini --kind proposal --lens <lens> --artifact "<abs-path>" --repo-root "<abs-repo-root>" --json` per lens (or dispatch `.agents/agents/design-reviewer.md` via `invoke_subagent`), then dispatch one `finding-verifier` subagent (`TypeName: "finding-verifier"`) per `blocker` / `major` finding in parallel.
+**Fallback without `run_workflow`**: invoke `node <repo-root>/scripts/sprint/cross-review.mjs --role design-reviewer --host gemini --kind proposal --lens <lens> --panel-index <n> --artifact "<abs-path>" --repo-root "<abs-repo-root>" --json` per lens (or dispatch `.agents/agents/design-reviewer.md` via `invoke_subagent`), then dispatch one `finding-verifier` subagent (`TypeName: "finding-verifier"`) per `blocker` / `major` finding in parallel.
 
 **The gate.** Passes iff no `blocker` survives verification AND every lens scored ≥ 7. Otherwise fix verified findings (mechanical directly; material changes back to user via `ask_question` after rounds), re-run only failing lenses (max 2 rounds). Surviving blockers after round 2 go to `## Open questions` and require explicit user decision via `ask_question` (never waved through).
 
-**Record it.** Append dated round rows to `## Review record` (in `record.md` if folder exists, else end of proposal) ending with `REVIEW: PASS` or `REVIEW: OPEN — [n] finding(s) carried to Open questions`. Re-run `proposal-check.mjs` until exit 0. Fail-soft honestly: if cross-provider review cannot run, write `REVIEW: OPEN — panel could not run ([why])` — never a pass.
+**Record it.** Append dated round rows to `## Review record` (in `record.md` if folder exists, else end of proposal; one row per lens with `reviewed_by` — model, plus its reason when not the planned cross-provider model) ending with `REVIEW: PASS` or `REVIEW: OPEN — [n] finding(s) carried to Open questions`. Re-run `proposal-check.mjs` until exit 0. Fail-soft honestly: if cross-provider review cannot run, write `REVIEW: OPEN — panel could not run ([why])` — never a pass.
 
 ## Gate flow (staged proposals)
 

@@ -10,15 +10,61 @@
 // Reads `<repo-root>/scripts/sprint/routing.json` when present (full tier) and falls back
 // to built-in defaults matching the template's routing table (lite tier).
 //
-// Fail-closed: never silently runs the host's own provider when the alternate provider is
-// unavailable. Exits non-zero with a structured JSON error on stderr so workflow callers
-// mark the lens died / unreviewed. Emergency opt-out: CROSS_REVIEW=off (exits 4).
+// Budgeted: cross-provider quota is limited, so only some passes go cross-provider (the
+// `cross_review.budget` policy): the single-pass `review` lens and `correctness` always;
+// `security` / `tests` only on `critical`-tier sprints, else on the HOST provider in a fresh
+// context; in a design panel only the first lens (`--panel-index 0`). Every result names who
+// actually reviewed it and why it was not the planned cross-provider model
+// (`reviewed_by.reason`: budget | quota-step-down | quota-fallback).
+//
+// Quota-aware: a cross-provider call that fails with a quota / rate-limit error is retried
+// once after a short wait, then stepped down to the next smaller model of the same provider,
+// then — unless the sprint is tier `critical` / `--risk high`, or `--no-host-fallback` — run on
+// the host provider in a fresh context. A quota failure with no fallback allowed exits 5.
+//
+// Fail-closed: any other failure never silently runs the host's own provider. Exits non-zero
+// with a structured JSON error on stderr so workflow callers mark the lens died / unreviewed.
+// Exit codes: 1 review failed, 2 usage, 4 CROSS_REVIEW=off, 5 quota exhausted with no fallback
+// allowed. Emergency opt-out: CROSS_REVIEW=off.
 //
 // Zero external dependencies; Node >= 18 built-ins only.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+
+// Mirrors `cross_review` in full-overlay/scripts/sprint/routing.json (the lite tier has no
+// routing.json). `budget` says which passes spend cross-provider quota; `quota` says what
+// happens when a cross-provider call is quota-limited. Patterns match case-insensitively
+// against the failure text (stderr + stdout + parsed error) only; an all-digit pattern
+// matches as a whole number.
+const DEFAULT_CROSS_REVIEW = {
+  budget: {
+    always_lenses: ["review", "correctness"],
+    all_lenses_tiers: ["critical"],
+    design_panel_slots: 1,
+  },
+  quota: {
+    patterns: [
+      "quota",
+      "rate limit",
+      "rate-limit",
+      "ratelimit",
+      "429",
+      "resource exhausted",
+      "resource_exhausted",
+      "usage limit",
+      "too many requests",
+      "limit reached",
+    ],
+    retries: 1,
+    wait_seconds: 20,
+    step_down: true,
+    host_fallback: true,
+    no_fallback_tiers: ["critical"],
+    no_fallback_risk: ["high"],
+  },
+};
 
 const DEFAULT_ROUTING = {
   roles: {
@@ -33,6 +79,7 @@ const DEFAULT_ROUTING = {
       tests: { model: "sonnet", effort: "high", except: ["critical"] },
     },
   },
+  cross_review: DEFAULT_CROSS_REVIEW,
   providers: {
     claude: {
       models: {
@@ -54,6 +101,8 @@ const DEFAULT_ROUTING = {
     },
   },
 };
+
+const MODEL_LADDER = ["fable", "opus", "sonnet", "haiku"];
 
 const DESIGN_REVIEW_SCHEMA = {
   type: "object",
@@ -132,7 +181,7 @@ function parseArgs(argv) {
     const a = argv[i];
     if (!a.startsWith("--")) continue;
     const key = a.slice(2);
-    if (["json", "dry-run", "no-fallback", "outside-voice", "help"].includes(key)) {
+    if (["json", "dry-run", "no-fallback", "no-host-fallback", "outside-voice", "help"].includes(key)) {
       flags[key] = true;
       continue;
     }
@@ -147,6 +196,16 @@ function parseArgs(argv) {
   return flags;
 }
 
+// A routing.json written before v1.23 has no `cross_review` key: every missing section or
+// field takes the built-in default, so an upgraded repo behaves as documented without edits.
+function mergeCrossReview(custom) {
+  const c = custom && typeof custom === "object" ? custom : {};
+  return {
+    budget: { ...DEFAULT_CROSS_REVIEW.budget, ...(c.budget && typeof c.budget === "object" ? c.budget : {}) },
+    quota: { ...DEFAULT_CROSS_REVIEW.quota, ...(c.quota && typeof c.quota === "object" ? c.quota : {}) },
+  };
+}
+
 function loadRouting(repoRoot) {
   const path = join(repoRoot, "scripts/sprint/routing.json");
   if (!existsSync(path)) return DEFAULT_ROUTING;
@@ -154,6 +213,7 @@ function loadRouting(repoRoot) {
     const parsed = JSON.parse(readFileSync(path, "utf8"));
     return {
       roles: { ...DEFAULT_ROUTING.roles, ...(parsed.roles || {}) },
+      cross_review: mergeCrossReview(parsed.cross_review),
       providers: {
         claude: {
           models: {
@@ -224,39 +284,80 @@ function clampGeminiEffort(effort) {
   return "high";
 }
 
-function resolveTransports(provider, modelClass, effort, routing, noFallback) {
-  if (provider === "gemini") {
+// One concrete way to invoke a model: kind is "agy" (Gemini via agy), "claude" (claude -p) or
+// "agy-claude" (Claude hosted by agy).
+function buildTransport(kind, modelClass, effort, routing) {
+  if (kind === "agy") {
     const entry = routing.providers.gemini.models[modelClass] || routing.providers.gemini.models.opus;
     const eff = clampGeminiEffort(effort);
-    const slug = `${entry.agy}-${eff}`;
-    return [{ transport: "agy", bin: process.env.CROSS_REVIEW_AGY_BIN || "agy", model: slug, effort: eff }];
+    return {
+      transport: "agy",
+      provider: "gemini",
+      modelClass,
+      bin: process.env.CROSS_REVIEW_AGY_BIN || "agy",
+      model: `${entry.agy}-${eff}`,
+      effort: eff,
+    };
   }
+  const entry = routing.providers.claude.models[modelClass] || routing.providers.claude.models.opus;
+  if (kind === "claude") {
+    return {
+      transport: "claude",
+      provider: "claude",
+      modelClass,
+      bin: process.env.CROSS_REVIEW_CLAUDE_BIN || "claude",
+      model: entry.cli || modelClass,
+      effort: ["low", "medium", "high", "xhigh", "max"].includes(effort) ? effort : "high",
+    };
+  }
+  const agyEff = clampAgyClaudeEffort(effort);
+  return {
+    transport: "agy-claude",
+    provider: "claude",
+    modelClass,
+    bin: process.env.CROSS_REVIEW_AGY_BIN || "agy",
+    model: `${entry.agy}-${agyEff}`,
+    effort: agyEff,
+  };
+}
+
+// The next smaller model of the same provider and transport, or null when there is none
+// (e.g. routine-tier Gemini already runs on the smallest slug).
+function stepDownTransport(t, routing) {
+  const at = MODEL_LADDER.indexOf(t.modelClass);
+  for (let i = (at < 0 ? MODEL_LADDER.indexOf("opus") : at) + 1; i < MODEL_LADDER.length; i++) {
+    const next = buildTransport(t.transport, MODEL_LADDER[i], t.effort, routing);
+    if (next.model !== t.model) return next;
+  }
+  return null;
+}
+
+function resolveTransports(provider, modelClass, effort, routing, noFallback) {
+  if (provider === "gemini") return [buildTransport("agy", modelClass, effort, routing)];
   if (provider === "claude") {
+    const list = [buildTransport("claude", modelClass, effort, routing)];
     const entry = routing.providers.claude.models[modelClass] || routing.providers.claude.models.opus;
-    const claudeEffort = ["low", "medium", "high", "xhigh", "max"].includes(effort) ? effort : "high";
-    const list = [
-      {
-        transport: "claude",
-        bin: process.env.CROSS_REVIEW_CLAUDE_BIN || "claude",
-        model: entry.cli || modelClass,
-        effort: claudeEffort,
-      },
-    ];
-    if (!noFallback && entry.agy) {
-      const agyEff = clampAgyClaudeEffort(effort);
-      list.push({
-        transport: "agy-claude",
-        bin: process.env.CROSS_REVIEW_AGY_BIN || "agy",
-        model: `${entry.agy}-${agyEff}`,
-        effort: agyEff,
-      });
-    }
+    if (!noFallback && entry.agy) list.push(buildTransport("agy-claude", modelClass, effort, routing));
     return list;
   }
   fail(2, `unknown review provider "${provider}" (expected "gemini" or "claude")`);
 }
 
-function buildDesignReviewPrompt(flags, lens, repoRoot) {
+// Which provider runs this pass. Cross-provider calls spend a limited quota, so only the passes
+// that matter most are budgeted to it; the rest run on the host provider in a fresh context.
+function budgetRoute(flags, role, lens, tier, policy) {
+  if (role === "reviewer") {
+    if (policy.always_lenses.includes(lens)) return { route: "cross", why: "always-cross lens" };
+    if (policy.all_lenses_tiers.includes(tier)) return { route: "cross", why: `every lens goes cross-provider on tier ${tier}` };
+    return { route: "host", why: `lens ${lens} is budgeted to the host provider below tier ${policy.all_lenses_tiers.join("/")}` };
+  }
+  const idx = flags["panel-index"];
+  if (idx === undefined || idx === null) return { route: "cross", why: "no --panel-index given" };
+  if (idx < Number(policy.design_panel_slots)) return { route: "cross", why: `panel slot ${idx} is cross-provider` };
+  return { route: "host", why: `panel slot ${idx} is budgeted to the host provider (cross-provider slots: ${policy.design_panel_slots})` };
+}
+
+function buildDesignReviewPrompt(flags, lens, repoRoot, label) {
   const kind = flags.kind || "proposal";
   const artifact = flags.artifact;
   const sprintFiles = flags["sprint-files"]
@@ -281,7 +382,7 @@ FINDINGS:
   fix: <the concrete change to the artifact>
 SUMMARY: <one sentence — what this lens thinks of the artifact>`;
 
-  return `You are an independent cross-provider design reviewer. You review a design artifact BEFORE anything is built.
+  return `You are an independent ${label} design reviewer. You review a design artifact BEFORE anything is built.
 
 - Lens: **${lens}** (defined in ${repoRoot}/docs/proposals/review-lenses.md — read it first; its scoring scale, severities and evidence rules bind you)
 - Review ${subject}
@@ -316,7 +417,7 @@ function resolveSprintFile(value) {
   }
 }
 
-function buildCodeReviewPrompt(flags, lens, repoRoot) {
+function buildCodeReviewPrompt(flags, lens, repoRoot, label) {
   const wt = flags.worktree || repoRoot;
   const diffSpec = flags["diff-spec"] || `git -C "${wt}" diff main...HEAD`;
   const sprintFile = resolveSprintFile(flags["sprint-file"] || "");
@@ -334,7 +435,7 @@ function buildCodeReviewPrompt(flags, lens, repoRoot) {
     ? "Return your findings strictly matching the required JSON schema — every Critical/Important finding must include file:line in `location` and the verbatim motivating line(s) in `quote`; return an empty `findings` list when clean."
     : `Return findings ordered by severity (**Critical** / **Important** / **Minor**) with confidence score (\`**Critical** (confidence 9/10) file:line — description\`), verbatim motivating quote, and a concise recommended fix; or an explicit "no material issues found" when clean.`;
 
-  return `You are an independent cross-provider code reviewer. You have been given nothing of the author's reasoning, on purpose.
+  return `You are an independent ${label} code reviewer. You have been given nothing of the author's reasoning, on purpose.
 
 - Checkout / worktree (strictly READ-ONLY — operate via \`git -C\` and absolute paths; never edit files, never commit): ${wt}
 - Review exactly this diff: \`${diffSpec}\`
@@ -466,11 +567,93 @@ function validateStructured(role, data) {
   return null;
 }
 
+const asText = (x) => (typeof x === "string" ? x : x == null ? "" : JSON.stringify(x));
+
+// Quota / rate-limit detection runs on failure text only — never on a review that came back.
+function isQuotaText(text, patterns) {
+  const hay = asText(text).toLowerCase();
+  return (Array.isArray(patterns) ? patterns : []).some((p) => {
+    const needle = String(p).toLowerCase().trim();
+    if (!needle) return false;
+    if (/^\d+$/.test(needle)) return new RegExp(`(^|\\D)${needle}(\\D|$)`).test(hay);
+    return hay.includes(needle);
+  });
+}
+
+function sleepSeconds(sec) {
+  if (sec > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, sec * 1000);
+}
+
+// One spawn of one transport. Never throws; `quota` is true only for a failure whose text
+// matches the quota patterns.
+function attemptOnce(t, run) {
+  const args = buildCommandArgs(t, run.prompt, run.schema, run.schemaFilePath, run.timeoutSec, run.wantJson);
+  const res = spawnSync(t.bin, args, {
+    cwd: run.repoRoot,
+    encoding: "utf8",
+    timeout: (run.timeoutSec + 30) * 1000,
+    maxBuffer: 1024 * 1024 * 32,
+  });
+  const base = { transport: t.transport, model: t.model };
+  const quotaOf = (...parts) => isQuotaText(parts.map(asText).join("\n").slice(0, 8000), run.quota.patterns);
+
+  if (res.error) return { ok: false, quota: false, attempt: { ...base, error: res.error.message, code: res.error.code } };
+  if (res.status !== 0) {
+    const parsedErr = tryParseJson(res.stdout)?.error || (res.stderr || res.stdout || "").trim().slice(0, 400);
+    return {
+      ok: false,
+      quota: quotaOf(parsedErr, res.stderr, res.stdout),
+      attempt: { ...base, status: res.status, error: parsedErr || `exited with code ${res.status}` },
+    };
+  }
+  const parsed = parseEnvelope(t.transport, res.stdout, run.wantJson);
+  if (!parsed.ok) {
+    return { ok: false, quota: quotaOf(parsed.error, res.stderr, res.stdout), attempt: { ...base, error: parsed.error } };
+  }
+  if (run.wantJson) {
+    const invalid = validateStructured(run.role, parsed.data);
+    if (invalid) return { ok: false, quota: false, attempt: { ...base, error: invalid } };
+  }
+  return { ok: true, parsed };
+}
+
+// Try each transport in order. A quota failure is retried (shared budget `st.retriesLeft`,
+// waiting between tries), then stepped down once to the next smaller model of the same
+// provider; any other failure moves straight to the next transport, as it always did.
+function runLadder(transports, run, st) {
+  for (const t of transports) {
+    let cur = t;
+    let steppedDown = false;
+    for (;;) {
+      const r = attemptOnce(cur, run);
+      if (r.ok) return { ok: true, t: cur, parsed: r.parsed, steppedDown };
+      st.attempts.push(r.quota ? { ...r.attempt, quota: true } : r.attempt);
+      if (!r.quota) break;
+      st.quotaSeen = true;
+      if (st.retriesLeft > 0) {
+        st.retriesLeft--;
+        sleepSeconds(st.waitSeconds);
+        continue;
+      }
+      if (!steppedDown && run.quota.step_down !== false) {
+        const next = stepDownTransport(cur, run.routing);
+        if (next) {
+          cur = next;
+          steppedDown = true;
+          continue;
+        }
+      }
+      break;
+    }
+  }
+  return { ok: false };
+}
+
 function main() {
   const flags = parseArgs(process.argv.slice(2));
   if (flags.help) {
     process.stdout.write(
-      "Usage: node scripts/sprint/cross-review.mjs --role <design-reviewer|reviewer> --host <claude|gemini> [options]\n",
+      "Usage: node scripts/sprint/cross-review.mjs --role <design-reviewer|reviewer> --host <claude|gemini> [--risk low|high] [--panel-index <n>] [--no-host-fallback] [options]\n",
     );
     process.exit(0);
   }
@@ -489,6 +672,15 @@ function main() {
     fail(2, 'missing or invalid --host (expected "claude" or "gemini")');
   }
 
+  if (flags.risk !== undefined && flags.risk !== "low" && flags.risk !== "high") {
+    fail(2, 'invalid --risk (expected "low" or "high")');
+  }
+  if (flags["panel-index"] !== undefined) {
+    const n = Number(flags["panel-index"]);
+    if (flags["panel-index"] === "" || !Number.isInteger(n) || n < 0) fail(2, "invalid --panel-index (expected a 0-based integer)");
+    flags["panel-index"] = n;
+  }
+
   const repoRoot = resolve(flags["repo-root"] || process.cwd());
   const routing = loadRouting(repoRoot);
   const provider = flags.provider || routing.providers[host]?.review_provider;
@@ -503,34 +695,66 @@ function main() {
     fail(2, "--artifact is required for role=design-reviewer");
   }
 
+  const policy = routing.cross_review;
   const { modelClass, effort, tier, lens } = resolveModelAndEffort(flags, routing);
-  const transports = resolveTransports(provider, modelClass, effort, routing, Boolean(flags["no-fallback"]));
+  const crossTransports = resolveTransports(provider, modelClass, effort, routing, Boolean(flags["no-fallback"]));
+  // The host provider, in a fresh context: `claude -p` on a Claude host, `agy -p` on a Gemini host.
+  const hostTransports = resolveTransports(host, modelClass, effort, routing, true);
+  const sameProvider = provider === host; // only reachable through an explicit --provider
+  const budget = sameProvider ? { route: "cross", why: "--provider equals host" } : budgetRoute(flags, role, lens, tier, policy.budget);
+  const planned = budget.route === "cross" ? crossTransports : hostTransports;
+  const plannedProvider = budget.route === "cross" ? provider : host;
+
+  const risk = flags.risk || "low";
+  const blockedBy = [
+    flags["no-host-fallback"] ? "--no-host-fallback" : null,
+    policy.quota.host_fallback === false ? "cross_review.quota.host_fallback=false" : null,
+    sameProvider ? "no distinct host provider" : null,
+    policy.quota.no_fallback_tiers.includes(tier) ? `tier ${tier}` : null,
+    role === "reviewer" && policy.quota.no_fallback_risk.includes(risk) ? `risk ${risk}` : null,
+  ].filter(Boolean);
+  const hostFallbackAllowed = budget.route === "cross" && blockedBy.length === 0;
+
   const timeoutSec = Math.max(10, Number.parseInt(flags.timeout || "600", 10) || 600);
   const wantJson = Boolean(flags.json);
   const schema = role === "design-reviewer" ? DESIGN_REVIEW_SCHEMA : CODE_REVIEW_SCHEMA;
-  const prompt =
+  const promptFor = (label) =>
     role === "design-reviewer"
-      ? buildDesignReviewPrompt(flags, lens, repoRoot)
-      : buildCodeReviewPrompt(flags, lens, repoRoot);
+      ? buildDesignReviewPrompt(flags, lens, repoRoot, label)
+      : buildCodeReviewPrompt(flags, lens, repoRoot, label);
+  const planOf = (t) => ({
+    transport: t.transport,
+    bin: t.bin,
+    model: t.model,
+    effort: t.effort,
+    step_down: policy.quota.step_down === false ? null : (stepDownTransport(t, routing)?.model ?? null),
+    args: buildCommandArgs(t, "<prompt>", schema, wantJson ? "<schema.json>" : null, timeoutSec, wantJson),
+  });
 
   if (flags["dry-run"]) {
     const plan = {
       role,
       host,
-      provider,
+      provider: plannedProvider,
+      crossProvider: provider,
+      route: budget.route,
+      routeReason: budget.route === "host" ? "budget" : null,
+      routeWhy: budget.why,
       tier,
+      risk,
       lens,
+      panelIndex: flags["panel-index"] ?? null,
       modelClass,
       effort,
       json: wantJson,
       repoRoot,
-      transports: transports.map((t) => ({
-        transport: t.transport,
-        bin: t.bin,
-        model: t.model,
-        effort: t.effort,
-        args: buildCommandArgs(t, "<prompt>", schema, wantJson ? "<schema.json>" : null, timeoutSec, wantJson),
-      })),
+      quota: { retries: policy.quota.retries, wait_seconds: policy.quota.wait_seconds, step_down: policy.quota.step_down !== false },
+      hostFallback: {
+        allowed: hostFallbackAllowed,
+        blockedBy: budget.route === "cross" ? blockedBy : [],
+        transports: hostFallbackAllowed ? hostTransports.map(planOf) : [],
+      },
+      transports: planned.map(planOf),
     };
     process.stdout.write(`${JSON.stringify(plan, null, 2)}\n`);
     process.exit(0);
@@ -544,67 +768,55 @@ function main() {
     writeFileSync(schemaFilePath, JSON.stringify(schema));
   }
 
-  const cleanup = () => {
-    if (tmpDir) rmSync(tmpDir, { recursive: true, force: true });
+  const envWait = process.env.CROSS_REVIEW_QUOTA_WAIT;
+  const st = {
+    attempts: [],
+    quotaSeen: false,
+    retriesLeft: Math.max(0, Number(policy.quota.retries) || 0),
+    waitSeconds: envWait !== undefined && envWait !== "" && Number.isFinite(Number(envWait)) ? Number(envWait) : Number(policy.quota.wait_seconds) || 0,
   };
-  const attempts = [];
+  const runBase = { role, repoRoot, schema, schemaFilePath, timeoutSec, wantJson, quota: policy.quota, routing };
+
+  let out;
+  const reasons = budget.route === "host" ? ["budget"] : [];
+  let fallbackTried = false;
   try {
-    for (const t of transports) {
-      const args = buildCommandArgs(t, prompt, schema, schemaFilePath, timeoutSec, wantJson);
-      const res = spawnSync(t.bin, args, {
-        cwd: repoRoot,
-        encoding: "utf8",
-        timeout: (timeoutSec + 30) * 1000,
-        maxBuffer: 1024 * 1024 * 32,
-      });
-
-      if (res.error) {
-        attempts.push({ transport: t.transport, model: t.model, error: res.error.message, code: res.error.code });
-        continue;
-      }
-      if (res.status !== 0) {
-        const parsedErr = tryParseJson(res.stdout)?.error || (res.stderr || res.stdout || "").trim().slice(0, 400);
-        attempts.push({
-          transport: t.transport,
-          model: t.model,
-          status: res.status,
-          error: parsedErr || `exited with code ${res.status}`,
-        });
-        continue;
-      }
-
-      const parsed = parseEnvelope(t.transport, res.stdout, wantJson);
-      if (!parsed.ok) {
-        attempts.push({ transport: t.transport, model: t.model, error: parsed.error });
-        continue;
-      }
-
-      if (wantJson) {
-        const invalid = validateStructured(role, parsed.data);
-        if (invalid) {
-          attempts.push({ transport: t.transport, model: t.model, error: invalid });
-          continue;
-        }
-        process.stderr.write(
-          `[cross-review] role=${role} host=${host} provider=${provider} transport=${t.transport} model=${t.model} effort=${t.effort}\n`,
-        );
-        process.stdout.write(`${JSON.stringify(parsed.data)}\n`);
-        cleanup(); // process.exit skips `finally`
-        process.exit(0);
-      }
-
-      process.stderr.write(
-        `[cross-review] role=${role} host=${host} provider=${provider} transport=${t.transport} model=${t.model} effort=${t.effort}\n`,
-      );
-      process.stdout.write(`<!-- reviewed-by: ${t.model} (${provider} via ${t.transport}) -->\n${parsed.text.trim()}\n`);
-      cleanup();
-      process.exit(0);
+    out = runLadder(planned, { ...runBase, prompt: promptFor(budget.route === "cross" ? "cross-provider" : "fresh-context") }, st);
+    if (out.ok && out.steppedDown) reasons.push("quota-step-down");
+    if (!out.ok && st.quotaSeen && hostFallbackAllowed) {
+      fallbackTried = true;
+      reasons.length = 0;
+      reasons.push("quota-fallback");
+      out = runLadder(hostTransports, { ...runBase, prompt: promptFor("fresh-context") }, st);
+      if (out.ok && out.steppedDown) reasons.push("quota-step-down");
     }
   } finally {
-    cleanup();
+    if (tmpDir) rmSync(tmpDir, { recursive: true, force: true });
   }
 
-  fail(1, `cross-provider review failed (${host} -> ${provider})`, { role, host, provider, attempts });
+  if (!out.ok) {
+    const where = budget.route === "cross" ? `${host} -> ${provider}` : `host provider ${host}, budgeted`;
+    const info = { role, host, provider: plannedProvider, route: budget.route, attempts: st.attempts };
+    if (st.quotaSeen && !fallbackTried) {
+      fail(5, `review failed on quota (${where}); no host fallback: ${blockedBy.join(", ") || "host route"}`, { ...info, reason: "quota", noFallbackBecause: blockedBy });
+    }
+    if (fallbackTried) fail(1, `review failed (${where}): quota-limited, then the host-provider fallback failed`, { ...info, reason: "quota-fallback-failed" });
+    fail(1, `cross-provider review failed (${where})`, info);
+  }
+
+  const { t, parsed } = out;
+  const reviewedBy = { provider: t.provider, model: t.model, via: t.transport, ...(reasons.length ? { reason: reasons.join("+") } : {}) };
+  process.stderr.write(
+    `[cross-review] role=${role} host=${host} provider=${t.provider} transport=${t.transport} model=${t.model} effort=${t.effort}${reasons.length ? ` reason=${reasons.join("+")}` : ""}\n`,
+  );
+  if (wantJson) {
+    process.stdout.write(`${JSON.stringify({ ...parsed.data, reviewed_by: reviewedBy })}\n`);
+  } else {
+    process.stdout.write(
+      `<!-- reviewed-by: ${t.model} (${t.provider} via ${t.transport}${reasons.length ? `; ${reasons.join("+")}` : ""}) -->\n${parsed.text.trim()}\n`,
+    );
+  }
+  process.exit(0);
 }
 
 main();

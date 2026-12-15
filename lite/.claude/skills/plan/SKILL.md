@@ -325,17 +325,22 @@ source proposal's Rigor is `standard` or `critical`, or any sprint is `risk: hig
 1–2 sprint low-risk breakdown skips it — say so in one line ("plan panel: skipped —
 2 low-risk sprints").
 
-The panel is four fresh-context `design-reviewer` subagents — executing cross-provider on
-**Gemini 4** via `scripts/sprint/cross-review.mjs --role design-reviewer --host claude`,
-while `finding-verifier` stays on Claude — one per plan lens —
+The panel is four fresh-context `design-reviewer` subagents — via
+`scripts/sprint/cross-review.mjs --role design-reviewer --host claude`, which sends the
+panel's first lens (`--panel-index 0`) cross-provider to **Gemini 4** and runs the rest on
+the host in a fresh context, to spare the limited Gemini quota (on a quota limit it retries,
+steps down, then falls back to the host; each result's `reviewed_by` says who actually ran
+it), while `finding-verifier` stays on Claude — one per plan lens —
 **coverage**, **slicing**, **contracts**, **executability** (`docs/proposals/review-lenses.md`)
 — blind to each other and to this conversation. With the Workflow tool:
 `Workflow({ name: "design-review", args: { kind: "plan", artifact: "<abs source path>",
 repoRoot: "<abs repo root>", lenses: ["coverage", "slicing", "contracts", "executability"],
 sprintFiles: ["<abs path of each new sprint file>"] } })`. Without it: dispatch the four
 `design-reviewer`s in ONE message via the Agent tool (prompt: source path, sprint file
-paths, repo root, the lens name — nothing of your own reasoning), then one
-`finding-verifier` per `blocker` / `major` finding, again in one message.
+paths, repo root, the lens name and its 0-based panel index — nothing of your own
+reasoning), then one `finding-verifier` per `blocker` / `major` finding, again in one
+message. Note each lens's `reviewed_by` in the Plan record ("coverage: gemini-4-neon-high;
+slicing: opus (budget)") so a host-run lens is never mistaken for a cross-provider one.
 
 Same gate as `/proposal` Step 6: it passes iff no `blocker` survives verification and
 every lens scores ≥ 7. Fix what survived in the sprint files (a re-cut seam, a missing

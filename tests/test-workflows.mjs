@@ -144,6 +144,12 @@ for (const rel of scripts) {
     check(r.calls.every((x) => x.hasSchema), "design-review: every agent call carries a schema");
     check(r.calls[0].prompt.includes("/r/docs/proposals/001-x.md") && r.calls[0].prompt.includes("feasibility"), "design-review: reviewer prompt names the artifact and its lens");
 
+    // the first lens is the cross-provider slot; each reviewer is told its panel index
+    check(r.calls[0].prompt.includes("--panel-index 0") && r.calls[1].prompt.includes("--panel-index 1"), "design-review: each reviewer command carries its 0-based panel index");
+    // reviewed_by is threaded to the result, so a degraded lens is never silent
+    r = await run(c, base, (o) => ({ ...review(lensOf(o), 8), reviewed_by: lensOf(o) === "feasibility" ? { provider: "gemini", model: "gemini-4-neon-high", via: "agy" } : { provider: "claude", model: "opus", via: "claude", reason: "budget" } }));
+    eq(r.result?.lenses.map((l) => l.reviewed_by?.reason ?? null), [null, "budget"], "design-review: reviewed_by (and its reason) reach the returned lenses");
+
     // low score fails that lens only
     r = await run(c, base, (o) => review(lensOf(o), lensOf(o) === "architecture" ? 6 : 9));
     check(r.result?.pass === false, "design-review: a lens below 7 fails the gate");
@@ -475,6 +481,18 @@ for (const rel of scripts) {
       r = await runSF(c, A({ routing: { ...ROUTING, roles } }, { risk: "high" }), play({ exec: st("DONE"), review: clean }));
       eq(lensRouting(r), [["opus", "high"], ["opus", "high"], ["opus", "high"]], "sprint-flow: without reviewer_lens (an older routing.json) every lens runs on the tier's reviewer");
     }
+
+    // 13c. the reviewer command carries the sprint's risk, and who reviewed reaches the record
+    r = await runSF(c, A(), play({ exec: st("DONE"), review: clean }));
+    check(/--risk low /.test(r.calls[1].prompt), "sprint-flow: a low-risk sprint passes --risk low to cross-review");
+    r = await runSF(c, A({}, { risk: "high" }), play({
+      exec: st("DONE"),
+      review: (o) => ({ findings: [], summary: "clean", reviewed_by: o.label.endsWith(":security") ? { provider: "claude", model: "opus", via: "claude", reason: "budget" } : { provider: "gemini", model: "gemini-4-neon-high", via: "agy" } }),
+    }));
+    check(r.calls.slice(1).every((x) => /--risk high /.test(x.prompt)), "sprint-flow: a high-risk sprint passes --risk high to every lens");
+    const by = r.result?.review_record.find((l) => l.startsWith("- Reviewed by:")) ?? "";
+    check(by.includes("correctness — gemini-4-neon-high (gemini via agy)") && by.includes("security — opus (claude via claude; budget)"), `sprint-flow: the review record names who reviewed each lens and why: ${by}`);
+    check(r.result?.review.lenses.find((l) => l.lens === "security")?.reviewed_by?.reason === "budget", "sprint-flow: the returned review summary carries reviewed_by");
 
     // 14. a confirmed finding is fixed, re-checked, and recorded with its commit
     r = await runSF(c, A(), play({ exec: st("DONE"), review: { findings: [F("Critical"), F("Minor", "src/a.ts:9", "naming")], summary: "one bug" }, verify: { verdict: "confirmed", evidence: "src/a.ts:3", note: "real" }, fix: st("DONE", { commits: ["abc S-001: thing", "def S-001: address review — null path"], fixes: [{ id: "F1", disposition: "fixed", detail: "def" }] }), recheck: { resolved: true, evidence: "src/a.ts:3 guarded" } }));

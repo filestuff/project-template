@@ -467,8 +467,9 @@ Check the sprint's diff against the risk-tier table in `docs/sprints/review-cali
 (auth/permissions, schema/migrations, public contracts, test deletion/loosening, secrets,
 payment/irreversible mutation, trust-boundary parsing). **High-risk** → run a fresh-context
 **cross-provider** `reviewer` pass (diff base = the sprint branch vs `main`, via
-`scripts/sprint/cross-review.mjs` — Gemini 4 when running in Claude Code; Claude when running
-in Antigravity) before preparing the merge; fix Critical/Important findings and re-run
+`scripts/sprint/cross-review.mjs --risk high` — Gemini 4 when running in Claude Code; Claude
+when running in Antigravity; a quota limit stops the review for you to decide — it never
+falls back to a host-provider reviewer here) before preparing the merge; fix Critical/Important findings and re-run
 `gate.sh`. **Not high-risk** → skip — review depth scales with blast radius; do not add a pass
 to every sprint. Record the outcome under `### Review`: findings by severity with disposition
 (`— fixed <sha>` / `— declined: <why>`), or the literal `— not run: low risk (Step 3.5)`.
