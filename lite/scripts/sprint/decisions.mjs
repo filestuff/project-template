@@ -5,7 +5,7 @@
 // them, so "what was decided on my behalf this week?" is one command instead of a search.
 // Zero-dep, read-only.
 //
-//   decisions.mjs [--class mechanical,taste,reserved] [--decider agent,arbiter,orchestrator,user]
+//   decisions.mjs [--class mechanical,taste,reserved] [--decider agent,arbiter,decider,orchestrator,user]
 //                 [--since YYYY-MM-DD] [--proposal NNN] [--limit N] [--root <repo-root>] [--json]
 //
 // --proposal NNN keeps one proposal's decisions: its own register, plus every decision in a
@@ -27,6 +27,8 @@
 // A proposal's register numbers its entries and may wrap them over indented lines:
 //   - D-7 YYYY-MM-DD (<mode>, <class>, <decider>): <decision> — changes: <section> […] [— supersedes: D-4]
 // `owner` is read as the decider `user`.
+// A question the `decider` agent answered (full tier) has decider `decider` and ends
+// `— by: <model/effort, confidence, second opinion>`; `--decider decider` lists exactly those.
 // Lines written before the policy existed carry only a mode — `(wave)`, `(train, auto)`,
 // `(wave, in-flight)` — and are listed with class `unclassified` (`(train, auto)` reads
 // as taste decided by the orchestrator, which is what it meant).
@@ -39,7 +41,7 @@ const argv = process.argv.slice(2);
 const flag = (n) => { const i = argv.indexOf(n); return i === -1 ? null : (argv[i + 1] ?? ""); };
 const list = (n) => (flag(n) === null ? null : flag(n).split(",").map((s) => s.trim()).filter(Boolean));
 const CLASSES = ["mechanical", "taste", "reserved", "unclassified"];
-const DECIDERS = ["agent", "arbiter", "orchestrator", "user", "unknown"];
+const DECIDERS = ["agent", "arbiter", "decider", "orchestrator", "user", "unknown"];
 const classes = list("--class");
 const deciders = list("--decider");
 const since = flag("--since");
@@ -47,7 +49,7 @@ const limit = flag("--limit") === null ? Number.POSITIVE_INFINITY : Number(flag(
 const root = flag("--root") || process.cwd();
 const proposalArg = flag("--proposal");
 const json = argv.includes("--json");
-const usage = () => { console.error("usage: decisions.mjs [--class mechanical,taste,reserved,unclassified] [--decider agent,arbiter,orchestrator,user] [--since YYYY-MM-DD] [--proposal NNN] [--limit N] [--root <repo-root>] [--json]"); process.exit(1); };
+const usage = () => { console.error("usage: decisions.mjs [--class mechanical,taste,reserved,unclassified] [--decider agent,arbiter,decider,orchestrator,user] [--since YYYY-MM-DD] [--proposal NNN] [--limit N] [--root <repo-root>] [--json]"); process.exit(1); };
 if ((classes?.some((c) => !CLASSES.includes(c))) || (deciders?.some((d) => !DECIDERS.includes(d)))) usage();
 if (since !== null && !/^\d{4}-\d{2}-\d{2}$/.test(since)) usage();
 if (proposalArg !== null && !/^\d+$/.test(proposalArg)) usage();
@@ -55,7 +57,7 @@ if (!(limit === Number.POSITIVE_INFINITY || (Number.isInteger(limit) && limit > 
 
 const DIRS = [...sprintDirs(root).map((d) => `${SPRINTS}/${d.dir}`), "docs/proposals"];
 const LINE = /^\s*-\s+(?:D-(\d+)\s+)?(\d{4}-\d{2}-\d{2})\s+\(([^)]+)\):\s*(.+)$/;
-const KEYS = "principle|rejected|undo|changes|supersedes|proposal|source";
+const KEYS = "principle|rejected|undo|changes|supersedes|proposal|source|by";
 const part = (text, key) => {
   const m = text.match(new RegExp(`—\\s*${key}:\\s*(.*?)(?=\\s+—\\s*(?:${KEYS}):|$)`, "i"));
   return m ? m[1].trim() : "";
@@ -98,7 +100,7 @@ for (const dir of DIRS) {
       const MODES = ["interactive", "gated", "unattended", "wave", "train", "in-flight", "auto", "solo", "start", "plan", "proposal", "recut"];
       if (!tags.every((t) => MODES.includes(t) || CLASSES.includes(t) || DECIDERS.includes(t))) return;
       let cls = tags.find((t) => ["mechanical", "taste", "reserved"].includes(t)) ?? "unclassified";
-      let decider = tags.find((t) => ["agent", "arbiter", "orchestrator", "user"].includes(t)) ?? "unknown";
+      let decider = tags.find((t) => ["agent", "arbiter", "decider", "orchestrator", "user"].includes(t)) ?? "unknown";
       if (cls === "unclassified" && tags.includes("auto")) { cls = "taste"; decider = "orchestrator"; }
       const mode = tags.filter((t) => MODES.includes(t)).join(", ") || "unknown";
       const id = m[1] ? `D-${m[1]}` : null;
@@ -108,7 +110,7 @@ for (const dir of DIRS) {
       const decision = text.split(new RegExp(`\\s+—\\s*(?:${KEYS}):`, "i"))[0].trim();
       const sprint = (name.match(/^S-\d+/) ?? [null])[0];
       const where = sprint ?? name.replace(/\.md$/, "");
-      entries.push({ date: m[2], mode, class: cls, decider, decision, principle: part(text, "principle"), rejected: part(text, "rejected"), undo: part(text, "undo"), changes: part(text, "changes"), supersedes: part(text, "supersedes"), proposalRef: part(text, "proposal"), source: part(text, "source"), proposal: owner === null ? null : String(Number(owner)), id, where: id ? `${where} ${id}` : where, file: `${dir}/${name}`, line: i + 1 });
+      entries.push({ date: m[2], mode, class: cls, decider, decision, principle: part(text, "principle"), rejected: part(text, "rejected"), undo: part(text, "undo"), changes: part(text, "changes"), supersedes: part(text, "supersedes"), proposalRef: part(text, "proposal"), source: part(text, "source"), by: part(text, "by"), proposal: owner === null ? null : String(Number(owner)), id, where: id ? `${where} ${id}` : where, file: `${dir}/${name}`, line: i + 1 });
     });
   }
 }
@@ -132,7 +134,7 @@ if (json) {
 } else {
   for (const e of shown) {
     console.log(`${e.date}  ${e.class.padEnd(12)} ${e.decider.padEnd(12)} ${e.where}: ${e.decision}`);
-    const extra = [e.changes && `changes: ${e.changes}`, e.principle && `principle: ${e.principle}`, e.rejected && `rejected: ${e.rejected}`, e.undo && `undo: ${e.undo}`, e.supersedes && `supersedes: ${e.supersedes}`, e.proposalRef && `proposal: ${e.proposalRef}`, e.source && `source: ${e.source}`].filter(Boolean).join(" · ");
+    const extra = [e.changes && `changes: ${e.changes}`, e.principle && `principle: ${e.principle}`, e.rejected && `rejected: ${e.rejected}`, e.undo && `undo: ${e.undo}`, e.supersedes && `supersedes: ${e.supersedes}`, e.proposalRef && `proposal: ${e.proposalRef}`, e.source && `source: ${e.source}`, e.by && `by: ${e.by}`].filter(Boolean).join(" · ");
     if (extra) console.log(`            ${extra}`);
     console.log(`            ${e.file}:${e.line}`);
   }

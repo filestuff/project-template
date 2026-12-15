@@ -100,7 +100,7 @@ for (const [rel, needles] of Object.entries(SHADOWED)) {
 // drift, "which model ran this sprint?" has two answers.
 {
   const routing = JSON.parse(readFileSync(join(REPO, "full-overlay/scripts/sprint/routing.json"), "utf8"));
-  const ROLE_AGENT = { planner: "sprint-planner", "wave-planner": "wave-planner", "brief-auditor": "brief-auditor", "finding-verifier": "finding-verifier", arbiter: "arbiter", "doc-sync": "doc-sync" };
+  const ROLE_AGENT = { planner: "sprint-planner", "wave-planner": "wave-planner", "brief-auditor": "brief-auditor", "finding-verifier": "finding-verifier", arbiter: "arbiter", decider: "decider", "doc-sync": "doc-sync" };
   const front = (name) => {
     const p = TIERS.map((t) => join(REPO, t, ".claude/agents", `${name}.md`)).find(existsSync);
     check(!!p, `routing.json names role agent ${name}, which has no definition`);
@@ -144,6 +144,7 @@ for (const [rel, needles] of Object.entries(SHADOWED)) {
     check(Array.isArray(r.except) && r.except.includes("critical") && r.except.every((t) => TIER_NAMES.includes(t)), `routing.json: reviewer_lens.${lens}.except must list tiers and include "critical" — the top tier is reviewed in full on its own reviewer`);
   }
   check(geq(strength(routing.roles.arbiter), strength(routing.roles.executor?.critical)), "routing.json: the arbiter must be at least as strong as the strongest executor — it settles their disputes");
+  check(routing.roles.decider?.model === "fable" && geq(strength(routing.roles.decider), strength(routing.roles.arbiter)), "routing.json: the decider is the strongest model (fable) and at least as strong as the arbiter it takes taste questions from");
   eqList(routing.escalation, TIER_NAMES.map((t) => `executor.${t}`), "routing.json: escalation must climb the four tiers in order");
   // the rubric, the sprint-file guide and the lint must name the same four tiers
   for (const rel of ["lite/docs/sprints/tier-rubric.md", "lite/docs/sprints/sprint-file-guide.md", "lite/scripts/sprint/plan-check.mjs", "full-overlay/docs/sprints/ORCHESTRATION.md"]) {
@@ -268,6 +269,36 @@ for (const l of modes) {
   // the one new reason, everywhere reasons are enumerated
   for (const rel of ["lite/scripts/sprint/cross-review.mjs", "lite/.claude/workflows/design-review.js", "full-overlay/.claude/workflows/sprint-flow.js", "full-overlay/docs/sprints/ORCHESTRATION.md", "full-overlay/scripts/sprint/routing.json"]) check(/quota-preempt/.test(read(rel)), `${rel}: must list the quota-preempt reason`);
   check(JSON.parse(read("full-overlay/scripts/sprint/routing.json")).cross_review.quota.preflight === true, "routing.json: cross_review.quota.preflight must default to true");
+}
+
+// 5c. the decider (v1.29.0): one agent definition per harness tree, the same duties in both; both workflows
+// drive it the same way; the policy, the orchestration doc and the arbiter all describe the same flow.
+{
+  const read = (rel) => readFileSync(join(REPO, rel), "utf8");
+  const claude = read("full-overlay/.claude/agents/decider.md");
+  const agy = read("full-overlay/.agents/agents/decider.md");
+  const resultBlock = (t) => (t.match(/```\n(\{ "class_verdict"[\s\S]*?)```/) ?? [])[1];
+  check(resultBlock(claude) && resultBlock(claude) === resultBlock(agy), "decider: both harness trees specify the same result JSON for settle");
+  for (const [name, text] of [["claude", claude], ["agy", agy]]) {
+    for (const needle of ["decider.mjs", "settle", "upward only", "never downgrade", "single-use", "class_verdict", "confidence", "reversibility", "would_change_if", "referral", "referral_reason", "preference", "review", "When unsure whether the user would want to see it, refer it"]) check(text.replace(/\s+/g, " ").includes(needle), `decider (${name} tree): must say "${needle}"`);
+    check(/never edit files, never commit/.test(text), `decider (${name} tree): is read-only`);
+  }
+  check(/^model: fable$/m.test(claude) && /^model: pro$/m.test(agy), "decider: strongest model in each tree (fable on Claude Code, pro on Antigravity)");
+  for (const rel of ["lite/.claude/agents/arbiter.md", "lite/.agents/agents/arbiter.md"]) {
+    const text = read(rel).replace(/\s+/g, " ");
+    check(/Decider mode/.test(text) && /ADMISSION:/.test(text) && /Never run `admit` for a question you class Reserved/.test(text) && /unsure whether the user would want to see it, refer it/.test(text), `${rel}: classify-only decider mode, never admit a reserved question, and refer when unsure`);
+  }
+  const js = read("full-overlay/.claude/workflows/sprint-flow.js");
+  const py = read("full-overlay/.agents/workflows/sprint_flow.py");
+  for (const needle of ["DECIDER MODE: classify only", "decider.mjs", "--class taste", "--options"]) check(js.includes(needle) && py.includes(needle), `sprint-flow.js and sprint_flow.py must both carry "${needle}"`);
+  for (const key of ["outcome", "settled_by", "admission", "positions", "kind", "referral_reason"]) check(new RegExp(`\\b${key}:`).test(js) && py.includes(`"${key}":`), `both workflows' decider result schemas carry "${key}"`);
+  check(js.includes("excluded-(tier|risk)-") && py.includes("excluded-(tier|risk)-"), "both workflows send a tier/risk-excluded taste question back to the arbiter, not to the user");
+  check(js.includes("--host claude") && py.includes("--host gemini"), "the second opinion host is each harness's own (claude / gemini)");
+  const policy = read("lite/docs/DECISION_POLICY.md");
+  check(/## The decider/.test(policy) && /excluded_tiers/.test(policy) && /only yours/.test(policy) && /\| arbiter \| decider \|/.test(policy.replace(/`/g, "").replace(/\s+/g, " ")), "DECISION_POLICY: the decider section, its limits as the user's call, and the `decider` decider tag");
+  const orch = read("full-overlay/docs/sprints/ORCHESTRATION.md");
+  check(/#### The decider/.test(orch) && /decider\.mjs summary/.test(orch) && /decider\.mjs admit/.test(orch), "ORCHESTRATION: the decider flow and the wave-close summary");
+  check(shipped("scripts/sprint/decider.mjs") && existsSync(join(REPO, "full-overlay/scripts/sprint/decider.mjs")), "decider.mjs ships in the full overlay (lite has no waves)");
 }
 
 // 6. skills: every lite skill is allowed in settings.json, has an Antigravity twin, and its

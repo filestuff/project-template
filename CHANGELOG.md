@@ -4,6 +4,85 @@ All notable changes to the project-template payload. Downstream repos read these
 entries during `/template-upgrade` — write every bullet for the person running a
 repo that installed this template, not for template maintainers.
 
+## [1.29.0] - 2026-12-15
+
+**The decider: taste questions mid-run get the strongest model and an independent second
+look; reserved ones still always reach you.** Full tier (and orca). Until now a taste question
+(reasonable engineers would differ, reversible, contained) that an executor raised was decided by
+the `arbiter` alone, on one model's say-so. It now goes to a dedicated `decider` — one call of
+the strongest model, with a second opinion from the other provider when it is unsure — and every
+answer is recorded where you can review and reverse it. Lite has no waves, so nothing in this
+release applies to it beyond two small shared edits (`decisions.mjs`, the policy text).
+
+What happens to a BLOCKED question now:
+
+- **The arbiter still classifies first**, under `docs/DECISION_POLICY.md`. Mechanical: settled
+  as before. Reserved: goes to you exactly as before; the decider never sees it. Taste: the
+  arbiter no longer decides it; it runs `decider.mjs admit`, and only an admitted question
+  reaches the new `decider` agent (one call, `fable` on Claude Code; Antigravity's strongest,
+  `pro`, on that side).
+- **The class can only move up.** The decider may call the question reserved after all: then it
+  decides nothing and the question comes to you. It is never shown a reserved question, and
+  a question that cannot be classed is treated as reserved.
+- **A second opinion** from the *other* provider (Gemini when you run Claude Code, Claude when
+  you run Antigravity), through the existing `cross-review.mjs` path (new `--role opinion`), is
+  asked when the decider's confidence is below 7 of 10 or it marks the choice hard to reverse.
+  **If the two name different options, or the second opinion says reserved, the question comes
+  to you with both positions** — nothing is averaged. If the second opinion is unavailable (quota,
+  failure, `CROSS_REVIEW=off`) the decider's answer stands and the record says so; it is never
+  replaced by a second Claude call.
+- **It also hands questions back that are yours, not only disagreements.** Alongside its
+  answer the decider says whether *you* should decide: `preference` (it turns on what you want
+  or like — product behaviour, user-visible naming or wording, look and feel, priorities, scope
+  appetite — not on engineering merit) or `review` (it judges you should see it for another
+  stated reason). The second opinion says the same. If **either** refers it, `decider.mjs
+  settle` escalates to you with the option each would have picked, their reasons and the stated
+  reason, and decides nothing — even when both picked the same option. A missing or invalid
+  referral counts as `review`. Each escalation says which kind it is: reserved, disagreement,
+  preference or review requested.
+- **Limits, enforced by the script, not the prompt.** At most `decider.max_per_wave` calls (5)
+  per wave or train, shared by all parallel runs; a question with fewer than two options goes
+  to you. Past a limit the sprint parks as it always did. `critical` sprints and `risk: high`
+  sprints are **not the decider's**: the arbiter rules their taste questions and records them
+  exactly as in 1.27.0. Changing these limits, or making the decider handle critical or
+  high-risk sprints, is listed in `DECISION_POLICY.md` as reserved, the same class as weakening
+  a check.
+- **Everything it answers is on the record.** A line in the sprint's Pre-Sprint Decisions,
+  `(wave, taste, decider): … — rejected: … — undo: … — by: fable/xhigh, confidence 8/10, second
+  opinion gemini gemini-4-neon-high agreed`. List them with
+  `node scripts/sprint/decisions.mjs --decider decider`; reverse one with its `undo:`. The wave
+  summary lists them too, with what came to you counted by kind:
+  `node scripts/sprint/decider.mjs summary --ledger-dir <wave dir>`. Referrals are in the audit
+  log `decider.jsonl` as well.
+- **Nothing else changes.** A parked sprint stops only itself; the other runs keep going, as
+  before. Escalation to you still uses the same route (`escalate.mjs` on the orca tier, your
+  session otherwise).
+
+Config (new `decider` section and `decider` role in `scripts/sprint/routing.json`):
+`enabled` (true), `max_per_wave` (5), `excluded_tiers` (`["critical"]`), `excluded_risk`
+(`["high"]`; "the arbiter rules these as before"), `second_opinion` — `enabled` (true), `below_confidence` (7), `on_hard_to_reverse`
+(true), `max_per_wave` (3).
+
+Upgrading, for an existing install — read this one:
+
+- **The decider is ON after the upgrade.** `routing.json` is a managed file, so the new keys
+  arrive through the normal upgrade merge, and a `routing.json` that lacks them behaves the same
+  way (the code carries the defaults). For a taste question this means: it is now answered by
+  `fable` (plus, sometimes, a Gemini or Claude call) instead of the arbiter's `opus`.
+- **`critical` and `risk: high` sprints are unchanged:** the arbiter still rules their taste
+  questions and records them as in 1.27.0; they are not sent to you or to the decider.
+  Elsewhere you will now see more questions than before (preferences, review requests and
+  disagreements, each labelled). If you would rather keep v1.27.0 behaviour everywhere, set
+  `"decider": { "enabled": false }` in `scripts/sprint/routing.json`: the arbiter is then told
+  nothing about the decider and decides taste questions exactly as before.
+- Reserved questions, mechanical ones, carve-out doubts and disputed review findings follow
+  exactly the paths they did. The planning pass (`plan-flow`) is unchanged: you are at the
+  decision round anyway.
+- No migration: nothing seeded changes. New files are managed and arrive with the upgrade:
+  `scripts/sprint/decider.mjs`, the `decider` agent in `.claude/agents/` and `.agents/agents/`.
+  `cross-review.mjs`, `decisions.mjs`, both arbiter definitions, both sprint workflows,
+  `ORCHESTRATION.md` and `DECISION_POLICY.md` are edited.
+
 ## [1.28.0] - 2026-12-15
 
 **Faster sprints, measured: phase timings, and a scoped gate that runs the full gate once, at

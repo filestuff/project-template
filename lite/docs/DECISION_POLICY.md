@@ -42,7 +42,10 @@ Ask. Never auto-decide, whatever the autonomy mode, however obvious the answer l
   limit may step down a model or fall back to the host (on the orca tier, a provider
   known to be out of quota is skipped up front), with `reviewed_by` naming who
   reviewed — that is policy, not a per-run decision. `critical` and `risk: high` sprints are
-  excluded: for them a quota failure stops the review and returns to you.
+  excluded: for them a quota failure stops the review and returns to you. Changing the
+  decider's limits (the `decider` section of `scripts/sprint/routing.json`: its cap, or its
+  `excluded_tiers` / `excluded_risk`) or making it handle a `critical` or `risk: high` sprint
+  is the same kind of change, and only yours.
 - **Deploys** — any code-bearing push to the main branch, unless the push policy chosen at
   the start of a wave or train already authorizes it.
 - **Manual acceptance criteria** — only the user confirms them.
@@ -129,6 +132,7 @@ list is skipped, in one line: "no decisions needed your input".
 |---|---|---|
 | The agent doing the work | Mechanical | Taste in work it is executing for someone else; Reserved |
 | The `arbiter` agent (a stronger model, fresh context, this file as its instructions) | Taste raised by planners and executors; classifying a question; whether a reviewer's disputed Critical stands | Reserved — it returns the question, shaped for the user |
+| The `decider` agent (the strongest model, one call, only after the arbiter classed the question Taste) | Taste raised by an executor in a wave or train run; may reclassify a question **upward** to Reserved, never downward | Reserved or Mechanical — it is never shown one; Taste on a `critical` or `risk: high` sprint (the arbiter rules those, as before), or past the per-wave cap. It never decides what it refers to the user |
 | The orchestrator (the session the user is talking to) | Taste in its own phase; delivers the gate | Reserved |
 | The user | Reserved; anything they choose to take back | — |
 
@@ -142,6 +146,41 @@ and does not stall:
 
 Escalation is one-way — executor, stronger executor, arbiter, user. Nobody downstream
 overrules a decision made upstream of them.
+
+## The decider
+
+Full tier, wave and train runs only (lite has no waves). It exists so that a Taste question
+raised mid-run does not wait for the user. It changes who answers Taste, never what counts as
+Reserved:
+
+- **Classification comes first and is not the decider's.** The arbiter classes the question
+  by this file. Mechanical is settled as above; Reserved goes to the user and the
+  decider never sees it; only Taste is eligible. A question the arbiter cannot class is Reserved.
+- **The ratchet runs one way.** The decider may reclassify Taste **up** to Reserved — then it
+  decides nothing and the question goes to the user. It can never move a question down, and
+  nothing may send it a Reserved one.
+- **Not admitted:** a `critical` tier or `risk: high` sprint is not the decider's — the
+  arbiter rules its Taste questions and records them exactly as it did before the decider
+  existed, and nothing about them reaches the user that did not already. A question with
+  fewer than two options, or a wave past its cap of decider calls, goes to the user.
+- **The decider also refers.** Beside its choice it says whether the user should decide:
+  `preference` (the answer depends on what the user wants or likes — product behaviour,
+  user-visible naming or wording, look and feel, priorities, scope appetite — not on
+  engineering merit) or `review` (it judges the user should see it for any other stated
+  reason). When unsure whether the user would want to see it, it refers it. Either side of a
+  second opinion may refer; a missing or invalid value counts as `review`. A referral goes to
+  the user with every position and the reason, and nothing is decided or recorded.
+- **A second opinion** from the other provider (Gemini from Claude Code, Claude from
+  Antigravity) is asked when the decider's confidence is low or it marks the choice hard to
+  reverse, and whenever the decider refers the question. If it names a different option, calls
+  the question Reserved, or refers it, **the user decides and sees both positions** — nothing
+  is averaged and no side wins. Each escalation says which kind it is: reserved,
+  disagreement, preference or review requested. If it is unavailable (a
+  quota limit, a failure) the answer stands and the record says so; it is never replaced by a
+  second call to the same provider.
+- **Everything it answers is recorded and listable** (below) and shown in the wave summary, so
+  the user can review and reverse any of it. `routing.json`'s `decider.enabled: false` turns
+  it off: the arbiter then decides Taste as before.
 
 ## The record
 
@@ -159,7 +198,9 @@ One line each:
 - `<mode>`: `interactive` | `gated` | `unattended` — or the flow that made it (`wave`,
   `train`, `wave, in-flight`), as existing entries do.
 - `<class>`: `mechanical` | `taste` | `reserved`.
-- `<decider>`: `agent` | `arbiter` | `orchestrator` | `user`.
+- `<decider>`: `agent` | `arbiter` | `decider` | `orchestrator` | `user`. A `decider` line
+  also ends `— by: <model>/<effort>, confidence N/10, second opinion <none | <provider> <model>
+  agreed | unavailable (<why>) | skipped (cap)>`.
 - `rejected:` and `undo:` are required for `taste`, optional otherwise.
 
 A proposal's register is numbered, and it holds the user's own decisions too — the
@@ -194,7 +235,7 @@ decisions change nothing the proposal says, and carry no tag. (Proposals written
 section `## Decision log` and do not number it; both are read.)
 
 `node scripts/sprint/decisions.mjs` lists them across every artifact (`--class taste`
-shows what was decided on the user's behalf; `--since YYYY-MM-DD` narrows it;
+shows what was decided on the user's behalf; `--decider decider` shows what the decider answered; `--since YYYY-MM-DD` narrows it;
 `--proposal NNN` shows one proposal's register with every decision in the sprints that
 serve it). There is no
 second store: the script reads the artifacts.

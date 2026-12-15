@@ -28,6 +28,7 @@ file paths.
 | **Planning subagent** (`sprint-planner`, one per unplanned/stale sprint) | Verify + deepen ONE sprint file against current `main`: staleness, contract drift, deliverable detail, `touches:`, decision-ready questions; set `plan_date` | its assigned sprint file only (in the wave's planning worktree — the orchestrator commits) |
 | **Brief auditor** (`brief-auditor`, one per planned sprint) | Cold-read ONE planned sprint file as its future executor: what it would have to ask or assume. Its verdict, not the planner's, is what lets `plan_date` stand | nothing — verdict only |
 | **Arbiter** (`arbiter`, on demand) | Classify and decide what a planner or executor raised and may not decide itself, under `docs/DECISION_POLICY.md`: answers mechanical and taste decisions with a recorded rationale, returns reserved ones shaped for the user | nothing — decision only |
+| **Decider** (`decider`, one call per admitted taste question) | Answer a taste question an executor raised, after the arbiter classed it and `decider.mjs admit` allowed it; may reclassify it upward to reserved, never downward; its answer is settled by `decider.mjs settle` (second opinion, referral or disagreement → the user, the record). See "The decider" below | nothing — a settled result only |
 | **Wave-planning subagent** (`wave-planner`, conditional) | Cross-sprint constraint check when planner reports signal it (shared foundations, contract misalignment) | the wave's wave-plan.md only |
 | **Execution subagent** (`sprint-executor`, one per sprint) | PROTOCOL **Phase 2 only** — verify the brief, implement deliverables test-first, gate, commit atomically, write the Completion Log — inside its assigned worktree; fixes review findings when handed them; returns BLOCKED for a decision it may not make and ESCALATE for work beyond it. It never reviews its own work | its worktree branch only + its report file |
 | **Doc-sync subagent** (`doc-sync`, one per sprint, inside its run) | After execution, before review: run PROTOCOL Phase 3's doc-sync pass and `/adr check` over the branch diff; return the doc edits and the three Close-row annotations, which the executor applies and ticks | nothing — docs/ADR signal only |
@@ -423,8 +424,8 @@ hand):
 
 1. **Execute** — a `sprint-executor` on the model and effort routing.json gives the
    sprint's `tier:`.
-   A **BLOCKED** executor is answered by the `arbiter` and a fresh executor continues from
-   the branch; an **ESCALATE** moves the sprint to the next tier in `routing.escalation`;
+   A **BLOCKED** executor is answered by the `arbiter` (a taste question: by the `decider`,
+   see "The decider") and a fresh executor continues from the branch; an **ESCALATE** moves the sprint to the next tier in `routing.escalation`;
    a dead executor is re-dispatched once. Its DONE is the **execute stage**: the record
    passes `close-check.mjs --awaiting-doc-sync` — the `Docs synced` / `New docs registered`
    / `ADR check` rows still unchecked.
@@ -453,15 +454,15 @@ hand):
 Every run ends with a `status`, the executor's `commits` / `gate` / `close_check` lines,
 the `doc_sync` return (what you draft the main-owned semantic docs from — DOC_HEALTH rows
 for a new doc, ROADMAP), the `review` summary, a `review_record` (the lines for the sprint's `### Review` section —
-you paste them at land, Step 5), the arbiter `decisions` made along the way, any
-`escalations`, the `tier` it finished on, and an `outcome` line (assigned and final tier,
+you paste them at land, Step 5), the arbiter `decisions` made along the way, the `decider` entries (one per taste question
+the decider path handled), any `escalations`, the `tier` it finished on, and an `outcome` line (assigned and final tier,
 runs, escalations, arbiter calls, fix rounds, findings — you write it into the done-file
 at land; `tiers.mjs` calibrates the rubric on it). Act on the status; record one line per sprint in wave-progress.md.
 
 | Status | Meaning | You |
 |---|---|---|
 | `READY_TO_LAND` | executed, reviewed, findings fixed or refuted | land it — Step 5 |
-| `PARKED` | a decision that is the user's (`question.class: reserved`), an unresolved review finding, a review that did not complete, or an escalation past the top of the ladder | put `question` to the user (AskUserQuestion, with its stake and options) — when `scripts/orca/escalate.mjs` exists, run it first (`--sprint S-NNN --class <question.class> --question … --options …`) so the question reaches the user outside this session, then ask as before — then re-launch the sprint's run with `resume: "<the answer>"` |
+| `PARKED` | a decision that is the user's (`question.class: reserved`; or a taste question the decider handed back — `question.from: decider`, with its `kind` (reserved | disagreement | preference | review), `reason`, `referral_reason` and both `positions`), an unresolved review finding, a review that did not complete, or an escalation past the top of the ladder | put `question` to the user (AskUserQuestion, with its stake and options) — when `scripts/orca/escalate.mjs` exists, run it first (`--sprint S-NNN --class <question.class> --question … --options …`) so the question reaches the user outside this session, then ask as before — then re-launch the sprint's run with `resume: "<the answer>"` |
 | `NEEDS_CLAIM` | the sprint needs a file outside its `touches:` | `claims.mjs add S-NNN <path> --no-push` under the lock, then re-launch with `resume: "claim granted for <path> — mirror the touches: addition in your branch copy and proceed"`. Exit 2 from `claims.mjs add` = another sprint holds it: a real conflict — re-launch with `resume` telling the executor to do without the file, or sequence the sprints (re-cutting a seam is the user's call) |
 | `PLAN_GAP` | the brief is wrong | Failure handling → PLAN_GAP, then re-launch |
 | `DIED` | the executor died twice | read `git -C <worktree> log`; re-launch once, or surface it |
@@ -486,6 +487,44 @@ and never land a `PARKED` sprint over its open findings without the user saying 
 landing unreviewed or over an open Critical is weakening a check
 (`docs/DECISION_POLICY.md`).
 
+A parked sprint stops only itself: every other run keeps executing and each finished one is
+yours to land (Step 4: one independent run per sprint, no barrier) while the question waits
+for the user. Nothing about the decider changes that — it runs inside a sprint's own run.
+
+#### The decider
+
+`docs/DECISION_POLICY.md` ("The decider") is the rule; the code is
+`scripts/sprint/decider.mjs`, and the run does this for a **BLOCKED** question, unless
+`routing.json` has `decider.enabled: false` (then everything is as before 1.29.0):
+
+1. The `arbiter` classifies it. Reserved → `PARKED` for the user, no model in between.
+   Mechanical → decided as always. Taste → it runs `decider.mjs admit`. A `critical` tier or
+   `risk: high` sprint is **not the decider's**: the run asks the arbiter again, without decider
+   mode, and it rules and records the question exactly as before 1.29.0 (the user sees nothing
+   new). Fewer than two options, or a wave past `decider.max_per_wave` calls, `PARKED` for the user.
+2. Admitted → one `decider` call (`routing.json` `roles.decider`, default `fable`), which
+   finishes through `decider.mjs settle`: a reserved verdict escalates and decides nothing; a
+   low-confidence, hard-to-reverse or referred answer gets a second opinion from the other
+   provider (`cross-review.mjs --role opinion`; a quota-limited one is skipped and recorded).
+   It escalates, decides nothing and carries both positions when the decider **or** the second
+   opinion refers it to the user (`referral: preference` — it turns on what the user wants;
+   `review` — they should see it; a missing or invalid value counts as `review`), when the
+   second opinion says reserved, or when it picks a different option.
+3. `decided` → the record line (`(wave, taste, decider)`, ending `— by: model, confidence,
+   second opinion`) is in the run's `decisions`, and the executor continues. Anything else →
+   `PARKED` with `question.from: decider` and `question.kind` (`reserved`, `disagreement`,
+   `preference` or `review`); put it to the user like any parked question, and **start the
+   question text with the kind** ("Preference question: …", "Review requested: …",
+   "Disagreement: …") so they know why it reached them. `escalate.mjs` first as always
+   (`--class reserved` for kind `reserved`, `other` for the rest — it needed no new class).
+
+Every admit and settle is logged to `<ledger-dir>/decider.jsonl`. At the wave close (Step 6)
+run `node scripts/sprint/decider.mjs summary --ledger-dir <ledger dir>` and put its
+output in the summary you show the user: what the decider answered, what came to the user from it
+(counted by kind) and what never reached it (those the arbiter ruled, as before, and those
+that went straight to the user). `node scripts/sprint/decisions.mjs --decider decider` lists the
+answers across the sprint files; each carries its own `undo:`.
+
 ### Without the Workflow tool (fallback)
 
 When the Workflow tool is not available, do by hand what the runs do — the roles, the
@@ -502,7 +541,8 @@ order and the rules are identical; only the dispatcher changes:
   `executor.<tier>` gives for any sprint that is not `standard` (the Agent tool takes a
   model, not an effort — the definition's effort applies; that is one reason the workflow
   path is the primary one). On **BLOCKED**: answer from the record if it is already decided, otherwise
-  dispatch the `arbiter`; deliver the answer by **continuing the same executor
+  dispatch the `arbiter` (a taste question: run `decider.mjs admit` yourself, then dispatch one
+  `decider` and let it finish through `decider.mjs settle`, exactly as a run does; denied for tier or risk, the arbiter rules it); deliver the answer by **continuing the same executor
   (SendMessage)** — its context is the most valuable thing it has. On **ESCALATE**:
   dispatch a fresh `sprint-executor` on the next routing tier with the handover block.
 - **Review**: when an executor returns DONE, dispatch the `reviewer`(s) yourself —
@@ -659,6 +699,9 @@ re-check runs when they are actually admitted, and a member whose dependency lan
 differently than planned goes through `plan-flow` again.
 
 ### Step 6 — Review, then close the wave
+
+The summary you show the user at the end lists the questions the decider answered
+(`decider.mjs summary`, see "The decider") next to the taste rulings of the arbiter.
 
 The wave is over when no run is executing, nothing is `READY_TO_LAND` or parked, and
 `claims.mjs ready --wave W-<id>` admits nothing more (or the user stops it). After its
@@ -935,7 +978,8 @@ What is structurally different from a wave:
   `arbiter`, and its mechanical and taste decisions are recorded in Pre-Sprint Decisions
   with its RECORD line (`- YYYY-MM-DD (train, taste, arbiter): [decision] — principle: … —
   rejected: … — undo: …`) plus one line in train-progress.md — the T7 close lists the
-  taste ones for the user. A `reserved` return is never auto-answered: it is hard stop (4). Checkpoint pushes follow the **push policy chosen at
+  taste ones for the user. A `reserved` return is never auto-answered: it is hard stop (4); so is a `PARKED` question
+  from the decider (`question.from: decider`) — the train cannot proceed past it. Checkpoint pushes follow the **push policy chosen at
   T1**; when "ask at each checkpoint" was chosen, that pause is a *scheduled* stop like the
   decision round — not a hard stop. The **only four hard stops**: (1) a second PLAN_GAP on
   the same sprint; (2) a red checkpoint CI not cured by one targeted fix; (3) a delta-refresh

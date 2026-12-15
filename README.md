@@ -86,6 +86,14 @@ default; `/sprint train` runs unattended after its opening confirmation; `/propo
 unless you tell it not to. An agent that meets a decision it may not make returns it to
 the `arbiter` (a stronger model); one that meets work beyond it returns `ESCALATE` and a
 stronger executor continues from its branch.
+In a full-tier wave or train, a *taste* question an executor raises is answered by one call
+of the strongest model (the `decider`, `scripts/sprint/decider.mjs`) instead of waiting for you
+— after the arbiter has classed it, never for a reserved one, at most five times per wave,
+with an optional second opinion from the other provider. A `critical` or `risk: high` sprint
+keeps the arbiter's own ruling, as before. It comes to you, with both positions, when the two
+disagree, when either says the question is yours (what you want or like, or something you
+should review), or when the decider calls it reserved. Everything it answers is recorded and listed in the wave summary
+(`decisions.mjs --decider decider`). `decider.enabled: false` in `routing.json` turns it off.
 
 **Which model does the work — and cross-provider reviews.** Each sprint carries a `tier:` — `routine`, `standard`,
 `complex` or `critical` — that says how *hard* it is (not how big, and not how risky), and
@@ -142,6 +150,7 @@ taste` lists what was decided on your behalf.
 | Guard hooks (`scripts/hooks/guard.mjs`) | main-branch force-push / delete protection | + claim-guard, lifecycle-guard, done-gate, subagent event log |
 | Claims enforced (edit-time hook + `land` exit 6 on paths outside `touches:`) | — | ✅ |
 | Sprint tiers (`tier: routine / standard / complex / critical` — how hard the work is; assigned by the planner per `docs/sprints/tier-rubric.md`, with a reason; linted) | ✅ (informational: which model to run the session on) | ✅ |
+| Decider for taste questions (`decider.mjs`: one strongest-model call after the arbiter's classification, one-way class ratchet, per-wave cap, `critical` / `risk: high` stay with the arbiter, optional second opinion from the other provider, disagreement or referral → you; recorded and listable) | — | ✅ |
 | Dynamic model + effort routing by tier (`routing.json`: executor and reviewer per tier), escalation up the ladder (`ESCALATE` → next tier → arbiter → user), outcome tracking and calibration (`tiers.mjs`) | agent definitions pin model/effort | ✅ |
 | Completion record (structured Completion Log, inline `Evidence:` lines, `close-check.mjs` lint, `docs/sprints/evidence/`) | ✅ (lint before the `done/` move) | ✅ (lint gates `merge-sprint.sh land`; commits stamped at land) |
 | Concurrent sprints | one at a time | many, in parallel agents |

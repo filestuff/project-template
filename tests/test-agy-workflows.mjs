@@ -361,6 +361,90 @@ for (const rel of SCRIPTS) {
   check(/"required": \["verdict", "evidence", "note"\]/.test(src) && /"method": \{"enum": \["ran", "read"\]\}/.test(src), "sprint_flow.py: VERDICT_SCHEMA gains optional method; required fields unchanged");
 }
 
+// ---------------------------------------------------------------- sprint_flow.py: the decider (v1.29.0)
+// Mirrors the Claude workflow's decider block in tests/test-workflows.mjs, on the Antigravity tree.
+{
+  const SHIPPED = JSON.parse(readFileSync(join(REPO, "full-overlay/scripts/sprint/routing.json"), "utf8"));
+  const off = { ...SHIPPED, decider: { ...SHIPPED.decider, enabled: false } };
+  const args = (routing = SHIPPED, sprint = {}) => ({ waveId: "W-1", repoRoot: "/r", ledgerDir: "/r/l/", mode: "wave", autonomy: "gated", routing, sprint: { id: "S-001", worktree: "/r/wt/S-001-x", risk: "low", tier: "standard", ...sprint } });
+  const doneSt = (stage) => ({ status: "DONE", stage, sprint: "S-001", worktree: "/r/wt/S-001-x", commits: ["abc S-001: ok"], gate: "gate ok", close_check: "SUMMARY ok", concerns: "" });
+  const BLOCKED = { status: "BLOCKED", stage: "execute", sprint: "S-001", worktree: "/r/wt/S-001-x", commits: [], gate: "", close_check: "", concerns: "", question: { question: "which cache?", context: "src/a.ts:1", options: ["lru", "ttl"], default: "lru" } };
+  const syncOk = { docs_synced: "none: clean", new_docs_registered: "none: no new docs", adr_check: "none: no decision", doc_edits: [], adr_needed: "no", evidence: "ok" };
+  const adm = { allowed: true, reason: "ok", admission: "S-001-abc123", model: "fable", effort: "xhigh" };
+  const rec = "- 2026-12-15 (wave, taste, decider): use lru — principle: p — rejected: ttl — undo: swap — by: fable/xhigh, confidence 9/10, second opinion none";
+  const settled = (o = {}) => ({ outcome: "decided", settled_by: "decider.mjs", admission: "S-001-abc123", sprint: "S-001", chosen: "a", decision: "use lru", confidence: 9, second_opinion: { status: "none" }, record: rec, ...o });
+  const classed = (o = {}) => ({ class: "taste", decision: "", principle: "ladder", needs: "none", needs_detail: "", record: "", admission: adm, ...o });
+  const play = (arbiter, decider, extra = []) => [
+    { role_exact: "exec:S-001", once: true, returns: BLOCKED },
+    { role_exact: "exec:S-001", returns: doneSt("execute") },
+    { type_name: "arbiter", returns: arbiter },
+    ...(decider === undefined ? [] : [{ type_name: "decider", returns: decider }]),
+    { type_name: "doc-sync", returns: syncOk },
+    { role_exact: "close:S-001", returns: doneSt("close") },
+    ...extra,
+  ];
+  const go = (a, agents) => runPyWorkflow("full-overlay/.agents/workflows/sprint_flow.py", { args: a, agents }, { review: { findings: [], summary: "no material issues found" } });
+  const types = (r) => r.calls.map((c) => c.type_name);
+  const parked = (r) => [r.result?.status, r.result?.question?.from, r.result?.question?.class, r.result?.decisions];
+
+  let r = go(args(), play(classed(), settled()));
+  eq([r.result?.status, r.result?.decisions, r.result?.decider.map((d) => d.outcome)], ["READY_TO_LAND", [rec], ["decided"]], "sprint_flow.py decider: an admitted taste question is answered by one decider call and recorded");
+  const dc = r.calls.find((c) => c.type_name === "decider");
+  eq([dc?.model, dc?.role], ["pro", "decider:S-001"], "sprint_flow.py decider: runs on Antigravity's strongest tier (pro)");
+  check(/--host gemini/.test(dc?.prompt ?? "") && dc.prompt.includes("--admission S-001-abc123") && dc.prompt.includes("a) lru") && dc.prompt.includes(".agents/agents/decider.md"), "sprint_flow.py decider: host gemini, admission id, labelled options, its own agent file");
+  const ar = r.calls.find((c) => c.type_name === "arbiter");
+  check(/DECIDER MODE: classify only/.test(ar.prompt) && /--class taste --tier standard --risk low --options 2/.test(ar.prompt), "sprint_flow.py decider: the arbiter classifies only and runs admit with tier, risk, option count");
+  check(r.calls.find((c) => c.role === "exec:S-001" && /ANSWER: use lru/.test(c.prompt)), "sprint_flow.py decider: the executor continues with the answer");
+
+  r = go(args(), play({ class: "reserved", decision: "", principle: "security", needs: "none", needs_detail: "", record: "", admission: adm, ask_user: { question: "relax auth?", stake: "s", options: ["no", "yes"], recommended: "no" } }));
+  eq([parked(r), types(r).includes("decider")], [["PARKED", "arbiter", "reserved", []], false], "sprint_flow.py decider: a reserved question never reaches the decider (even with an admission attached)");
+
+  const arbTaste = { class: "taste", decision: "use lru", principle: "ladder", rejected: "ttl", undo: "swap", needs: "none", needs_detail: "", record: "- 2026-11-12 (wave, taste, arbiter): use lru — principle: ladder — rejected: ttl — undo: swap" };
+  const twice = (first, second) => [
+    { role_exact: "exec:S-001", once: true, returns: BLOCKED },
+    { role_exact: "exec:S-001", returns: doneSt("execute") },
+    { type_name: "arbiter", once: true, returns: first },
+    { type_name: "arbiter", returns: second },
+    { type_name: "doc-sync", returns: syncOk },
+    { role_exact: "close:S-001", returns: doneSt("close") },
+  ];
+  for (const reason of ["excluded-tier-critical", "excluded-risk-high"]) {
+    r = go(args(), twice(classed({ admission: { allowed: false, reason, admission: null } }), arbTaste));
+    eq([r.result?.status, r.result?.decisions, types(r).filter((t) => t === "arbiter").length, types(r).includes("decider")], ["READY_TO_LAND", [arbTaste.record], 2, false], `sprint_flow.py decider: ${reason} is not parked: the arbiter rules it, as before 1.29.0`);
+    check(!/DECIDER MODE/.test(r.calls.filter((c) => c.type_name === "arbiter")[1].prompt) && r.result?.decider.map((d) => d.outcome).join() === "arbiter-ruled", `sprint_flow.py decider: ${reason}: the second arbiter call is the plain one, and the run lists it`);
+  }
+  r = go(args(), twice(classed({ admission: { allowed: false, reason: "excluded-tier-critical", admission: null } }), { class: "reserved", decision: "", principle: "p", needs: "none", needs_detail: "", record: "", ask_user: { question: "which cache?", options: ["lru", "ttl"] } }));
+  eq(parked(r), ["PARKED", "arbiter", "reserved", []], "sprint_flow.py decider: an excluded question the plain arbiter calls reserved parks as reserved");
+
+  for (const [why, admission] of [["cap", { allowed: false, reason: "cap", admission: null }], ["fewer-than-two-options", { allowed: false, reason: "fewer-than-two-options", admission: null }], ["no admission", undefined]]) {
+    r = go(args(), play(classed({ admission })));
+    check(r.result?.status === "PARKED" && r.result.question.from === "decider" && r.result.question.class === "taste" && r.result.question.reason.includes(why) && !types(r).includes("decider"), `sprint_flow.py decider: not admitted (${why}) parks for the user`);
+  }
+  r = go(args(SHIPPED, { tier: "critical" }), play(classed()));
+  check(/--tier critical/.test(r.calls.find((c) => c.type_name === "arbiter").prompt), "sprint_flow.py decider: the admit command carries the real tier (the script refuses critical)");
+  r = go(args(SHIPPED, { risk: "high" }), play(classed()));
+  check(/--risk high/.test(r.calls.find((c) => c.type_name === "arbiter").prompt), "sprint_flow.py decider: …and the real risk (the script refuses high)");
+
+  r = go(args(), play(classed(), { outcome: "escalate", settled_by: "decider.mjs", admission: "S-001-abc123", class: "reserved", kind: "reserved", reason: "upward-reclass", positions: [] }));
+  eq(parked(r), ["PARKED", "decider", "reserved", []], "sprint_flow.py decider: an upward reclassification parks as reserved");
+  const two = [{ by: "decider", chosen: "a" }, { by: "second opinion", chosen: "b" }];
+  r = go(args(), play(classed(), { outcome: "escalate", settled_by: "decider.mjs", admission: "S-001-abc123", class: "taste", kind: "disagreement", reason: "disagreement", positions: two }));
+  eq([parked(r), r.result?.question.positions, r.result?.question.kind], [["PARKED", "decider", "taste", []], two, "disagreement"], "sprint_flow.py decider: a disagreement parks with both positions");
+  for (const kind of ["preference", "review"]) {
+    r = go(args(), play(classed(), { outcome: "escalate", settled_by: "decider.mjs", admission: "S-001-abc123", class: "taste", kind, reason: "referral", referral_reason: `${kind} because`, referred_by: "decider", positions: two }));
+    eq([parked(r), r.result?.question.kind, r.result?.question.referral_reason, r.result?.question.positions.length], [["PARKED", "decider", "taste", []], kind, `${kind} because`, 2], `sprint_flow.py decider: a ${kind} referral parks with its kind, reason and positions, and records nothing`);
+    check(r.result?.question.reason.startsWith(`${kind}:`) && r.result?.decider[0].kind === kind, `sprint_flow.py decider: the ${kind} parks with the kind leading the reason`);
+  }
+  for (const [what, d] of [["no settled_by", settled({ settled_by: "me" })], ["no record", settled({ record: "" })], ["no return", null]]) {
+    r = go(args(), play(classed(), d));
+    eq([r.result?.status, r.result?.decisions, r.result?.question?.from], ["PARKED", [], "decider"], `sprint_flow.py decider: ${what} → parked, nothing recorded`);
+  }
+
+  // off switch: the arbiter decides taste itself and is not told about the decider
+  r = go(args(off), play({ class: "taste", decision: "use lru", principle: "ladder", rejected: "ttl", undo: "swap", needs: "none", needs_detail: "", record: "- 2026-12-15 (wave, taste, arbiter): use lru" }));
+  check(r.result?.status === "READY_TO_LAND" && !types(r).includes("decider") && !/DECIDER MODE/.test(r.calls.find((c) => c.type_name === "arbiter").prompt) && r.result.decisions[0].includes("arbiter"), "sprint_flow.py decider: enabled:false → the arbiter's own path, byte for byte as before");
+}
+
 if (failed) {
   console.error(`test-agy-workflows: ${failed} check(s) failed`);
   process.exit(1);
