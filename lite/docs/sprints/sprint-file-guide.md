@@ -50,7 +50,8 @@ A single `---` rule, after Production notes, divides the file.
     `docs/sprints/review-calibration.md`: auth/permissions, schema/migrations, public or
     cross-sprint contracts, secrets, payment or irreversible mutation, or trust-boundary
     parsing.
-  - `high` makes `## Production notes` mandatory and deepens the review.
+  - `high` makes `## Production notes` mandatory (including its `Safe because:` line) and
+    deepens the review.
 - **`tier:`** is `routine`, `standard`, `complex` or `critical`. It measures how HARD the
   work is: not how big, and not how risky (`risk: high` never sets the tier). It decides
   which model, at what reasoning effort, executes and reviews the sprint.
@@ -197,6 +198,35 @@ Verification.
 - **Criterion left unchecked at close:** the line ends `— descoped: <why> (TODOS #N)`.
 - **Manual criterion:** only the user checks it, and the line ends `— confirmed YYYY-MM-DD`.
 
+**Evidence level (optional, 1.25.0).** An Evidence line may open with one bracketed level
+saying how far the claim was proven: `- Evidence: [ran] \`npm test\` → 3 passed`.
+
+| Level | Means |
+|---|---|
+| `[read]` | you pointed at the line (`file:line`) — nothing was executed |
+| `[ran]` | you executed a check that calls the real code and saw it pass |
+| `[reproduced]` | you drove the real artifact or surface (running app, real service) |
+| `[unproven]` | you could not prove it — say what and why; the box may still be `[x]` |
+
+Take each claim as high as is cheap; `[unproven]` is a permitted, honest label, better than
+an inflated one. `close-check.mjs` never fails on a level: it counts them (`--json`:
+`evidence_levels`), prints an `EVIDENCE` summary line, and lists every `[unproven]` item
+(`unproven`, `UNPROVEN` lines) so the orchestrator and user see them at land. A line with no
+level (every record before 1.25.0) is fine and counts as unlevelled; an unknown bracketed
+word draws a warning.
+
+**Failing first (optional, 1.25.0).** A deliverable that fixes a bug or adds a tested
+behaviour shows the test failing for the intended reason before the change, as a second
+indented line directly under the criterion's Evidence line:
+
+- `- Failing-first: <failing output tail | failing-test commit sha>`
+- `- Failing-first: none — <why no cheap honest test path exists>` when the only test would
+  need broad harness setup, brittle mocks, production-only state or slow end-to-end
+  infrastructure. Prefer no new test over a bad one; never fake one.
+
+`close-check.mjs` counts both forms (`failing_first`) and warns on an empty or reasonless
+line. The sprint format has no bug-fix marker, so a missing line is never reported.
+
 Evidence lives in THIS file. Artifacts too big for a line go under
 `docs/sprints/evidence/S-NNN/`. Evidence never lives in the conversation or in the
 gitignored wave ledger.
@@ -268,6 +298,13 @@ Each line is a concrete answer, or `n/a — [why]`. A bare "n/a" fails `plan-che
 - **Observability:** the log line, metric or alert that shows it working, and the one that
   shows it failing.
 - **Security:** the trust boundary or permission this touches, and what enforces it.
+- **Safe because:** `[read|ran|reproduced|unproven] <the single fact the change is safe
+  because of> — <how it was established>`. The planner reads
+  `.claude/skills/blast-radius/SKILL.md`, finds the ONE fact the whole change depends on
+  (not a list of maybes), and takes it as far up the ladder as is cheap (levels as in
+  §Evidence grammar). "No callers affected" and "well tested" are not facts. The
+  brief-auditor requires it, specific, on every `risk: high` brief it certifies;
+  `plan-check.mjs` only warns (`safety-fact-missing`) so briefs certified earlier still pass.
 
 ## Execution Notes
 
@@ -305,7 +342,9 @@ This file is the durable record. The conversation is not, and neither is the wav
 The subsection titles are exact and linted, so never rename them.
 
 - **Outcome:** 2–4 sentences on what actually shipped, what changed for the user, and what
-  surprised you. It is the narrative; the frontmatter `summary:` is its ONE-sentence
+  surprised you. Name any `docs/principles/` principle that changed a decision, with the
+  decision (`Principle: <name> → <what you did differently>`); a citation with no decision
+  means it was not applied. It is the narrative; the frontmatter `summary:` is its ONE-sentence
   version, the row the Done ledger shows.
 - **Commits:**
   - Full tier: `merge-sprint.sh land` replaces `_(stamped at land)_` with the `S-NNN:`

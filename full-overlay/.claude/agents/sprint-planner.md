@@ -81,6 +81,13 @@ against the code — its premises are claims to check, not facts to transcribe.
    lists now touch: `risk: high` when they reach a surface in the risk-tier table of
    `docs/sprints/review-calibration.md` (then `## Production notes` is mandatory — fill
    Rollback / Observability / Security concretely). Raise risk, never lower it.
+   For `risk: high`, also read `.claude/skills/blast-radius/SKILL.md` and add a fourth
+   bullet to `## Production notes`: `- Safe because: [level] <the single fact the change
+   is safe because of> — <how it was established, file:line or command → output>`.
+   Find the one fact (not a list of maybes) and take it as far up the ladder as is cheap:
+   `[read]` pointed at the line, `[ran]` a script or test called the real code,
+   `[reproduced]` seen in the running app, `[unproven]` you could not prove it — say so
+   rather than inflate it. Prove it by running when a small script can.
    Then **assign the tier** — how hard the work is, which decides the model and effort
    that execute and review it. `docs/sprints/tier-rubric.md` is the rule; read it. You
    have just read the code this sprint touches, so this call is yours and `/plan`'s tier

@@ -65,7 +65,7 @@ _(none yet)_
 
 ### Learnings check
 - Before reviewing: `node scripts/sprint/learnings.mjs --class review,test --limit 20` — check this change against past misses.
-- Promote any rule flagged `RECURRING ×n` (three or more sprints) into **Project-Specific Checks** above.
+- A rule flagged `RECURRING ×n` (three or more sprints): enforce it with `/correct` (highest level that works — architecture, types, a lint or gate check, a test; docs last; prove the check fails on the past mistake, add it to the gate). Only if nothing enforceable fits, promote it into **Project-Specific Checks** above.
 
 ## Workflow
 

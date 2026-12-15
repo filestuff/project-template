@@ -353,6 +353,12 @@ for parallel agents), or `/sprint create` for the first sprint. Mention `/debug`
 failure before fixing) and — full tier — `/sprint wave` to fan a parallel wave of independent
 sprints out to subagents.
 
+The lite payload also installs `docs/principles/` (a seven-file design-principles index, with
+`NOTICE.md`) and three user-invoked skills — `/correct`, `/blast-radius`, `/benchmark-checklist`
+— copied unmodified from pstack (MIT). Their files carry no placeholders, so the step-4 `{{`
+check passes on them as is; do not edit them. Mention them only if the user asks what the
+extra skills are.
+
 ---
 
 ## Upgrade (lite → full)

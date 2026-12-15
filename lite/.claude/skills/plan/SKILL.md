@@ -250,7 +250,9 @@ file from `docs/sprints/SPRINT_TEMPLATE.md` in `docs/sprints/backlog/` — delet
 - **Production notes** (`risk: high` sprints only — delete the section otherwise):
   Rollback, Observability, Security, each a concrete answer carried down from the
   proposal's Production readiness section where one exists, narrowed to what THIS sprint
-  changes. The executor treats them as binding.
+  changes. The executor treats them as binding. Add `- Safe because: [read|ran|reproduced|
+  unproven] <the single fact the change is safe because of> — <how established>` (read
+  `.claude/skills/blast-radius/SKILL.md`; `[unproven]` beats an inflated level).
 - **Verification**: the test file to follow, plus one or two **End-to-end** criteria
   (Automated or Manual, same grammar as deliverable criteria) that prove the sprint's
   `goal:` with the deliverables together — close-check lints them like any criterion.

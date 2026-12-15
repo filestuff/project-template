@@ -12,7 +12,10 @@
 // Exit 0 always when the directories are readable (no learnings is not an error) ·
 // 1 = usage. Human output: the matching lines verbatim, then a SUMMARY line; a rule
 // (the text after `rule:`) recorded by 3+ sprints is flagged `RECURRING ×n` — that is the
-// signal to promote it into a project convention (/review "Project-Specific Checks").
+// signal to enforce it, not just re-document it: the human output names `/correct` (the
+// `correct` skill — highest enforcement level that works, proven against the past mistake)
+// as the next step, and --json carries `next` on each recurring entry. Falling back to a
+// prose convention (/review "Project-Specific Checks") is for rules nothing can enforce.
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { SPRINTS, sprintDirs } from "./paths.mjs";
@@ -64,13 +67,17 @@ for (const e of entries) {
   if (!seen.has(k)) seen.set(k, { rule: e.rule, sprints: new Set() });
   seen.get(k).sprints.add(e.sprint);
 }
-const recurring = [...seen.values()].filter((v) => v.sprints.size >= 3).map((v) => ({ rule: v.rule, count: v.sprints.size, sprints: [...v.sprints] }));
+const NEXT = "/correct — enforce it at the highest level that works (architecture, types, lint/gate check, test; docs last), prove the check fails on the past mistake, add it to the gate";
+const recurring = [...seen.values()].filter((v) => v.sprints.size >= 3).map((v) => ({ rule: v.rule, count: v.sprints.size, sprints: [...v.sprints], next: NEXT }));
 const shown = entries.slice(0, limit);
 
 if (json) {
   console.log(JSON.stringify({ total: entries.length, shown: shown.length, classes: wanted, entries: shown, recurring }, null, 2));
 } else {
   for (const e of shown) console.log(`- ${e.date} ${e.sprint} ${e.class}: ${e.text}`);
-  for (const r of recurring) console.log(`RECURRING ×${r.count} (${r.sprints.join(", ")}): ${r.rule}`);
+  for (const r of recurring) {
+    console.log(`RECURRING ×${r.count} (${r.sprints.join(", ")}): ${r.rule}`);
+    console.log(`  NEXT: ${r.next}`);
+  }
   console.log(`SUMMARY learnings: ${shown.length} of ${entries.length} shown (${wanted.join(",")}), ${recurring.length} recurring rule(s)`);
 }

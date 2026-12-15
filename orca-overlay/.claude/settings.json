@@ -23,7 +23,10 @@
       "Skill(explain-changes)",
       "Skill(code-simplifier)",
       "Skill(debug)",
-      "Skill(template-upgrade)"
+      "Skill(template-upgrade)",
+      "Skill(correct)",
+      "Skill(blast-radius)",
+      "Skill(benchmark-checklist)"
     ],
     "deny": []
   },

@@ -314,6 +314,47 @@ const mockFail = makeMockBin("mock-fail", `process.stderr.write("auth expired\\n
   check(JSON.parse(r.stdout).summary.includes("S-999-*.md"), "an unmatched glob is passed through unchanged");
 }
 
+// v1.25.0: sharper code-review lenses and the optional `repro` field
+{
+  const wt = join(tmp, "wt-lens");
+  mkdirSync(wt, { recursive: true });
+  const echoPrompt = makeMockBin(
+    "agy-echo-lens",
+    'const prompt = process.argv[process.argv.indexOf("-p") + 1];\nconsole.log(JSON.stringify({ status: "SUCCESS", structured_output: { findings: [], summary: prompt } }));',
+  );
+  const promptFor = (lens, extra = []) => {
+    const r = run(["--role", "reviewer", "--host", "claude", "--tier", "critical", "--lens", lens, "--worktree", wt, "--repo-root", FULL_ROUTING_DIR, "--json", ...extra], { CROSS_REVIEW_AGY_BIN: echoPrompt });
+    check(r.status === 0, `lens ${lens} prompt run exited ${r.status}: ${r.stderr}`);
+    return JSON.parse(r.stdout).summary;
+  };
+  const tests = promptFor("tests");
+  check(/two-edit test/.test(tests) && tests.includes("docs/principles/test-behavior-not-implementation.md") && /computed by the code under test/.test(tests) && /data the test built itself/.test(tests), "tests lens: two-edit test, computed-expected-value and self-built-data flags, cites the principle");
+  const corr = promptFor("correctness");
+  check(/bug-hider/.test(corr) && corr.includes("docs/principles/fix-root-causes.md") && /swallowed error/.test(corr) && /retry/.test(corr) && /clamp/.test(corr) && /discarded state/.test(corr) && corr.includes("docs/principles/migrate-callers-then-delete-legacy-apis.md") && /parallel old\+new API/.test(corr), "correctness lens: names the bug-hiders and leftover shims/parallel APIs, cites both principles");
+  const rev = promptFor("review");
+  check(rev.includes("test-behavior-not-implementation.md") && rev.includes("fix-root-causes.md") && rev.includes("migrate-callers-then-delete-legacy-apis.md"), "review lens carries both additions in brief");
+  check(!/two-edit|bug-hider/.test(promptFor("security")), "security lens is unchanged");
+  check(/repro/.test(rev) && /cannot execute code/.test(rev), "every code-review prompt tells the read-only reviewer about the optional repro");
+  // a caller-supplied --focus still overrides the lens text
+  check(!/two-edit/.test(promptFor("tests", ["--focus", "just the naming"])) && /just the naming/.test(promptFor("tests", ["--focus", "just the naming"])), "--focus overrides the lens focus");
+  // the lens additions stay short: the whole review prompt is paid for on every review
+  check(rev.length < 3600, `review prompt stays compact (${rev.length} chars)`);
+
+  // schema: `repro` is optional on a finding ({command, expected}); nothing else about it changed
+  // (lens `tests` on a standard sprint is budgeted to the host, whose `claude -p` args carry the schema inline)
+  const plan = JSON.parse(run(["--role", "reviewer", "--host", "claude", "--tier", "standard", "--lens", "tests", "--repo-root", FULL_ROUTING_DIR, "--json", "--dry-run"]).stdout);
+  const claudeArgs = plan.transports.find((t) => t.transport === "claude").args;
+  const schema = JSON.parse(claudeArgs[claudeArgs.indexOf("--json-schema") + 1]);
+  const item = schema.properties.findings.items;
+  eq(item.required, ["severity", "confidence", "location", "quote", "description", "fix"], "repro is NOT required: the old finding shape stays valid");
+  eq([item.properties.repro.type, item.properties.repro.required, item.properties.repro.additionalProperties], ["object", ["command", "expected"], false], "findings may carry repro {command, expected}");
+  // design-review path is untouched
+  const dplan = JSON.parse(run(["--role", "design-reviewer", "--host", "gemini", "--kind", "proposal", "--lens", "feasibility", "--artifact", "/tmp/p.md", "--repo-root", FULL_ROUTING_DIR, "--json", "--dry-run"]).stdout);
+  const dArgs = dplan.transports.find((t) => t.transport === "claude").args;
+  const dSchema = dArgs[dArgs.indexOf("--json-schema") + 1];
+  check(dSchema.includes('"score"') && !dSchema.includes("repro"), "the design-review schema has no repro");
+}
+
 // ---------------------------------------------------------------- 3. quota handling
 // A scripted mock provider: each call appends to a log and replays the next scripted outcome
 // for the model it was asked for ("quota" | "ok" | "fail"); past the script it answers ok.

@@ -45,6 +45,9 @@ Asserting on private internals / call order couples the test to *how* the code w
 refactor breaks the test. Assert on observable behavior and outputs.
 
 - **Gate:** "would this test still pass after a behavior-preserving refactor?" It should.
+  And the other half: break the behavior — it must fail. Both are the two-edit test in
+  `docs/principles/test-behavior-not-implementation.md`; a test whose expected value is
+  computed by the code under test, or that asserts on data the test built itself, fails it.
 
 ## 6. Verify the observable difference, not just success
 
@@ -74,6 +77,10 @@ test class because they prove something already broke once.
 - **Gate:** "does this diff change what existing callers observe?" If yes and no test
   covers that path, write the test. When uncertain whether a change is a regression, err
   on the side of writing it.
+- **Failing first:** run the new test before the fix and see it fail for the intended
+  reason; that run is the criterion's `- Failing-first:` line. No cheap honest test path
+  (broad harness, brittle mocks, production-only state): write `- Failing-first: none —
+  <why>` — prefer no new test over a bad one.
 
 ## 9. Interaction edge cases (UI / user-flow work)
 

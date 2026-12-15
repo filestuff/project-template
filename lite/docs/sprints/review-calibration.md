@@ -45,6 +45,10 @@ Common false-positive classes this gate kills:
 | "save/update might drop fields" | Quote the actual signature or field set |
 | "handler never registered" | Quote the registration site (often generated or convention-based) |
 
+A claim about **runtime behaviour** that one cheap command would show gets a `repro` — the
+command and the output expected. The finding-verifier runs it: a repro that does not show the
+failure refutes the finding, and each verified finding records `method: ran | read`.
+
 ## Anti-rationalization
 
 - "This looks fine" is not a finding and "likely handled elsewhere" is not verification —
@@ -63,7 +67,9 @@ the diff pass rather than to specify behavior is **Critical**:
 - widened tolerance or raised timeout papering over a race
 - test rewritten to assert the buggy behavior
 
-Tests in a diff should get *stricter* with new behavior, not looser.
+Tests in a diff should get *stricter* with new behavior, not looser. The inverse also
+counts: a test that keeps passing when the behaviour breaks, or breaks when only internals
+change, fails the two-edit test in `docs/principles/test-behavior-not-implementation.md`.
 
 ## Failure-modes check (deep pass only)
 

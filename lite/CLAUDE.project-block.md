@@ -14,6 +14,7 @@ Entry points (discover the rest by listing `docs/`):
 - `docs/DECISION_POLICY.md` — who decides what: mechanical decisions are made and recorded, reversible "taste" decisions are made in the open and shown at one approval gate, reserved decisions (direction, security posture, irreversible changes, spend, weakening a check) are always the user's
 - `docs/sprints/tier-rubric.md` — how a sprint's `tier:` (routine / standard / complex / critical) is assigned: how hard the work is decides which model and how much reasoning effort executes and reviews it
 - `docs/ENGINEERING_PRINCIPLES.md` — design defaults: the decision ladder (reuse before build), YAGNI/KISS/DRY/SOLID, root-cause-over-symptom, hard safety carve-outs (planning, execution, review)
+- `docs/principles/README.md` — index of seven short design principles (tests, reader load, domain modeling, root causes, boundaries, API migration, idempotence) copied from pstack; open one only when its trigger fits
 - `docs/sprints/sprint-file-guide.md` — how to fill each section of a sprint file (the template carries structure only); what execution may and may not edit
 - `docs/sprints/testing-anti-patterns.md` — test-first traps to avoid
 
@@ -47,6 +48,7 @@ When a request matches a skill, invoke it via Skill as the FIRST action:
   superpowers:subagent-driven-development), sprint file as the plan — solo only without one
 - Record an architectural decision → `/adr`
 - Root-cause a bug / failing test / unexpected behavior → `/debug` (before proposing a fix)
+- User-invoked only (they do not auto-trigger; run them when the user types the command): `/correct` (make a repeated agent mistake impossible), `/blast-radius` (what a change could break elsewhere), `/benchmark-checklist` (vet a perf measurement before reporting it)
 - One-shot bulk work with no durable artifact (migration sweep, codebase audit, research
   pass) → run it directly as a goal-formulated parallel job (Workflow tool / "ultracode",
   where available, or plain parallel subagents) instead of through the sprint machinery —

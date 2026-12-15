@@ -113,11 +113,19 @@ beyond the stated requirements are Minor at most.
 
 - **Correctness & security** (highest priority): logic errors, wrong conditions, unhandled
   null/edge cases, race conditions, data loss; auth/validation/injection gaps, secret or PII
-  exposure.
+  exposure. Name any **bug-hider** the diff adds — a guard for a state that should never
+  exist, a retry, a swallowed error, a clamp, discarded state
+  (`docs/principles/fix-root-causes.md`) — and any leftover compatibility shim or parallel
+  old+new API with no external users
+  (`docs/principles/migrate-callers-then-delete-legacy-apis.md`).
 - **Tests**: do they assert the observable behavior the change introduces — not merely that it
   ran without error? See `docs/sprints/testing-anti-patterns.md`. Diff the test changes
   against the source changes: a test loosened to make the diff pass (weakened/deleted
-  assertion, added skip, regenerated snapshot, raised timeout) is **Critical**.
+  assertion, added skip, regenerated snapshot, raised timeout) is **Critical**. Apply the
+  two-edit test (`docs/principles/test-behavior-not-implementation.md`): break the behaviour
+  and the test must fail; change only internals and it must keep passing. Flag a test whose
+  expected value is computed by the code under test, or that asserts on data the test
+  built itself.
 - **Quality** — apply `docs/ENGINEERING_PRINCIPLES.md` as lenses:
   - **DRY** — duplicated *knowledge* that must change together (but 2–3 similar lines are fine;
     the wrong abstraction is worse than duplication).
@@ -147,6 +155,10 @@ gets missed.
 1. Findings ordered by severity, each tagged **Critical / Important / Minor** with a
    confidence score (`**Critical** (confidence 9/10) file:line — description`) and a
    concise recommended fix.
+   For a finding about runtime behaviour that one cheap command would demonstrate, add
+   `repro: <command> → <expected output>` (structured output: `repro: {command, expected}`);
+   the finding-verifier runs it, and a repro that does not show the failure refutes the
+   finding. No honest repro: omit it.
 2. Optionally, a trailing **Unverified observations** list for demoted low-confidence items.
 3. An explicit "no material issues found" when the diff is clean — do not invent findings to
    look thorough.

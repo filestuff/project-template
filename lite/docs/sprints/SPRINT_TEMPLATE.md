@@ -125,6 +125,7 @@ _(none yet)_
 - Rollback: {how this sprint's change is undone after it lands — flag, revert, down-migration — and what undoing loses}
 - Observability: {the log line, metric or alert that shows it working, and the one that shows it failing}
 - Security: {the trust boundary or permission this touches and what enforces it}
+- Safe because: [read|ran|reproduced|unproven] {the single fact this change is safe because of} — {how it was established: file:line, or `cmd` → output}
 
 ---
 

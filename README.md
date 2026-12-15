@@ -124,6 +124,7 @@ taste` lists what was decided on your behalf.
 | Generated Done ledger (each file's `summary:` → INDEX's 20 newest + one `LEDGER.md` per hundred; `ledger.mjs`) | ✅ | ✅ (via `regen.mjs`) |
 | `/sprint`, `/plan`, `/adr` skills | ✅ | ✅ |
 | `/review`, `/explain-changes`, `/code-simplifier`, `/debug` skills + `reviewer` agent | ✅ | ✅ |
+| `/correct`, `/blast-radius`, `/benchmark-checklist` skills (user-invoked only) + `docs/principles/` (seven short design principles with an index) — copied unmodified from pstack, MIT | ✅ | ✅ |
 | `DOC_HEALTH.md` staleness gate, `TODOS.md` ledger, ADRs | ✅ | ✅ |
 | Commit gate (`scripts/sprint/gate.sh`, single source of truth) | ✅ | ✅ |
 | Update checks + `/template-upgrade` (three-way merge, migrations) | ✅ | ✅ |
@@ -200,6 +201,12 @@ Operator guide: `docs/sprints/ORCA.md` (installed with the tier).
   vs managed).
 - `VERSION` + `CHANGELOG.md` + `migrations/` — the release surface downstream repos
   upgrade against (see **Releasing**).
+- Third-party content: `lite/docs/principles/*.md` (seven files) and the `correct`,
+  `blast-radius` and `benchmark-checklist` skills (under `lite/.claude/skills/` and
+  `lite/.agents/skills/`) are byte-for-byte copies from
+  [pstack](https://github.com/cursor/plugins/tree/f99500f/pstack) (MIT, Lauren Tan). Attribution,
+  licence text, hashes and the refresh procedure are in `lite/docs/principles/NOTICE.md`;
+  `tests/test-principles-notice.mjs` fails if a copy is edited.
 - `tests/` — the template's own suite: `bash tests/run.sh`. Run `npm ci` once first.
   `tests/test-lint.sh` holds every shipped script to Biome (`biome.jsonc`, with versions
   pinned in `package.json`), because link-mode downstreams lint `scripts/` in their

@@ -465,6 +465,13 @@ at land; `tiers.mjs` calibrates the rubric on it). Act on the status; record one
 | `PLAN_GAP` | the brief is wrong | Failure handling → PLAN_GAP, then re-launch |
 | `DIED` | the executor died twice | read `git -C <worktree> log`; re-launch once, or surface it |
 
+The `review` summary counts findings proven by execution (`verified.ran` against
+`verified.read`), and each `review_record` line carries `[method: ran \`cmd\` → output]` or
+`[method: read]`. At land, `close-check.mjs` prints an `EVIDENCE` line and one `UNPROVEN` line
+per criterion the executor could not prove (`--json`: `unproven`, `evidence_levels`,
+`failing_first`) — show those to the user with the landing summary; they are permitted, not
+failures, but they are what the user is trusting on faith.
+
 A re-launched run reads the branch first — committed work persists there — and continues.
 Besides `resume`, pass it where the sprint stands on the ladder so an escalation is not
 lost and the outcome stays true: `sprint.tier` = the `tier` the previous run **returned**,
@@ -706,7 +713,11 @@ relay any flag it raises — a tier whose sprints keep escalating (`UNDER`) or f
 uncleanly (`STRAINED`) means the rubric or the routing table needs adjusting, and that is
 the user's call to make on evidence, not yours to make silently. Show the user the wave's
 decisions made on their behalf — `node scripts/sprint/decisions.mjs --class taste --since <wave start>` —
-and take any they overturn as follow-up work.
+and take any they overturn as follow-up work. Run `node scripts/sprint/learnings.mjs`: for a
+rule it flags `RECURRING`, do not just add another prose rule — run `/correct` (the `correct`
+skill) and pick the highest enforcement level that works (architecture, then types, then a
+lint or gate check, then a test; docs last), prove the new check fails on the past mistake,
+and put it to the user as a proposed addition to the project's gate.
 
 **Wave-end checks on merged `main` (before P3).** Each sprint's gate ran inside its own
 worktree, which is blind to two things: repo-wide guard/sentinel tests that scan the whole

@@ -13,6 +13,8 @@
 //      overlay, the overlay collides with an earlier layer in exactly the two files it is
 //      allowed to carry its own copy of, and those two copies are lite's plus the Orca hook
 //      and nothing else — so a lite settings/hooks change can never silently skip the tier.
+//   6. Skills: every shipped skill is allowed in settings.json, has an Antigravity twin, and
+//      its frontmatter name equals its directory.
 import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
 import { join, dirname, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -233,5 +235,25 @@ for (const l of modes) {
   check(cfg.linear?.team === "" && cfg.linear?.project === "{{PROJECT_NAME}}", "orca-overlay config.json: linear.team must ship blank and linear.project must be {{PROJECT_NAME}}");
 }
 
-if (failed) { console.error(`test-payload-integrity: ${failed} check(s) failed`); process.exit(1); }
+// 6. skills: every lite skill is allowed in settings.json, has an Antigravity twin, and its
+// frontmatter `name` matches its directory (Antigravity requires that). The permission
+// list is what lets a skill run without a prompt; a skill added without it prompts forever.
+{
+  const allow = JSON.parse(readFileSync(join(REPO, "lite/.claude/settings.json"), "utf8")).permissions?.allow ?? [];
+  const skillDirs = (root) => (existsSync(join(REPO, root)) ? readdirSync(join(REPO, root)).filter((n) => statSync(join(REPO, root, n)).isDirectory()) : []);
+  const claudeSkills = TIERS.flatMap((t) => skillDirs(`${t}/.claude/skills`)).filter((n, i, a) => a.indexOf(n) === i);
+  for (const n of claudeSkills) {
+    check(allow.includes(`Skill(${n})`), `lite/.claude/settings.json: skill ${n} ships but Skill(${n}) is not in permissions.allow`);
+    check(shipped(`.agents/skills/${n}/SKILL.md`), `.claude/skills/${n} has no Antigravity twin at .agents/skills/${n}/SKILL.md`);
+  }
+  for (const rel of [".claude/skills", ".agents/skills"]) {
+    for (const n of TIERS.flatMap((t) => skillDirs(`${t}/${rel}`))) {
+      const p = TIERS.map((t) => join(REPO, t, rel, n, "SKILL.md")).find(existsSync);
+      const name = (readFileSync(p, "utf8").split("\n---")[0].match(/^name:\s*(\S+)/m) ?? [])[1];
+      check(name === n, `${relative(REPO, p)}: frontmatter name "${name}" must equal its directory "${n}"`);
+    }
+  }
+}
+
+if (failed) { console.error(`test-payload-integrity:${failed} check(s) failed`); process.exit(1); }
 console.log(`test-payload-integrity: all checks passed (${files.length} files)`);

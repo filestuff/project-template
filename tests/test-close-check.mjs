@@ -201,6 +201,94 @@ check("a legacy file is not held to summary:", r.code === 0 && !/summary-field/.
   check("tbd is a deferral too", r.code === 5 && /checklist-pending/.test(r.out), r.out);
 }
 
+// 14. evidence levels + failing-first (1.25.0) — optional, report-only, never a failure
+{
+  // Deliverables with N automated criteria; each entry is the lines written beneath its checkbox.
+  const crits = (...evs) => `## Scope
+
+### Deliverables
+
+1. **Thing**
+   - Acceptance criteria:
+     - Automated:
+${evs.map((e, i) => `       - [x] \`check ${i + 1}\` → ok\n${e.map((l) => `         ${l}`).join("\n")}`).join("\n")}
+
+### Out of Scope
+
+- none
+`;
+  const mix = crits(
+    ["- Evidence: [ran] `npm test` → Tests 3 passed", "- Failing-first: AssertionError: expected 4, got 3 (tests/x.test.js:12)"],
+    ["- Evidence: [read] src/a.ts:12", "- Failing-first: none — only an e2e harness reaches this; no cheap honest test"],
+    ["- Evidence: [reproduced] drove the staging form; the new error showed"],
+    ["- Evidence: [unproven] could not run the migration against prod-shaped data"],
+    ["- Evidence: `npm run lint` → clean"], // old shape: no level
+  );
+  r = run("levels.md", FM + mix + log(), "--json");
+  try { j = JSON.parse(r.out); } catch { j = null; }
+  check("levels: record with every level still exits 0", r.code === 0 && j?.ok === true, r.out);
+  check("levels: counts per level (read/ran/reproduced/unproven/unlevelled)", j && JSON.stringify(j.evidence_levels) === JSON.stringify({ read: 1, ran: 1, reproduced: 1, unproven: 1, unlevelled: 1 }), r.out);
+  check("levels: counted per region (deliverables vs verification)", j && j.evidence_levels_by_region.deliverables.ran === 1 && j.evidence_levels_by_region.verification.ran === 0, r.out);
+  check("levels: every unproven item is listed with its criterion", j && j.unproven.length === 1 && /check 4/.test(j.unproven[0].criterion) && /\[unproven\]/.test(j.unproven[0].text), r.out);
+  check("levels: SUMMARY counts all five criteria as evidenced", j && /automated=5\/5/.test(j.summary), r.out);
+  check("failing-first: shown and waived are both counted", j && j.failing_first.shown === 1 && j.failing_first.waived === 1 && j.failing_first.items.length === 2, r.out);
+  check("levels: no warnings for a well-formed new-shape record", j && j.warnings.length === 0, r.out);
+  r = run("levels.md", FM + mix + log());
+  check("text output: one EVIDENCE summary line, plus an UNPROVEN line per unproven item",
+    r.code === 0 && /^EVIDENCE S-001 read=1 ran=1 reproduced=1 unproven=1 unlevelled=1 failing-first=1\(waived=1\)$/m.test(r.out) && (r.out.match(/^UNPROVEN /gm) ?? []).length === 1, r.out);
+  check("text output: the SUMMARY line keeps its old shape", /^SUMMARY S-001 automated=5\/5 descoped=0 manual=0\/0 checklist=6\/6 sections=ok$/m.test(r.out), r.out);
+
+  // an unproven criterion is permitted — it never fails the record
+  r = run("unproven-only.md", FM + crits(["- Evidence: [unproven] not run"]) + log());
+  check("[unproven] is an explicit, permitted label (exit 0)", r.code === 0, r.out);
+
+  // a typo or unknown lowercase word warns, is counted unlevelled, and still passes
+  r = run("badlevel.md", FM + crits(["- Evidence: [reprodcued] saw it"]) + log(), "--json");
+  try { j = JSON.parse(r.out); } catch { j = null; }
+  check("unknown level word → warning evidence-level-unknown, counted unlevelled, exit 0", r.code === 0 && j?.evidence_levels.unlevelled === 1 && j.warnings.some((w) => /^evidence-level-unknown/.test(w)), r.out);
+  // a bracket that is not a lowercase word (a link, a checkbox-ish tag) is just evidence text
+  r = run("bracket.md", FM + crits(["- Evidence: [Tests 3/3] passed"]) + log(), "--json");
+  try { j = JSON.parse(r.out); } catch { j = null; }
+  check("a bracketed phrase that is not a level word is plain evidence (no warning)", r.code === 0 && j?.warnings.length === 0 && j.evidence_levels.unlevelled === 1, r.out);
+
+  // failing-first hygiene: warnings only
+  r = run("ff-empty.md", FM + crits(["- Evidence: [ran] `t` → pass", "- Failing-first:"]) + log(), "--json");
+  try { j = JSON.parse(r.out); } catch { j = null; }
+  check("empty Failing-first → warning failing-first-empty, exit 0", r.code === 0 && j?.warnings.some((w) => /^failing-first-empty/.test(w)) && j.failing_first.items.length === 0, r.out);
+  r = run("ff-bare.md", FM + crits(["- Evidence: [ran] `t` → pass", "- Failing-first: none"]) + log(), "--json");
+  try { j = JSON.parse(r.out); } catch { j = null; }
+  check("`Failing-first: none` with no reason → warning failing-first-vacuous, not counted, exit 0", r.code === 0 && j?.warnings.some((w) => /^failing-first-vacuous/.test(w)) && j.failing_first.waived === 0, r.out);
+  // Failing-first written above Evidence is tolerated (the criterion is still evidenced)
+  r = run("ff-first.md", FM + crits(["- Failing-first: sha 1a2b3c4", "- Evidence: [ran] `t` → pass"]) + log(), "--json");
+  try { j = JSON.parse(r.out); } catch { j = null; }
+  check("Failing-first before Evidence still leaves the criterion evidenced", r.code === 0 && j?.counts.automated_evidenced === 1 && j.failing_first.shown === 1, r.out);
+  // there is no bug-fix marker in the format, so a bug-fix-looking sprint with no Failing-first is never reported
+  r = run("bugfix-no-ff.md", FM.replace("goal: g", "goal: fix the crash on empty input\ntags: [bugfix]") + crits(["- Evidence: [ran] `t` → pass"]) + log());
+  check("no Failing-first on a `bugfix`-tagged sprint: no warning, exit 0", r.code === 0 && !/WARNING/.test(r.out), r.out);
+
+  // levels never rescue a missing Evidence line
+  r = run("level-noev.md", FM + deliverables({ evidence: false }) + log());
+  check("missing Evidence is still criterion-unevidenced (levels change nothing)", r.code === 5 && /criterion-unevidenced/.test(r.out), r.out);
+  // Verification-region evidence is counted under its own region
+  r = run("verif-levels.md", FM + deliverables() + verification().replace("- Evidence: `npm run e2e` → 1 passed", "- Evidence: [reproduced] `npm run e2e` → 1 passed") + log(), "--json");
+  try { j = JSON.parse(r.out); } catch { j = null; }
+  check("Verification evidence levels are counted under region `verification`", r.code === 0 && j?.evidence_levels_by_region.verification.reproduced === 1 && j.evidence_levels_by_region.deliverables.unlevelled === 1, r.out);
+}
+
+// 15. backward compatibility: an old-shape record (no levels, no Failing-first) behaves exactly as before
+{
+  r = run("old-shape.md", FM + deliverables() + log());
+  check("old-shape record: exit 0 and no EVIDENCE/UNPROVEN lines in the text output",
+    r.code === 0 && !/^EVIDENCE|^UNPROVEN|^WARNING/m.test(r.out) && r.out.trim().split("\n").length === 1, r.out);
+  r = run("old-shape.md", FM + deliverables() + log(), "--json");
+  try { j = JSON.parse(r.out); } catch { j = null; }
+  check("old-shape record: --json gains fields only — unlevelled=1, nothing unproven, nothing failing-first, no warnings",
+    j && j.ok === true && j.evidence_levels.unlevelled === 1 && j.unproven.length === 0 && j.failing_first.items.length === 0 && j.warnings.length === 0, r.out);
+  // a legacy log with level-bearing evidence is still just a warning, exit 0
+  r = run("old-legacy.md", FM + deliverables({ evidence: false }) + "\n## Completion Log\n\n- [ ] Implementation complete\n");
+  check("legacy file: unchanged (exit 0, legacy-log warning)", r.code === 0 && /WARNING legacy-log/.test(r.out), r.out);
+}
+
 // 10. usage
 r = run("nofm.md", "# no frontmatter\n");
 check("no frontmatter exits 1", r.code === 1);

@@ -151,6 +151,13 @@ const CODE_REVIEW_SCHEMA = {
           quote: { type: "string", description: "the verbatim line(s) that motivate the finding" },
           description: { type: "string" },
           fix: { type: "string" },
+          repro: {
+            type: "object",
+            additionalProperties: false,
+            required: ["command", "expected"],
+            description: "optional — a cheap command that would demonstrate the claimed failure, and the output you expect it to show. You cannot run it (read-only); the finding-verifier will. Omit it rather than guess.",
+            properties: { command: { type: "string" }, expected: { type: "string" } },
+          },
         },
       },
     },
@@ -159,12 +166,13 @@ const CODE_REVIEW_SCHEMA = {
 
 const CODE_LENS_FOCUS = {
   correctness:
-    "correctness and logic — high-risk: deep pass. Trace the callers of changed shared code; run the failure-modes check per new codepath.",
+    "correctness and logic — high-risk: deep pass. Trace the callers of changed shared code; run the failure-modes check per new codepath. Name any bug-hider the diff adds — a guard for a state that should never exist, a retry, a swallowed error, a clamp, discarded state (docs/principles/fix-root-causes.md) — and any leftover compatibility shim or parallel old+new API with no external users (docs/principles/migrate-callers-then-delete-legacy-apis.md).",
   security:
     "security and data — auth and permissions, input crossing a trust boundary, secrets, irreversible data mutation, migrations, and any cross-sprint or public contract this diff changes. High-risk: deep pass.",
   tests:
-    "tests — do they assert the observable behaviour the change introduces; was any test loosened, skipped or deleted to make the diff pass; is each acceptance criterion actually demonstrated.",
-  review: "the standard pass across correctness, security, tests and quality.",
+    "tests — do they assert the observable behaviour the change introduces; was any test loosened, skipped or deleted to make the diff pass; is each acceptance criterion actually demonstrated. Apply the two-edit test (docs/principles/test-behavior-not-implementation.md): break the behaviour and the test must fail; change only internals and it must keep passing. Flag a test whose expected value is computed by the code under test, or that asserts on data the test built itself.",
+  review:
+    "the standard pass across correctness, security, tests and quality. Two things in brief: tests must fail when the behaviour breaks and survive an internals-only change (docs/principles/test-behavior-not-implementation.md); and flag bug-hiders the diff adds (guards for impossible states, retries, swallowed errors, clamps — docs/principles/fix-root-causes.md) and compatibility shims or parallel old+new APIs with no external users (docs/principles/migrate-callers-then-delete-legacy-apis.md).",
 };
 
 const CLAUDE_READ_ONLY_TOOLS =
@@ -432,7 +440,7 @@ function buildCodeReviewPrompt(flags, lens, repoRoot, label) {
     : "";
 
   const outputGuidance = flags.json
-    ? "Return your findings strictly matching the required JSON schema — every Critical/Important finding must include file:line in `location` and the verbatim motivating line(s) in `quote`; return an empty `findings` list when clean."
+    ? "Return your findings strictly matching the required JSON schema — every Critical/Important finding must include file:line in `location` and the verbatim motivating line(s) in `quote` (optional `repro` per rule 7); return an empty `findings` list when clean."
     : `Return findings ordered by severity (**Critical** / **Important** / **Minor**) with confidence score (\`**Critical** (confidence 9/10) file:line — description\`), verbatim motivating quote, and a concise recommended fix; or an explicit "no material issues found" when clean.`;
 
   return `You are an independent ${label} code reviewer. You have been given nothing of the author's reasoning, on purpose.
@@ -449,6 +457,7 @@ Rules:
 4. Evidence gate: every Critical/Important finding MUST quote the verbatim motivating line(s) at \`file:line\`. If you cannot quote it, do not emit it as Critical/Important.
 5. Not findings (for sprint branches): in a sprint file's Completion Log, \`### Review\` reading \`— pending: independent review before land\` and the \`Deployed\` row (settles at push) are expected. Every other Close-checklist row carrying \`pending\` IS a finding.
 6. Do not invent findings to look thorough.
+7. You are read-only and cannot execute code. For a finding about runtime behaviour that one cheap command would demonstrate, add \`repro\`: the command and the output you expect it to show — a verifier runs it, and a repro that does not show the failure refutes the finding. No honest repro: omit it.
 
 ${outputGuidance}`;
 }

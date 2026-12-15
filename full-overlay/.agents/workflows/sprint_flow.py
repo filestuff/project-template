@@ -130,6 +130,9 @@ VERDICT_SCHEMA = {
         "verdict": {"enum": ["confirmed", "refuted", "downgrade-major", "downgrade-minor", "unverified"]},
         "evidence": {"type": "string"},
         "note": {"type": "string"},
+        "method": {"enum": ["ran", "read"]},
+        "command": {"type": "string"},
+        "output": {"type": "string"},
     },
 }
 
@@ -709,8 +712,13 @@ async def verify_code_finding(idx, f):
         f"- Quoted: {f['quote']}\n"
         f"- Claim: {f['description']}\n"
         f"- Proposed fix: {f['fix']}\n"
-        f"- Worktree: {wt}\n\n"
-        "Return your verdict via finish."
+        + (
+            f"- Reviewer's repro (run it in the worktree — see your agent instructions; a repro that does not show the claimed failure refutes the finding): `{f['repro'].get('command', '')}` -> expected: {f['repro'].get('expected', '')}\n"
+            if f.get("repro")
+            else ""
+        )
+        + f"- Worktree: {wt}\n\n"
+        "Return your verdict via finish, with `method` (ran | read) — and `command` and the decisive `output` line when you ran something."
     )
     try:
         v = await agent(
@@ -733,6 +741,11 @@ async def verify_code_finding(idx, f):
     out["raised_as"] = f["severity"]
     out["verdict"] = verdict
     out["verifier_note"] = v.get("note", "")
+    if v.get("method") in ("ran", "read"):
+        out["method"] = v["method"]
+        if v["method"] == "ran":
+            out["verified_command"] = v.get("command", "")
+            out["verified_output"] = v.get("output", "")
     return out
 
 
@@ -865,7 +878,12 @@ while any(f["disposition"] == "open" for f in all_findings) and rounds < MAX_FIX
                 "does the finding still hold?\n\n"
                 f"- Finding ({f['severity']}) at {f['location']}: {f['description']}\n"
                 f"- Originally quoted: {f['quote']}\n"
-                f"- The author says: {author_msg}\n\n"
+                + (
+                    f"- Re-run the reviewer's repro at HEAD: `{f['repro'].get('command', '')}` (it showed: {f['repro'].get('expected', '')})\n"
+                    if f.get("repro")
+                    else ""
+                )
+                + f"- The author says: {author_msg}\n\n"
                 "Return resolved=true only if the code at HEAD no longer has the problem; quote the line that decides it.",
                 schema=RECHECK_SCHEMA,
                 role=f"recheck:{sprint_id}:{f['id']}",
@@ -886,8 +904,19 @@ while any(f["disposition"] == "open" for f in all_findings) and rounds < MAX_FIX
                 f["detail"] = upd["detail"]
 
 
+def method_tag(f):
+    # How a finding was verified (omitted when the verifier did not say): executed, or read.
+    if f.get("method") == "ran":
+        cmd = f" `{f['verified_command'][:100]}`" if f.get("verified_command") else ""
+        out = f" → {f['verified_output'][:100]}" if f.get("verified_output") else ""
+        return f" [method: ran{cmd}{out}]"
+    if f.get("method") == "read":
+        return " [method: read]"
+    return ""
+
+
 def format_record_line(f):
-    head = f"- {f['severity']} ({f['lens']}) {f['location']} — {f['description']}"
+    head = f"- {f['severity']} ({f['lens']}) {f['location']} — {f['description']}{method_tag(f)}"
     disp = f["disposition"]
     if disp == "fixed":
         return f"{head} — fixed {f.get('detail', '')}".strip()
@@ -934,6 +963,11 @@ review_summary = {
         "noted": sum(1 for f in all_findings if f["disposition"] == "noted"),
         "open": len(still_open),
     },
+    # how the verified findings were settled: by executing a command (ran) or by reading (read)
+    "verified": {
+        "ran": sum(1 for f in all_findings if f.get("method") == "ran"),
+        "read": sum(1 for f in all_findings if f.get("method") == "read"),
+    },
     "findings": [
         {
             "id": f["id"],
@@ -943,6 +977,7 @@ review_summary = {
             "description": f["description"],
             "disposition": f["disposition"],
             "detail": f.get("detail") or "",
+            **({"method": f["method"]} if f.get("method") else {}),
         }
         for f in all_findings
     ],
