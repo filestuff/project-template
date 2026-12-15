@@ -12,17 +12,36 @@ allowed-tools: "Read Edit Write Glob Grep Bash AskUserQuestion"
 # Template Upgrade Skill
 
 Upgrades the installed project-template payload in place. The engine is
-`scripts/template/upgrade.mjs` (subcommands: `fetch`, `render`, `plan`, `apply`,
-`merge-claude-block`, `merge-settings`, `hash`; exit codes: 0 ok, 2 conflicts,
-3 needs-input, 1 error). State lives under `<git-dir>/template-update/` — call it
-STATE below (`STATE=$(git rev-parse --git-dir)/template-update`). The installed
-manifest is `.claude/template-manifest.json` — MANIFEST below.
+`upgrade.mjs` (subcommands: `fetch`, `render`, `plan`, `apply`, `merge-claude-block`,
+`merge-gemini-block`, `merge-settings`, `merge-hooks`, `hash`, `lock`; exit codes:
+0 ok, 2 conflicts, 3 needs-input, 75 lock busy, 1 error). State lives under
+`<git-dir>/template-update/` — call it STATE below
+(`STATE=$(git rev-parse --git-dir)/template-update`). The installed manifest is
+`.claude/template-manifest.json` — MANIFEST below.
+
+Two engines are in play. The INSTALLED one (`scripts/template/upgrade.mjs`) takes the
+lock and fetches. From Step 6 on, every engine call uses the NEW version's engine —
+`ENGINE="$STATE/work/new/lite/scripts/template/upgrade.mjs"` — because only it knows
+the special files its own version introduces; an older engine renders them as ordinary
+files and installs them (upgrades to v1.22.0 installed a stray `GEMINI.project-block.md`
+this way).
 
 Never run this inside a sprint worktree — operate on the primary checkout, on the
 main branch.
 
 ## Step 1: Preflight
 
+0. **Take the run lock**:
+   `LOCK_TOKEN=$(node scripts/template/upgrade.mjs lock acquire --label "template-upgrade (Claude Code)")`.
+   Keep the token for Step 10. Exit 75 → another upgrade holds the lock (stderr names
+   it — often the same repo open in another harness, such as Antigravity). Stop and
+   tell the user; two runs share `STATE/` and finalize over each other. Offer
+   `lock steal --force` only when the user confirms that run has ended (crashed or
+   abandoned), then acquire again. Every stop from here to Step 10 — up to date,
+   **Not now**, **Never ask**, **Abort** — releases it first:
+   `node scripts/template/upgrade.mjs lock release --token "$LOCK_TOKEN"`. (An engine
+   too old to know `lock` prints its usage and exits 1: upgrade without the lock, and
+   say so.)
 1. MANIFEST must exist. If not, this repo predates manifests — stop and point the
    user at `/bootstrap-project`'s **Adopt (existing installs)** section.
 2. `git status --porcelain` must be empty. If not, offer to `git stash` (and pop
@@ -51,6 +70,9 @@ node scripts/template/upgrade.mjs fetch <MANIFEST template.commit> "$STATE/work/
 node scripts/template/upgrade.mjs fetch <NEW_SHA> "$STATE/work/new"
 ```
 
+Then set `ENGINE="$STATE/work/new/lite/scripts/template/upgrade.mjs"`. If the fetched
+tree has no engine at that path, fall back to `scripts/template/upgrade.mjs`.
+
 If the OLD fetch fails (rewritten upstream history — the pinned SHA is gone), warn
 the user and switch to **degraded mode**: skip `plan`/`apply` (no merge base) and
 instead, after rendering the NEW version in Step 6, treat every file that differs
@@ -78,22 +100,23 @@ and exits 3 on unknown leftovers.
 
 ## Step 6: Render, plan, apply
 
-Render both versions with the (possibly updated) MANIFEST. Keep the two render
+Render both versions with the (possibly updated) MANIFEST — both with `$ENGINE`, so
+the old and new trees go through the same renderer. Keep the two render
 trees in separate parents — `render` writes sidecars (`template.config.json`,
 `VERSION`, `claude-block.md`) next to `--out`, and `plan`/`apply` read the NEW
 sidecars from there:
 
 ```
-node scripts/template/upgrade.mjs render "$STATE/work/old" --manifest .claude/template-manifest.json --out "$STATE/work/old-render/files"
-node scripts/template/upgrade.mjs render "$STATE/work/new" --manifest .claude/template-manifest.json --out "$STATE/work/new-render/files"
+node "$ENGINE" render "$STATE/work/old" --manifest .claude/template-manifest.json --out "$STATE/work/old-render/files"
+node "$ENGINE" render "$STATE/work/new" --manifest .claude/template-manifest.json --out "$STATE/work/new-render/files"
 ```
 
 Exit 3 → the error lists unresolved tokens; ask the user for each value, add to
 MANIFEST placeholders, re-run the render.
 
 ```
-node scripts/template/upgrade.mjs plan --old "$STATE/work/old-render/files" --new "$STATE/work/new-render/files" --manifest .claude/template-manifest.json
-node scripts/template/upgrade.mjs apply --plan "$STATE/plan.json" --old "$STATE/work/old-render/files" --new "$STATE/work/new-render/files" --manifest .claude/template-manifest.json --new-version <NEW_VERSION> --new-commit <NEW_SHA>
+node "$ENGINE" plan --old "$STATE/work/old-render/files" --new "$STATE/work/new-render/files" --manifest .claude/template-manifest.json
+node "$ENGINE" apply --plan "$STATE/plan.json" --old "$STATE/work/old-render/files" --new "$STATE/work/new-render/files" --manifest .claude/template-manifest.json --new-version <NEW_VERSION> --new-commit <NEW_SHA>
 ```
 
 Always pass `--new-version`/`--new-commit` explicitly. Then walk apply's JSON
@@ -108,7 +131,7 @@ output:
   hand-resolve now.
 - `conflicts` with reason `added-conflict` (not journaled) → show the local-vs-new
   diff, ask: **take new** (copy it over, then set the file's MANIFEST entry:
-  class `managed`, `renderHash` = `upgrade.mjs hash` of the new-render copy) or
+  class `managed`, `renderHash` = `node "$ENGINE" hash` of the new-render copy) or
   **keep local** (set `"ignored": true` on its MANIFEST entry so future plans
   skip it).
 - `removed` → apply never deletes. List them; per file ask **delete**
@@ -118,16 +141,16 @@ output:
 ## Step 7: Merged-class files
 
 ```
-node scripts/template/upgrade.mjs merge-claude-block --rendered "$STATE/work/new-render/claude-block.md"
-node scripts/template/upgrade.mjs merge-settings --new "$STATE/work/new-render/files/.claude/settings.json"
+node "$ENGINE" merge-claude-block --rendered "$STATE/work/new-render/claude-block.md"
+node "$ENGINE" merge-settings --new "$STATE/work/new-render/files/.claude/settings.json"
 ```
 
 If the new render also ships Antigravity files (`$STATE/work/new-render/gemini-block.md` and
 `$STATE/work/new-render/files/.agents/hooks.json`, v1.22.0+):
 
 ```
-node scripts/template/upgrade.mjs merge-gemini-block --rendered "$STATE/work/new-render/gemini-block.md"
-node scripts/template/upgrade.mjs merge-hooks --new "$STATE/work/new-render/files/.agents/hooks.json"
+node "$ENGINE" merge-gemini-block --rendered "$STATE/work/new-render/gemini-block.md"
+node "$ENGINE" merge-hooks --new "$STATE/work/new-render/files/.agents/hooks.json"
 ```
 
 `merge-claude-block` / `merge-gemini-block` exit 3 means `CLAUDE.md` (or `GEMINI.md`) is
@@ -169,6 +192,7 @@ contains it).
   a one-time JUST_UPGRADED notice).
 - Delete `STATE/last-check`, `STATE/update-snoozed`, `STATE/upgrade-journal`,
   `STATE/plan.json`, and the whole `STATE/work/` dir.
+- Release the run lock: `node scripts/template/upgrade.mjs lock release --token "$LOCK_TOKEN"`.
 
 ## Step 11: Validate
 

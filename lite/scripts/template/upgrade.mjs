@@ -39,7 +39,15 @@
 //   upgrade.mjs hash <file>
 //     Print sha256 hex of a file.
 //
-// Exit codes: 0 ok · 1 error · 2 conflicts-present · 3 needs-input/missing-markers
+//   upgrade.mjs lock acquire --label <who> | release --token <t> | status | steal --force
+//       [--repo-root <path>]
+//     Mutual exclusion for one whole /template-upgrade run (DECISION 5): two sessions
+//     (e.g. Claude Code and Antigravity) sharing <git-dir>/template-update/ would
+//     otherwise render, apply and finalize over each other. `acquire` prints the release
+//     token, or exits 75 naming the holder; `steal` only after the user confirms.
+//
+// Exit codes: 0 ok · 1 error · 2 conflicts-present · 3 needs-input/missing-markers ·
+//   75 lock busy
 //
 // DECISIONS (documented per the plan's explicit ask):
 //   1. Placeholder substitution: rather than resolving each token's `files` list from
@@ -64,6 +72,14 @@
 //      resolution), so retrying it automatically is unsafe. Resolution happens out-of-band:
 //      the user edits the markers directly and commits; a fresh `plan`/`apply` pass (not a
 //      replay of the same plan.json) is how further template changes reach that file later.
+//   4. Which engine renders: `/template-upgrade` runs render/plan/apply/merge-* with the
+//      NEW version's engine (`work/new/lite/scripts/template/upgrade.mjs`), never the
+//      installed one. A special file a later version introduces (e.g. v1.22.0's
+//      GEMINI.project-block.md sidecar) is unknown to an older engine, which would render
+//      it as an ordinary dest file and install it.
+//   5. Run lock: see `lock` below. A whole upgrade run holds `<git-dir>/template-update/
+//      upgrade.lock/`, so a second session cannot render into or finalize (delete) the
+//      work tree of a run in progress.
 
 import {
   readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, statSync,
@@ -71,8 +87,8 @@ import {
 } from "node:fs";
 import { join, dirname, relative, sep } from "node:path";
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { tmpdir } from "node:os";
+import { createHash, randomBytes } from "node:crypto";
+import { hostname, tmpdir } from "node:os";
 
 // --- generic helpers ---------------------------------------------------------
 
@@ -846,6 +862,100 @@ function cmdMergeHooks(argv) {
   console.log(`merged hooks -> ${hooksPath}`);
 }
 
+// --- lock ---------------------------------------------------------------
+// DECISION 5 (see header): one lock directory per repo (`mkdir` is the atomic acquire), held from
+// /template-upgrade's preflight until its finalize step. The engine's other subcommands
+// stay lock-free so they remain usable on their own; the skill takes the lock.
+
+const LOCK_STALE_SECS = 2 * 60 * 60;
+
+function lockDir(repoRoot) {
+  const gd = execFileSync("git", ["-C", repoRoot, "rev-parse", "--absolute-git-dir"], {
+    encoding: "utf8",
+  }).trim();
+  return join(gd, "template-update", "upgrade.lock");
+}
+
+function readLockOwner(dir) {
+  const ownerPath = join(dir, "owner.json");
+  if (!existsSync(ownerPath)) return null;
+  try {
+    return readJSON(ownerPath);
+  } catch {
+    return null;
+  }
+}
+
+function describeHolder(owner) {
+  if (!owner) return "held (owner file missing or unreadable)";
+  const age = Math.max(0, Math.floor(Date.now() / 1000) - owner.epoch);
+  const mins = Math.floor(age / 60);
+  const stale = age > LOCK_STALE_SECS ? " — STALE (older than 2h)" : "";
+  return `held by "${owner.label}" on ${owner.host} (pid ${owner.pid}) since ${new Date(owner.epoch * 1000).toISOString()}, ${mins} min ago${stale}`;
+}
+
+function cmdLock(argv) {
+  const args = parseArgs(argv);
+  const [action] = args.positional;
+  const repoRoot = args.flags["repo-root"] || process.cwd();
+  const dir = lockDir(repoRoot);
+  const usage = "usage: upgrade.mjs lock acquire --label <who> | release --token <t> | status | steal --force [--repo-root <path>]";
+
+  switch (action) {
+    case "acquire": {
+      const label = args.flags.label;
+      if (typeof label !== "string" || label === "") die(usage, 1);
+      mkdirSync(dirname(dir), { recursive: true });
+      try {
+        mkdirSync(dir);
+      } catch (e) {
+        if (e.code !== "EEXIST") throw e;
+        console.error(`template-upgrade lock busy: ${describeHolder(readLockOwner(dir))}`);
+        process.exit(75);
+      }
+      const token = randomBytes(16).toString("hex");
+      writeJSON(join(dir, "owner.json"), {
+        label,
+        host: hostname(),
+        pid: process.ppid,
+        epoch: Math.floor(Date.now() / 1000),
+        token,
+      });
+      console.log(token);
+      return;
+    }
+    case "release": {
+      const token = args.flags.token;
+      if (typeof token !== "string" || token === "") die(usage, 1);
+      if (!existsSync(dir)) {
+        console.log("lock already free");
+        return;
+      }
+      const owner = readLockOwner(dir);
+      if (!owner || owner.token !== token) die(`refusing to release: token does not match — ${describeHolder(owner)}`, 1);
+      rmSync(dir, { recursive: true, force: true });
+      console.log("released");
+      return;
+    }
+    case "status": {
+      if (!existsSync(dir)) {
+        console.log("FREE");
+        return;
+      }
+      console.log(describeHolder(readLockOwner(dir)));
+      return;
+    }
+    case "steal": {
+      if (args.flags.force !== true) die("lock steal needs --force (only after the user confirms)", 1);
+      rmSync(dir, { recursive: true, force: true });
+      console.log("lock removed");
+      return;
+    }
+    default:
+      die(usage, 1);
+  }
+}
+
 // --- hash ---------------------------------------------------------------
 
 function cmdHash(argv) {
@@ -887,9 +997,12 @@ switch (cmd) {
   case "hash":
     cmdHash(rest);
     break;
+  case "lock":
+    cmdLock(rest);
+    break;
   default:
     console.error(
-      "usage: upgrade.mjs fetch|render|plan|apply|merge-claude-block|merge-gemini-block|merge-settings|merge-hooks|hash ...",
+      "usage: upgrade.mjs fetch|render|plan|apply|merge-claude-block|merge-gemini-block|merge-settings|merge-hooks|hash|lock ...",
     );
     process.exit(1);
 }
