@@ -31,6 +31,13 @@
 // cross-provider call is still attempted. `cross_review.quota.preflight: false` turns it off; a repo
 // without the add-on never runs it. `--dry-run` shows the result under `preflight`.
 //
+// Second opinion (1.29.0, full tier): `--role opinion` asks the OTHER provider which of a question's
+// options it would choose — the `decider` agent's optional check on a taste question
+// (scripts/sprint/decider.mjs asks, and compares). It never runs on the host provider: a quota
+// failure (after the retry and step-down above) exits 5 and the caller proceeds without it, so no
+// second Claude call is ever made in its place. `--opinion-file` is a JSON file with `question`,
+// `options` [{id, text}], `context`, `sprint_file`.
+//
 // Fail-closed: any other failure never silently runs the host's own provider. Exits non-zero
 // with a structured JSON error on stderr so workflow callers mark the lens died / unreviewed.
 // Exit codes: 1 review failed, 2 usage, 4 CROSS_REVIEW=off, 5 quota exhausted with no fallback
@@ -178,6 +185,21 @@ const CODE_REVIEW_SCHEMA = {
   },
 };
 
+const OPINION_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["chosen", "reasons", "confidence", "class_verdict", "referral", "referral_reason", "would_change_if"],
+  properties: {
+    chosen: { type: "string", description: "the id of the option you would choose (a, b, …)" },
+    reasons: { type: "string" },
+    confidence: { type: "integer", minimum: 1, maximum: 10 },
+    class_verdict: { enum: ["taste", "reserved"], description: "reserved if the choice is the user's: direction, security, irreversible, spend, public contract, weakening a check — or you cannot bound it" },
+    referral: { enum: ["none", "preference", "review"], description: "none, or ask the user: preference = it turns on what the user wants or likes, not engineering merit; review = the user should look at it for another stated reason" },
+    referral_reason: { type: "string", description: "why the user should decide; empty when referral is none" },
+    would_change_if: { type: "string" },
+  },
+};
+
 const CODE_LENS_FOCUS = {
   correctness:
     "correctness and logic — high-risk: deep pass. Trace the callers of changed shared code; run the failure-modes check per new codepath. Name any bug-hider the diff adds — a guard for a state that should never exist, a retry, a swallowed error, a clamp, discarded state (docs/principles/fix-root-causes.md) — and any leftover compatibility shim or parallel old+new API with no external users (docs/principles/migrate-callers-then-delete-legacy-apis.md). Also flag inheritance used for reuse and comments that narrate code (docs/ENGINEERING_PRINCIPLES.md, Shape limits).",
@@ -266,7 +288,9 @@ function resolveModelAndEffort(flags, routing) {
   const lens = flags.lens || (role === "reviewer" ? "review" : "feasibility");
 
   let spec;
-  if (role === "design-reviewer") {
+  if (role === "opinion") {
+    spec = routing.roles.decider || { model: "fable", effort: "high" };
+  } else if (role === "design-reviewer") {
     spec = routing.roles["design-reviewer"] || { model: "opus", effort: "high" };
   } else {
     const lensOverride = routing.roles.reviewer_lens?.[lens];
@@ -368,6 +392,7 @@ function resolveTransports(provider, modelClass, effort, routing, noFallback) {
 // Which provider runs this pass. Cross-provider calls spend a limited quota, so only the passes
 // that matter most are budgeted to it; the rest run on the host provider in a fresh context.
 function budgetRoute(flags, role, lens, tier, policy) {
+  if (role === "opinion") return { route: "cross", why: "a second opinion is always the other provider" };
   if (role === "reviewer") {
     if (policy.always_lenses.includes(lens)) return { route: "cross", why: "always-cross lens" };
     if (policy.all_lenses_tiers.includes(tier)) return { route: "cross", why: `every lens goes cross-provider on tier ${tier}` };
@@ -474,6 +499,36 @@ Rules:
 7. You are read-only and cannot execute code. For a finding about runtime behaviour that one cheap command would demonstrate, add \`repro\`: the command and the output you expect it to show — a verifier runs it, and a repro that does not show the failure refutes the finding. No honest repro: omit it.
 
 ${outputGuidance}`;
+}
+
+function readOpinionFile(path) {
+  try {
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+function buildOpinionPrompt(flags, repoRoot, label) {
+  const q = readOpinionFile(flags["opinion-file"] || "") || {};
+  const options = (Array.isArray(q.options) ? q.options : []).map((o) => `  ${o.id}) ${o.text}`).join("\n");
+  return `You are an independent ${label} second opinion on a decision a sprint run could not settle. You have NOT seen anyone else's answer, on purpose.
+
+Question: ${q.question ?? "(missing)"}
+Options:
+${options}
+Relevant excerpts:
+${q.context ?? ""}
+
+- Repo root: ${repoRoot}${q.sprint_file ? `\n- Sprint file: ${q.sprint_file}` : ""}
+- Policy: read ${repoRoot}/${q.policy || "docs/DECISION_POLICY.md"} first. It sorts decisions into mechanical, taste and reserved; reserved ones are never yours to settle.
+
+Rules:
+1. You are strictly READ-ONLY: never edit files, never commit.
+2. Choose exactly one option by its id. If none is acceptable, or the choice is reserved under the policy (or you cannot bound its blast radius or reversibility), set class_verdict to "reserved" — you may never treat a reserved decision as taste.
+3. Say whether the user should decide. Set referral to "preference" when the answer depends on what the user wants or likes (product behaviour, user-visible naming or wording, look and feel, priorities, scope appetite) rather than engineering merit. Set it to "review" when the user should see it for any other reason (consequential, unusual, you cannot resolve your doubt, it would surprise them). Otherwise "none". When unsure whether the user would want to see it, refer it. Put the reason in referral_reason.
+4. Ground the choice in the policy's ordered principles and in what the repo already decided; say what evidence would change your mind.
+Return strictly the required JSON.`;
 }
 
 function buildCommandArgs(transportSpec, prompt, schema, schemaFilePath, timeoutSec, wantJson) {
@@ -583,6 +638,11 @@ function validateStructured(role, data) {
       return "design-reviewer structured output missing required fields (lens, score, findings, summary)";
     }
     return null;
+  }
+  if (role === "opinion") {
+    return typeof data.chosen === "string" && typeof data.class_verdict === "string" && typeof data.confidence === "number"
+      ? null
+      : "opinion structured output missing required fields (chosen, class_verdict, confidence)";
   }
   if (!Array.isArray(data.findings) || typeof data.summary !== "string") {
     return "reviewer structured output missing required fields (findings, summary)";
@@ -700,7 +760,7 @@ function main() {
   const flags = parseArgs(process.argv.slice(2));
   if (flags.help) {
     process.stdout.write(
-      "Usage: node scripts/sprint/cross-review.mjs --role <design-reviewer|reviewer> --host <claude|gemini> [--risk low|high] [--panel-index <n>] [--no-host-fallback] [options]\n",
+      "Usage: node scripts/sprint/cross-review.mjs --role <design-reviewer|reviewer|opinion> --host <claude|gemini> [--risk low|high] [--panel-index <n>] [--no-host-fallback] [options]\n",
     );
     process.exit(0);
   }
@@ -710,8 +770,11 @@ function main() {
   }
 
   const role = flags.role;
-  if (role !== "design-reviewer" && role !== "reviewer") {
-    fail(2, 'missing or invalid --role (expected "design-reviewer" or "reviewer")');
+  if (role !== "design-reviewer" && role !== "reviewer" && role !== "opinion") {
+    fail(2, 'missing or invalid --role (expected "design-reviewer", "reviewer" or "opinion")');
+  }
+  if (role === "opinion" && !flags["dry-run"] && (!flags["opinion-file"] || !flags.json)) {
+    fail(2, "--opinion-file and --json are required for role=opinion");
   }
 
   const host = flags.host;
@@ -757,6 +820,7 @@ function main() {
     sameProvider ? "no distinct host provider" : null,
     policy.quota.no_fallback_tiers.includes(tier) ? `tier ${tier}` : null,
     role === "reviewer" && policy.quota.no_fallback_risk.includes(risk) ? `risk ${risk}` : null,
+    role === "opinion" ? "a second opinion never runs on the host provider" : null,
   ].filter(Boolean);
   const hostFallbackAllowed = budget.route === "cross" && blockedBy.length === 0;
 
@@ -778,11 +842,11 @@ function main() {
 
   const timeoutSec = Math.max(10, Number.parseInt(flags.timeout || "600", 10) || 600);
   const wantJson = Boolean(flags.json);
-  const schema = role === "design-reviewer" ? DESIGN_REVIEW_SCHEMA : CODE_REVIEW_SCHEMA;
-  const promptFor = (label) =>
-    role === "design-reviewer"
-      ? buildDesignReviewPrompt(flags, lens, repoRoot, label)
-      : buildCodeReviewPrompt(flags, lens, repoRoot, label);
+  const schema = { "design-reviewer": DESIGN_REVIEW_SCHEMA, opinion: OPINION_SCHEMA }[role] || CODE_REVIEW_SCHEMA;
+  const promptFor = (label) => {
+    if (role === "opinion") return buildOpinionPrompt(flags, repoRoot, label);
+    return role === "design-reviewer" ? buildDesignReviewPrompt(flags, lens, repoRoot, label) : buildCodeReviewPrompt(flags, lens, repoRoot, label);
+  };
   const planOf = (t) => ({
     transport: t.transport,
     bin: t.bin,

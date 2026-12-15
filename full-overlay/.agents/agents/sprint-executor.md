@@ -50,7 +50,7 @@ Nothing in your duties requires a child. If you invoke one via `invoke_subagent`
 
 `docs/DECISION_POLICY.md` governs what you may decide:
 - **Mechanical**: decide and record in Pre-Sprint Decisions as `- YYYY-MM-DD (wave, mechanical, agent): <decision> — principle: <which>`.
-- **Taste / Reserved**: commit WIP (`S-NNN: wip — blocked on <question>`) and return **BLOCKED**.
+- **Taste / Reserved**: commit WIP (`S-NNN: wip — blocked on <question>`) and return **BLOCKED**. Never consult or invoke the `decider` yourself: only the orchestration layer asks it, after the arbiter has classed the question taste.
 - **ESCALATE**: commit WIP (`S-NNN: wip — escalating: <reason>`) and return **ESCALATE** (`repeated-failure`, `beyond-capability`, or `carve-out-uncertainty`) with `tried`, `state`, `next`. A stronger executor (`pro` / Gemini 4 Neon) continues from your branch.
 
 ## Return (≤15 lines, or via `finish` structured output)

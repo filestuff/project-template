@@ -191,6 +191,8 @@ PLAN_GAP (the brief is too thin) or an ESCALATE, not something to push through.
   and default, the sprint file path, the repo root, mode `wave`) and act on its DECISION —
   record its RECORD line verbatim; if it returns `CLASS: reserved`, return BLOCKED with
   its ASK_USER block as your question.
+  Never consult or invoke the `decider` yourself: only the orchestration layer asks it,
+  after the arbiter has classed the question taste.
 - **ESCALATE when the work is beyond you**, not when it is merely hard. Return it — do not
   thrash — when: you have made two root-cause attempts at the same failure and it still
   fails (`repeated-failure`); the design the brief calls for needs judgment you cannot

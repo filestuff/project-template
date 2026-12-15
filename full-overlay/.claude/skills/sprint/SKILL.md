@@ -379,8 +379,8 @@ worktree/branch (`train-W-<id>`), then loop strictly serially: `start.sh S-i --w
 `sprint-flow` run per sprint (`mode: "train"`, the predecessor's boundary SHA as
 `diffBase` — the run executes, reviews independently, and answers BLOCKED / ESCALATE
 itself through the `arbiter` and the routing ladder; its decisions are recorded as
-`(train, <class>, arbiter)` — the train runs in the policy's unattended mode, and a
-`PARKED` return, reserved decision or unresolved finding, is a hard stop). Every K sprints (default 3, `--every K` to
+`(train, <class>, arbiter)`, or `(train, taste, decider)` for a taste question the `decider` answered — the train runs in the policy's unattended mode, and a
+`PARKED` return, reserved decision, decider escalation or unresolved finding, is a hard stop). Every K sprints (default 3, `--every K` to
 change) and at the end: a **checkpoint** — `merge-sprint.sh prepare` → `land --sprints
 S-A,S-B,…` → apply pre-drafted docs → `finish --sprints …` → push **per the T1
 push policy** (`push-main.sh --expect <landed ids>` is the segment's single CI push; "ask-each" pauses for the

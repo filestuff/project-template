@@ -308,7 +308,9 @@ for (const rel of scripts) {
   const c = compiled["full-overlay/.claude/workflows/sprint-flow.js"];
   check(!!c, "sprint-flow.js not found");
   if (c) {
-    const ROUTING = JSON.parse(readFileSync(join(REPO, "full-overlay/scripts/sprint/routing.json"), "utf8"));
+    const SHIPPED = JSON.parse(readFileSync(join(REPO, "full-overlay/scripts/sprint/routing.json"), "utf8"));
+    // decider off = the v1.27.0 arbiter path that the older assertions pin
+    const ROUTING = { ...SHIPPED, decider: { ...SHIPPED.decider, enabled: false } };
     const A = (extra = {}, sprint = {}) => ({ waveId: "W-1", repoRoot: "/r", ledgerDir: "/r/l/", routing: ROUTING, sprint: { id: "S-001", worktree: "/r/wt/S-001-x", risk: "low", tier: "standard", ...sprint }, ...extra });
     const st = (status, extra = {}) => ({ status, sprint: "S-001", worktree: "/r/wt/S-001-x", commits: ["abc S-001: thing"], gate: "gate ok", close_check: "SUMMARY ok", concerns: "", ...extra });
     const clean = { findings: [], summary: "no material issues found" };
@@ -427,6 +429,88 @@ for (const rel of scripts) {
     eq([r.result?.status, r.result?.needs_claim_paths, r.result?.decisions.length], ["NEEDS_CLAIM", ["src/shared.ts"], 1], "sprint-flow: a decision that needs a claim returns NEEDS_CLAIM with the decision recorded");
     r = await runSF(c, A(), play({ exec: BLOCKED, arbiter: { ...taste, needs: "scope", needs_detail: "adds an endpoint" } }));
     eq([r.result?.status, r.result?.question.class], ["PARKED", "reserved"], "sprint-flow: a decision that changes scope is the user's");
+
+    {
+      const ON = (extra = {}, sprint = {}) => A({ routing: SHIPPED, ...extra }, sprint);
+      const adm = { allowed: true, reason: "ok", admission: "S-001-abc123", model: "fable", effort: "xhigh" };
+      const classed = (o = {}) => ({ ...taste, decision: "", record: "", admission: adm, ...o });
+      const rec = "- 2026-12-15 (wave, taste, decider): use lru — principle: p — rejected: ttl — undo: swap the import — by: fable/xhigh, confidence 9/10, second opinion none";
+      const settled = (o = {}) => ({ outcome: "decided", settled_by: "decider.mjs", admission: "S-001-abc123", sprint: "S-001", chosen: "a", decision: "use lru", confidence: 9, second_opinion: { status: "none" }, record: rec, ...o });
+      const flow = (script, extra, sprint) => runSF(c, ON(extra, sprint), play({ exec: [BLOCKED, st("DONE")], review: clean, ...script }));
+      const parked = (r) => [r.result?.status, r.result?.question?.from, r.result?.question?.class, r.result?.decisions];
+
+      let r = await flow({ arbiter: classed(), decider: settled() });
+      eq(labels(r), ["exec:S-001", "arbiter:S-001", "decider:S-001", "exec:S-001", "review:S-001:review"], "decider: BLOCKED → arbiter classifies → one decider call → the executor continues");
+      eq([r.calls[2].agentType, r.calls[2].model, r.calls[2].effort], ["decider", "fable", "xhigh"], "decider: runs on routing.json's decider role (fable / xhigh)");
+      check(/DECIDER MODE: classify only/.test(r.calls[1].prompt) && r.calls[1].prompt.includes('decider.mjs" admit') && /--class taste --tier standard --risk low --options 2/.test(r.calls[1].prompt), "decider: the arbiter is told to classify only and to run admit with the sprint's tier, risk and option count");
+      check(r.calls[2].prompt.includes("a) lru") && r.calls[2].prompt.includes("b) ttl") && r.calls[2].prompt.includes("--admission S-001-abc123") && r.calls[2].prompt.includes("--host claude") && /decider\.mjs" settle/.test(r.calls[2].prompt), "decider: its prompt has the labelled options, the admission id and the settle command");
+      check(r.calls[3].prompt.includes("ANSWER: use lru") && r.calls[3].prompt.includes(rec), "decider: the continuation carries the answer and the record line verbatim");
+      eq([r.result?.status, r.result?.decisions, r.result?.decider.map((d) => d.outcome)], ["READY_TO_LAND", [rec], ["decided"]], "decider: the record is returned for Pre-Sprint Decisions, and the run lists what the decider did");
+
+      r = await flow({ arbiter: { class: "reserved", decision: "", principle: "security posture", needs: "none", needs_detail: "", record: "", ask_user: { question: "relax auth?", stake: "exposure", options: ["no", "yes"], recommended: "no" } } });
+      eq([parked(r), r.calls.some((x) => x.agentType === "decider")], [["PARKED", "arbiter", "reserved", []], false], "decider: a reserved question parks for the user with no decider call");
+      r = await flow({ arbiter: { ...taste, class: "mechanical" } });
+      eq([r.result?.status, r.calls.some((x) => x.agentType === "decider")], ["READY_TO_LAND", false], "decider: a mechanical question is settled by the arbiter, as before");
+      r = await flow({ arbiter: { class: "reserved", decision: "", principle: "p", needs: "none", needs_detail: "", record: "", admission: adm, ask_user: { question: "q", stake: "s", options: ["a", "b"], recommended: "a" } } });
+      eq(r.calls.some((x) => x.agentType === "decider"), false, "decider: an admission attached to a reserved question is ignored");
+
+      for (const [why, admission] of [["cap", { allowed: false, reason: "cap", admission: null }], ["fewer-than-two-options", { allowed: false, reason: "fewer-than-two-options", admission: null }], ["no admission", undefined]]) {
+        r = await flow({ arbiter: classed({ admission }) });
+        check(r.result?.status === "PARKED" && r.result.question.from === "decider" && r.result.question.class === "taste" && r.result.question.reason.includes(why) && !r.calls.some((x) => x.agentType === "decider") && r.result.question.question === "which cache?", `decider: not admitted (${why}) parks the question for the user, and no decider call is made`);
+      }
+      for (const reason of ["excluded-tier-critical", "excluded-risk-high"]) {
+        const denied = classed({ admission: { allowed: false, reason, admission: null } });
+        r = await flow({ arbiter: [denied, taste] });
+        eq([r.result?.status, labels(r)], ["READY_TO_LAND", ["exec:S-001", "arbiter:S-001", "arbiter:S-001", "exec:S-001", "review:S-001:review"]], `decider: ${reason} is not parked — the arbiter is asked again`);
+        check(!/DECIDER MODE/.test(r.calls[2].prompt) && !r.calls.some((x) => x.agentType === "decider"), `decider: ${reason}: the second arbiter call is the plain pre-1.29 one, and no decider is called`);
+        eq([r.result?.decisions, r.result?.decider.map((d) => [d.outcome, d.reason])], [[taste.record], [["arbiter-ruled", reason]]], `decider: ${reason}: the arbiter's own taste record is kept, exactly as v1.27.0, and the run lists it`);
+        check(r.calls[3].prompt.includes("the arbiter has decided (taste)") && r.calls[3].prompt.includes(taste.record), "decider: …and the executor continues with the arbiter's answer");
+      }
+      r = await flow({ arbiter: [classed({ admission: { allowed: false, reason: "excluded-tier-critical", admission: null } }), { ...taste, class: "reserved", ask_user: { question: "which cache?", options: ["lru", "ttl"] } }] });
+      eq(parked(r), ["PARKED", "arbiter", "reserved", []], "decider: an excluded question the plain arbiter then calls reserved parks as reserved");
+      r = await flow({ arbiter: [classed({ admission: { allowed: false, reason: "excluded-risk-high", admission: null } }), undefined] });
+      eq([r.result?.status, r.result?.question?.reason], ["PARKED", "arbiter did not return"], "decider: an excluded question whose second arbiter call returns nothing parks");
+      r = await flow({ arbiter: [classed({ admission: { allowed: false, reason: "excluded-tier-critical", admission: null } }), { ...taste, needs: "claim", needs_detail: "src/shared.ts" }] });
+      eq([r.result?.status, r.result?.needs_claim_paths], ["NEEDS_CLAIM", ["src/shared.ts"]], "decider: an excluded question's arbiter ruling goes through the usual claim handling");
+      r = await flow({ arbiter: classed() }, {}, { tier: "critical" });
+      check(/--tier critical/.test(r.calls[1].prompt), "decider: the admit command carries the sprint's real tier (the script refuses critical)");
+      r = await flow({ arbiter: classed() }, {}, { risk: "high" });
+      check(/--risk high/.test(r.calls[1].prompt), "decider: …and its real risk (the script refuses high)");
+
+      r = await flow({ arbiter: classed(), decider: { outcome: "escalate", settled_by: "decider.mjs", admission: "S-001-abc123", class: "reserved", kind: "reserved", reason: "upward-reclass", positions: [{ by: "decider", chosen: "" }] } });
+      eq(parked(r), ["PARKED", "decider", "reserved", []], "decider: a reserved verdict parks the sprint as reserved and records nothing");
+      for (const kind of ["preference", "review"]) {
+        const refer = { outcome: "escalate", settled_by: "decider.mjs", admission: "S-001-abc123", class: "taste", kind, reason: "referral", referral_reason: `${kind} because`, referred_by: "decider", positions: [{ by: "decider", chosen: "a" }] };
+        r = await flow({ arbiter: classed(), decider: refer });
+        eq([parked(r), r.result?.question.kind, r.result?.question.referral_reason, r.result?.question.positions.length, r.result?.decisions], [["PARKED", "decider", "taste", []], kind, `${kind} because`, 1, []], `decider: a ${kind} referral parks with its kind, reason and positions, and records nothing`);
+        check(r.result?.question.reason.startsWith(`${kind}:`) && !labels(r).slice(3).some((l) => l.startsWith("exec")) && r.result?.decider[0].kind === kind, `decider: the ${kind} parks without continuing the executor; the reason leads with the kind`);
+      }
+      const two = [{ by: "decider", chosen: "a" }, { by: "second opinion", chosen: "b" }];
+      r = await flow({ arbiter: classed(), decider: { outcome: "escalate", settled_by: "decider.mjs", admission: "S-001-abc123", class: "taste", kind: "disagreement", reason: "disagreement", positions: two } });
+      eq([parked(r), r.result?.question.positions, r.result?.question.reason], [["PARKED", "decider", "taste", []], two, "disagreement: the decider escalated (disagreement)"], "decider: a disagreement parks with both positions, nothing averaged");
+      check(!labels(r).slice(3).some((l) => l.startsWith("exec")), "decider: the executor is not continued past an escalation");
+      eq(r.result?.decider.map((d) => d.outcome), ["escalate"], "decider: the run lists the escalation");
+
+      for (const [what, d] of [["no settled_by", settled({ settled_by: "me" })], ["wrong admission", settled({ admission: "S-001-zzzzzz" })], ["no record", settled({ record: "" })], ["no return", null]]) {
+        r = await flow({ arbiter: classed(), decider: d });
+        eq([r.result?.status, r.result?.decisions, r.result?.question?.from], ["PARKED", [], "decider"], `decider: ${what} → parked, nothing recorded`);
+      }
+
+      r = await runSF(c, ON({ autonomy: "interactive" }), play({ exec: BLOCKED }));
+      eq([labels(r), r.result?.status], [["exec:S-001"], "PARKED"], "decider: interactive mode calls neither the arbiter nor the decider");
+
+      r = await runSF(c, A({ routing: { ...SHIPPED, decider: { ...SHIPPED.decider, enabled: false } } }), play({ exec: [BLOCKED, st("DONE")], arbiter: taste, review: clean }));
+      check(!/DECIDER MODE|decider\.mjs/.test(r.calls[1].prompt) && labels(r).join() === "exec:S-001,arbiter:S-001,exec:S-001,review:S-001:review" && r.result?.decisions[0] === taste.record, "decider: enabled:false → no decider mode, no decider call, the arbiter's own record");
+      const { decider: _d, ...older } = SHIPPED;
+      const { decider: _r, ...olderRoles } = SHIPPED.roles;
+      r = await runSF(c, A({ routing: { ...older, roles: olderRoles } }), play({ exec: [BLOCKED, st("DONE")], arbiter: classed(), decider: settled(), review: clean }));
+      eq([r.calls[2]?.agentType, r.calls[2]?.model, r.calls[2]?.effort, r.result?.status], ["decider", "fable", "xhigh", "READY_TO_LAND"], "decider: a routing.json without the key or the role gets the default (on, fable / xhigh)");
+      check(c.src.includes("{ model: 'fable', effort: 'xhigh' }"), "decider: the workflow default model is the one decider.mjs defaults to");
+
+      const ESCQ = st("ESCALATE", { escalation: { reason: "carve-out-uncertainty", tried: "t", state: "s", next: "is it safe?" } });
+      r = await runSF(c, ON(), play({ exec: [ESCQ, st("DONE")], arbiter: taste, review: clean }));
+      check(!/DECIDER MODE/.test(r.calls[1].prompt) && !r.calls.some((x) => x.agentType === "decider"), "decider: a carve-out doubt is the arbiter's alone (it is a trust-boundary question)");
+    }
 
     // 8. ESCALATE → the next routing tier continues from the branch
     const ESC = (reason) => st("ESCALATE", { escalation: { reason, tried: "two attempts at the race", state: "wip committed", next: "needs a lock redesign" } });

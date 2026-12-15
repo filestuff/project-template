@@ -11,7 +11,10 @@
 //            sprint's tier (routine | standard | complex | critical — tier-rubric.md).
 //            BLOCKED  → the `arbiter` decides (mechanical / taste) and a fresh executor
 //                       continues from the branch with the answer; a reserved decision
-//                       parks the sprint for the user.
+//                       parks the sprint for the user. A taste question goes to ONE `decider`
+//                       call after `decider.mjs admit` (routing.json `decider`; docs/sprints/
+//                       ORCHESTRATION.md "The decider"); critical-tier and risk: high sprints
+//                       keep the arbiter's own taste ruling; any other denial parks.
 //            ESCALATE → the next tier in routing.escalation continues from the branch.
 //            died     → one re-dispatch.
 //            NEEDS_CLAIM / PLAN_GAP → returned: only the orchestrator may touch main.
@@ -58,8 +61,9 @@
 //   } })                                      // resume: optional, when re-launching a parked sprint
 //
 // Returns { sprint, status, tier, tier_assigned, outcome, commits, gate, close_check,
-//           doc_sync, review, review_record, decisions, escalations, question,
+//           doc_sync, review, review_record, decisions, escalations, decider, question,
 //           needs_claim_paths, plan_gap, concerns }
+//   decider: one entry per taste question the decider path handled — the wave close lists them
 //   doc_sync: the doc-sync return (null if the run stopped before it) — the orchestrator
 //           drafts the semantic docs (DOC_HEALTH rows, ROADMAP) from it; the sprint file's
 //           Close rows already carry it, ticked by the executor
@@ -71,7 +75,7 @@ export const meta = {
   description: 'Run one started sprint: execute, arbitrate or escalate as needed, review independently, verify findings, fix',
   whenToUse: 'Launched by /sprint wave and /sprint train, one run per started sprint (ORCHESTRATION.md Step 4)',
   phases: [
-    { title: 'Execute', detail: 'sprint-executor on the routed tier; arbiter on BLOCKED, next tier on ESCALATE' },
+    { title: 'Execute', detail: 'sprint-executor on the routed tier; arbiter (and, for taste, the decider) on BLOCKED, next tier on ESCALATE' },
     { title: 'Doc-sync', detail: 'doc-sync pass over the branch; the executor applies its edits and ticks the Close rows' },
     { title: 'Review', detail: 'independent reviewer(s), chosen by risk' },
     { title: 'Verify', detail: 'one finding-verifier per Critical/Important finding' },
@@ -151,6 +155,7 @@ const ARBITER_SCHEMA = {
     needs: { enum: ['none', 'claim', 'scope'], description: 'what acting on the decision requires' },
     needs_detail: { type: 'string', description: 'the path(s) to claim, or the scope change; "" for none' },
     record: { type: 'string', description: 'the record line in DECISION_POLICY grammar ("" when reserved)' },
+    admission: { type: 'object', additionalProperties: true, description: 'decider mode, taste only: the JSON `decider.mjs admit` printed, verbatim' },
     ask_user: {
       type: 'object',
       additionalProperties: false,
@@ -163,6 +168,30 @@ const ARBITER_SCHEMA = {
         recommended: { type: 'string' },
       },
     },
+  },
+}
+
+// decider.mjs settle's JSON, returned verbatim: the script decides outcome, record and second opinion.
+const DECIDER_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['outcome', 'settled_by', 'admission'],
+  properties: {
+    outcome: { enum: ['decided', 'escalate'] },
+    settled_by: { type: 'string', description: 'decider.mjs — anything else is not a settled result' },
+    admission: { type: 'string' },
+    sprint: { type: 'string' },
+    chosen: { type: 'string' },
+    decision: { type: 'string' },
+    confidence: { type: 'integer' },
+    record: { type: 'string' },
+    second_opinion: { type: 'object', additionalProperties: true },
+    class: { enum: ['taste', 'reserved'] },
+    kind: { enum: ['reserved', 'disagreement', 'preference', 'review'], description: 'why it reaches the user' },
+    reason: { type: 'string' },
+    referral_reason: { type: 'string' },
+    referred_by: { type: 'string' },
+    positions: { type: 'array', items: { type: 'object', additionalProperties: true } },
   },
 }
 
@@ -289,6 +318,10 @@ const attempt = Number.isInteger(sprint.attempt) && sprint.attempt > 0 ? sprint.
 
 const decisions = []
 const escalations = []
+const deciderLog = []
+const deciderOn = !(routing.decider && routing.decider.enabled === false)
+const deciderRole = () => role('decider') || { model: 'fable', effort: 'xhigh' }
+const ledger = ledgerDir || `${repoRoot}/.claude/sprint-orchestration/${waveId}/`
 let docSync = null // the Doc-sync phase's return, once it has run
 const diffSpec = mode === 'train' && sprint.diffBase ? `git -C "${wt}" diff ${sprint.diffBase}..HEAD` : `git -C "${wt}" diff main...HEAD`
 
@@ -341,8 +374,15 @@ const result = (status, last, extra) => ({
   review_record: [],
   decisions,
   escalations,
+  decider: deciderLog,
   ...extra,
 })
+
+const admitCommand = (q) =>
+  `node "${repoRoot}/scripts/sprint/decider.mjs" admit --repo-root "${repoRoot}" --ledger-dir "${ledger}" --sprint ${id} --class taste --tier ${tier()} --risk ${highRisk ? 'high' : 'low'} --options ${(q.options || []).length}`
+
+const deciderModeNote = (q) =>
+  `\n\nDECIDER MODE: classify only. If you class this question taste, do not decide it — leave DECISION and RECORD empty, run this command verbatim and return its JSON output as \`admission\`:\n${admitCommand(q)}\nFor mechanical and reserved questions do not run it.`
 
 const askArbiter = (question, where) => {
   arbiterCalls++
@@ -360,6 +400,55 @@ ${question}
 Classify and decide per the policy, and return via the structured output. If acting on your decision needs a file outside the sprint's touches:, set needs to "claim" and name the path(s); if it changes the sprint's scope, set needs to "scope".`,
     { agentType: 'arbiter', schema: ARBITER_SCHEMA, label: `arbiter:${id}`, phase: 'Execute', ...pick(role('arbiter')) },
   )
+}
+
+const LABELS = 'abcdefghij'
+const labelled = (q) => (q.options || []).map((o, i) => `  ${LABELS[i]}) ${o}`).join('\n')
+
+const deciderPrompt = (q, adm) => {
+  const settle = `node "${repoRoot}/scripts/sprint/decider.mjs" settle --repo-root "${repoRoot}" --ledger-dir "${ledger}" --admission ${adm.admission} --host claude --mode ${mode} --sprint-file "${wt}/docs/sprints/in-progress/${id}-*.md"`
+  return `You are the decider subagent. Follow your agent instructions (.claude/agents/decider.md) and docs/DECISION_POLICY.md.
+
+- Sprint: **${id}** — sprint file: the single file matching ${wt}/docs/sprints/in-progress/${id}-*.md
+- Repo root: ${repoRoot}
+- Admission id: ${adm.admission}
+- Question: ${q.question}
+- Context: ${q.context}
+- Options (choose by id):
+${labelled(q)}
+- What the asking agent would do if forced: ${q.default}
+
+Finish by piping your JSON result into this command (a quoted heredoc) and returning its JSON output verbatim as your structured output:
+${settle} <<'DECIDER_JSON'
+<your result as JSON>
+DECIDER_JSON`
+}
+
+// Returns { answer } to continue the executor with, { park: <question> } for the user, or
+// { legacy: true } when the sprint's tier or risk keeps the arbiter's own ruling (pre-1.29).
+async function settleTaste(q, a) {
+  const adm = a.admission
+  const park = (reason, extra) => ({ park: { ...q, from: 'decider', class: 'taste', reason, ...extra } })
+  if (adm && adm.allowed === false && /^excluded-(tier|risk)-/.test(adm.reason || '')) {
+    deciderLog.push({ outcome: 'arbiter-ruled', reason: adm.reason })
+    return { legacy: true }
+  }
+  if (!adm || adm.allowed !== true || !adm.admission) {
+    const why = adm ? adm.reason || 'denied' : 'the arbiter returned no admission'
+    deciderLog.push({ outcome: 'not-admitted', reason: why })
+    return park(`the decider was not used (${why}) — a taste question goes to the user then`)
+  }
+  const d = await agent(deciderPrompt(q, adm), { agentType: 'decider', schema: DECIDER_SCHEMA, label: `decider:${id}`, phase: 'Execute', ...pick(deciderRole()) })
+  if (!d || d.settled_by !== 'decider.mjs' || d.admission !== adm.admission) {
+    deciderLog.push({ outcome: 'escalate', reason: 'no settled result' })
+    return park('the decider did not return a settled result')
+  }
+  deciderLog.push({ outcome: d.outcome, kind: d.kind || '', reason: d.reason || '', chosen: d.chosen || '', second_opinion: d.second_opinion || null, record: d.record || '' })
+  if (d.outcome !== 'decided' || !d.record) {
+    const kind = d.kind || 'review'
+    return park(`${kind}: the decider escalated (${d.reason}${d.referral_reason ? ` — ${d.referral_reason}` : ''})`, { class: d.class || 'reserved', kind, referral_reason: d.referral_reason || '', referred_by: d.referred_by || '', positions: d.positions || [] })
+  }
+  return { answer: d }
 }
 
 // ------------------------------------------------------------------ Execute
@@ -398,12 +487,22 @@ async function drive(stage, phase, task, firstDirective) {
       const q = r.question || { question: r.concerns || 'executor returned BLOCKED without a question', context: '', options: [], default: '' }
       if (autonomy === 'interactive') return { ret: result('PARKED', r, { question: { ...q, from: 'executor', reason: 'interactive mode — every non-mechanical decision is the user’s' } }) }
       if (++arbiterRounds > MAX_ARBITER_ROUNDS) return { ret: result('PARKED', r, { question: { ...q, from: 'executor', reason: `still blocked after ${MAX_ARBITER_ROUNDS} arbiter decisions` } }) }
-      const a = await askArbiter(
-        `A sprint-executor is BLOCKED on a decision it may not make.\n- Question: ${q.question}\n- Context: ${q.context}\n- Options it sees: ${(q.options || []).join(' | ') || '(none given)'}\n- What it would do if forced: ${q.default}`,
-        '',
-      )
+      const blocked = `A sprint-executor is BLOCKED on a decision it may not make.\n- Question: ${q.question}\n- Context: ${q.context}\n- Options it sees: ${(q.options || []).join(' | ') || '(none given)'}\n- What it would do if forced: ${q.default}`
+      let a = await askArbiter(blocked + (deciderOn ? deciderModeNote(q) : ''), '')
       if (!a) return { ret: result('PARKED', r, { question: { ...q, from: 'executor', reason: 'arbiter did not return' } }) }
-      if (a.class === 'reserved') return { ret: result('PARKED', r, { question: { ...(a.ask_user || q), from: 'arbiter', class: 'reserved', reason: 'reserved decision — the user’s in every mode' } }) }
+      if (deciderOn && a.class === 'taste') {
+        const t = await settleTaste(q, a)
+        if (t.park) return { ret: result('PARKED', r, { question: t.park }) }
+        if (t.answer) {
+          decisions.push(t.answer.record)
+          log(`${id}: decider decided (taste) — continuing`)
+          directive = `You returned BLOCKED; the decider has decided (taste).\nANSWER: ${t.answer.decision}\nRecord this line verbatim in the sprint file's Pre-Sprint Decisions and include it in your next commit:\n${t.answer.record}`
+          continue
+        }
+        a = await askArbiter(blocked, '')
+        if (!a) return { ret: result('PARKED', r, { question: { ...q, from: 'executor', reason: 'arbiter did not return' } }) }
+      }
+      if (a.class === 'reserved') return { ret: result('PARKED', r, { question: { ...(a.ask_user || q), from: 'arbiter', class: 'reserved', kind: 'reserved', reason: 'reserved decision — the user’s in every mode' } }) }
       if (a.record) decisions.push(a.record)
       if (a.needs === 'claim') return { ret: result('NEEDS_CLAIM', r, { needs_claim_paths: [a.needs_detail], concerns: `arbiter decided: ${a.decision} — needs the claim first` }) }
       if (a.needs === 'scope') return { ret: result('PARKED', r, { question: { question: `Arbiter's answer changes the sprint's scope: ${a.needs_detail}`, stake: a.principle, options: [a.decision, q.default].filter(Boolean), recommended: a.decision, from: 'arbiter', class: 'reserved', reason: 'scope change' } }) }

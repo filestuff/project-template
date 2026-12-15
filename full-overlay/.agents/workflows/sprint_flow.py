@@ -4,6 +4,11 @@
 # Phases:
 #   Execute   sprint-executor on Gemini 4 peer for the sprint's tier (flash for routine/standard,
 #             pro for complex/critical); BLOCKED -> arbiter (pro); ESCALATE -> next tier.
+#             With the decider on (routing.json decider.enabled, default true) the arbiter only
+#             classifies a taste question and runs decider.mjs admit; if admitted ONE decider call
+#             (pro) answers it and decider.mjs settle applies the one-way class ratchet, the second
+#             opinion (the opposite provider: Claude) and the record. Not admitted, reclassified
+#             reserved, or a disagreement -> the sprint parks for the user. Reserved never reaches it.
 #   Doc-sync  doc-sync (flash) over the branch diff; executor applies edits & ticks Close rows.
 #   Review    cross-provider Claude reviewer(s) via scripts/sprint/cross-review.mjs --host gemini
 #             (1 pass or 3 focused lenses for risk: high; respects reviewer_lens.tests). The script
@@ -86,6 +91,7 @@ ARBITER_SCHEMA = {
         "needs": {"enum": ["none", "claim", "scope"]},
         "needs_detail": {"type": "string"},
         "record": {"type": "string"},
+        "admission": {"type": "object", "additionalProperties": True},
         "ask_user": {
             "type": "object",
             "additionalProperties": False,
@@ -97,6 +103,29 @@ ARBITER_SCHEMA = {
                 "recommended": {"type": "string"},
             },
         },
+    },
+}
+
+DECIDER_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["outcome", "settled_by", "admission"],
+    "properties": {
+        "outcome": {"enum": ["decided", "escalate"]},
+        "settled_by": {"type": "string"},
+        "admission": {"type": "string"},
+        "sprint": {"type": "string"},
+        "chosen": {"type": "string"},
+        "decision": {"type": "string"},
+        "confidence": {"type": "integer"},
+        "record": {"type": "string"},
+        "second_opinion": {"type": "object", "additionalProperties": True},
+        "class": {"enum": ["taste", "reserved"]},
+        "kind": {"enum": ["reserved", "disagreement", "preference", "review"]},
+        "reason": {"type": "string"},
+        "referral_reason": {"type": "string"},
+        "referred_by": {"type": "string"},
+        "positions": {"type": "array", "items": {"type": "object", "additionalProperties": True}},
     },
 }
 
@@ -245,6 +274,9 @@ def lens_role(lens_key):
 attempt = sprint.get("attempt") if isinstance(sprint.get("attempt"), int) and sprint["attempt"] > 0 else 1
 decisions = []
 escalations = []
+decider_log = []
+# On unless routing.json says `decider.enabled: false` (a repo without the key gets the default: on).
+decider_on = (routing.get("decider") or {}).get("enabled") is not False
 
 diff_spec = (
     f'git -C "{wt}" diff {sprint["diffBase"]}..HEAD'
@@ -327,6 +359,7 @@ def build_result(status, last_status, extra=None):
         "review_record": [],
         "decisions": decisions,
         "escalations": escalations,
+        "decider": decider_log,
     }
     out.update(extra)
     return out
@@ -354,6 +387,82 @@ async def ask_arbiter(question, where):
         )
     except Exception:
         return None
+
+
+LABELS = "abcdefghij"
+
+
+def admit_command(q):
+    return (
+        f'node "{repo_root}/scripts/sprint/decider.mjs" admit --repo-root "{repo_root}" --ledger-dir "{ledger_path}" '
+        f"--sprint {sprint_id} --class taste --tier {current_tier()} --risk {'high' if high_risk else 'low'} "
+        f"--options {len(q.get('options') or [])}"
+    )
+
+
+def decider_mode_note(q):
+    return (
+        "\n\nDECIDER MODE: classify only. If you class this question taste, do not decide it — leave DECISION and "
+        "RECORD empty, run this command verbatim and return its JSON output as `admission`:\n"
+        f"{admit_command(q)}\nFor mechanical and reserved questions do not run it."
+    )
+
+
+def decider_prompt(q, adm):
+    opts = "\n".join(f"  {LABELS[i]}) {o}" for i, o in enumerate(q.get("options") or []))
+    settle = (
+        f'node "{repo_root}/scripts/sprint/decider.mjs" settle --repo-root "{repo_root}" --ledger-dir "{ledger_path}" '
+        f'--admission {adm["admission"]} --host gemini --mode {mode} '
+        f'--sprint-file "{wt}/docs/sprints/in-progress/{sprint_id}-*.md"'
+    )
+    return (
+        "You are the decider subagent. Follow your agent instructions (.agents/agents/decider.md) and docs/DECISION_POLICY.md.\n\n"
+        f"- Sprint: **{sprint_id}** — sprint file: the single file matching {wt}/docs/sprints/in-progress/{sprint_id}-*.md\n"
+        f"- Repo root: {repo_root}\n- Admission id: {adm['admission']}\n"
+        f"- Question: {q['question']}\n- Context: {q['context']}\n- Options (choose by id):\n{opts}\n"
+        f"- What the asking agent would do if forced: {q['default']}\n\n"
+        "Finish by piping your JSON result into this command (a quoted heredoc) and returning its JSON output "
+        f"verbatim via finish:\n{settle} <<'DECIDER_JSON'\n<your result as JSON>\nDECIDER_JSON"
+    )
+
+
+def _park_taste(q, reason, extra=None):
+    return {"park": {**q, "from": "decider", "class": "taste", "reason": reason, **(extra or {})}}
+
+
+async def settle_taste(q, a):
+    """A taste question the arbiter classified. Returns {"answer": settled}, {"park": question} for the user,
+    or {"legacy": True} when the sprint's tier or risk keeps the arbiter's own ruling (pre-1.29)."""
+    adm = a.get("admission")
+    if adm and adm.get("allowed") is False and re.match(r"excluded-(tier|risk)-", adm.get("reason") or ""):
+        decider_log.append({"outcome": "arbiter-ruled", "reason": adm["reason"]})
+        return {"legacy": True}
+    if not adm or adm.get("allowed") is not True or not adm.get("admission"):
+        why = (adm.get("reason") or "denied") if adm else "the arbiter returned no admission"
+        decider_log.append({"outcome": "not-admitted", "reason": why})
+        return _park_taste(q, f"the decider was not used ({why}) — a taste question goes to the user then")
+    try:
+        d = await agent(
+            decider_prompt(q, adm),
+            schema=DECIDER_SCHEMA,
+            role=f"decider:{sprint_id}",
+            type_name="decider",
+            model=agy_tier(get_role("decider") or {"model": "fable"}, "pro"),
+        )
+    except Exception:
+        d = None
+    if not d or d.get("settled_by") != "decider.mjs" or d.get("admission") != adm["admission"]:
+        decider_log.append({"outcome": "escalate", "reason": "no settled result"})
+        return _park_taste(q, "the decider did not return a settled result")
+    decider_log.append(
+        {"outcome": d.get("outcome"), "kind": d.get("kind", ""), "reason": d.get("reason", ""), "chosen": d.get("chosen", ""), "second_opinion": d.get("second_opinion"), "record": d.get("record", "")}
+    )
+    if d.get("outcome") != "decided" or not d.get("record"):
+        kind = d.get("kind") or "review"
+        why = f" — {d['referral_reason']}" if d.get("referral_reason") else ""
+        extra = {"class": d.get("class") or "reserved", "kind": kind, "referral_reason": d.get("referral_reason", ""), "referred_by": d.get("referred_by", ""), "positions": d.get("positions") or []}
+        return _park_taste(q, f"{kind}: the decider escalated ({d.get('reason')}{why})", extra)
+    return {"answer": d}
 
 
 async def drive(stage, phase_name, task, first_directive):
@@ -440,21 +549,38 @@ async def drive(stage, phase_name, task, first_directive):
                     )
                 }
             opts_str = " | ".join(q.get("options") or []) or "(none given)"
-            a = await ask_arbiter(
+            blocked = (
                 f"A sprint-executor is BLOCKED on a decision it may not make.\n"
                 f"- Question: {q['question']}\n- Context: {q['context']}\n"
-                f"- Options it sees: {opts_str}\n- What it would do if forced: {q['default']}",
-                "",
+                f"- Options it sees: {opts_str}\n- What it would do if forced: {q['default']}"
             )
+            a = await ask_arbiter(blocked + (decider_mode_note(q) if decider_on else ""), "")
             if not a:
                 return {"ret": build_result("PARKED", r, {"question": dict(q, **{"from": "executor", "reason": "arbiter did not return"})})}
+            if decider_on and a.get("class") == "taste":
+                t = await settle_taste(q, a)
+                if t.get("park"):
+                    return {"ret": build_result("PARKED", r, {"question": t["park"]})}
+                if t.get("answer"):
+                    decisions.append(t["answer"]["record"])
+                    log(f"{sprint_id}: decider decided (taste) — continuing")
+                    directive = (
+                        "You returned BLOCKED; the decider has decided (taste).\n"
+                        f"ANSWER: {t['answer']['decision']}\n"
+                        "Record this line verbatim in the sprint file's Pre-Sprint Decisions and include it "
+                        f"in your next commit:\n{t['answer']['record']}"
+                    )
+                    continue
+                a = await ask_arbiter(blocked, "")
+                if not a:
+                    return {"ret": build_result("PARKED", r, {"question": dict(q, **{"from": "executor", "reason": "arbiter did not return"})})}
             if a.get("class") == "reserved":
                 base_q = a.get("ask_user") or q
                 return {
                     "ret": build_result(
                         "PARKED",
                         r,
-                        {"question": dict(base_q, **{"from": "arbiter", "class": "reserved", "reason": "reserved decision — the user's in every mode"})},
+                        {"question": dict(base_q, **{"from": "arbiter", "class": "reserved", "kind": "reserved", "reason": "reserved decision — the user's in every mode"})},
                     )
                 }
             if a.get("record"):

@@ -36,6 +36,15 @@ finding with its evidence), the repo root, and the autonomy mode of the run.
    that is real stands — an executor's rationale never downgrades it; say what must
    change. A Critical the code refutes is overturned, with the line that refutes it.
 
+**Decider mode** (full tier; only when your dispatch prompt says "DECIDER MODE" and gives
+an `admit` command). Classify exactly as above, but do not decide a Taste question: the
+`decider` agent does. Return `CLASS: taste` with no DECISION and no RECORD, and run the
+`admit` command your prompt gives, verbatim, returning its JSON output as `ADMISSION`.
+Mechanical and Reserved questions are handled as above and need no `admit`. Never run
+`admit` for a question you class Reserved — the decider is never shown one.
+In decider mode only: when a question turns on what the user wants or likes (product behaviour, user-visible
+wording, priorities) or you are unsure whether the user would want to see it, refer it — class it Reserved.
+
 You are read-only: you never edit files, never commit, never run lifecycle scripts. The
 agent or orchestrator that asked writes your decision into the record.
 
@@ -58,6 +67,7 @@ NEEDS: none | claim <path> | scope <what>                                      (
 RECORD: - YYYY-MM-DD (<mode>, <class>, arbiter): <decision> — principle: … — rejected: … — undo: …
         (<mode> is ONE word — the tag your dispatch prompt gives you, e.g. `wave`, `train`,
          `gated`; three comma-separated tags in the parentheses, nothing else)
+ADMISSION: <the admit command's JSON, verbatim>                                (decider mode, taste only)
 ASK_USER:                                                                      (reserved only)
   question: <one line>
   stake: <what is lost if this is chosen wrong>

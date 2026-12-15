@@ -149,7 +149,7 @@ so an answer that lives only in a conversation is invisible to it.
   the in-flight decisions execution records (the arbiter's RECORD lines, and the
   executor's `(wave, mechanical, agent)` and `(wave, in-flight)` entries).
 - **Grammar** (`docs/DECISION_POLICY.md`; listed by `scripts/sprint/decisions.mjs`):
-  `- YYYY-MM-DD (<mode>, <mechanical|taste|reserved>, <agent|arbiter|orchestrator|user>):
+  `- YYYY-MM-DD (<mode>, <mechanical|taste|reserved>, <agent|arbiter|decider|orchestrator|user>):
   <decision> — principle: <which> — rejected: <option> — undo: <how>`
 - **Execution treats these as settled.** Do not re-litigate them mid-sprint.
 - **Write-back** (`docs/DECISION_POLICY.md` §The record). Some decisions change what the
