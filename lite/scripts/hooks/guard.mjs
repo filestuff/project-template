@@ -8,8 +8,9 @@
 //   main-guard       (both tiers)  Bash: force-pushing or deleting the main branch.
 //   quality-guard    (both tiers)  Subagents only: `git commit --no-verify` (it skips the git
 //                                  pre-commit shape-limit check), `install-git-hooks.sh
-//                                  --uninstall`, and edits to scripts/sprint/quality.json or
-//                                  scripts/sprint/quality/ — loosening a limit is the user's
+//                                  --uninstall`, and edits to scripts/sprint/quality.json,
+//                                  scripts/sprint/quality/ or scripts/sprint/gate.json (what the
+//                                  scoped gate may skip) — loosening a limit is the user's
 //                                  decision (docs/DECISION_POLICY.md, "weakening a check").
 //   claim-guard      (full tier)   Edit/Write/NotebookEdit/MultiEdit inside a sprint
 //                                  worktree: only paths the sprint's `touches:` claims
@@ -260,7 +261,7 @@ function currentBranch(dir) {
 }
 
 // ---------------------------------------------------------------- quality-guard
-const QUALITY_FILES = /(^|\/)scripts\/sprint\/quality(\.json|\/)/;
+const QUALITY_FILES = /(^|\/)scripts\/sprint\/(quality(\.json|\/)|gate\.json$)/;
 
 function qualityBashGuard(w, git) {
   if (git && git.sub === "commit" && git.args.some((a) => a === "--no-verify" || (/^-[a-zA-Z]+$/.test(a) && a.includes("n")))) {
@@ -276,7 +277,7 @@ function qualityEditGuard(input) {
   if (!input.agent_id) return; // the main session is the user's own
   const target = input.tool_input?.file_path ?? input.tool_input?.notebook_path ?? input.tool_input?.Path ?? input.tool_input?.path;
   if (typeof target !== "string" || !QUALITY_FILES.test(norm(target))) return;
-  deny("QUALITY-GUARD: scripts/sprint/quality.json and scripts/sprint/quality/ set the shape limits. Loosening a limit is the user's decision (docs/DECISION_POLICY.md, weakening a check) — fix the code's shape instead, or return BLOCKED with the question.");
+  deny("QUALITY-GUARD: scripts/sprint/quality.json and scripts/sprint/quality/ set the shape limits, and scripts/sprint/gate.json sets what the scoped gate may skip. Loosening either is the user's decision (docs/DECISION_POLICY.md, weakening a check) — fix the code instead, or return BLOCKED with the question.");
 }
 
 // ---------------------------------------------------------------- Bash guards
@@ -372,6 +373,19 @@ function refuseDone(id, why, input, projectDir) {
   process.exit(2);
 }
 
+// Phase timing (scripts/sprint/timings.mjs): an accepted DONE is the end of an executor stage,
+// the one moment a script — not the agent — can truthfully stamp it. Never refuses or delays a DONE.
+const STAGE_MARKS = new Set(["execute", "close", "fix"]);
+function stampStage(projectDir, id, stage, cwd) {
+  const script = join(projectDir, "scripts/sprint/timings.mjs");
+  if (!(STAGE_MARKS.has(stage) && existsSync(script))) return;
+  try {
+    execFileSync("node", [script, "stamp", id, stage], { cwd, timeout: 5000, stdio: "ignore" });
+  } catch {
+    /* a missing stamp is a missing number, never a failed sprint */
+  }
+}
+
 function doneGate(input, projectDir) {
   const rawOut = input.tool_input ?? {};
   const out = rawOut.status ? rawOut : rawOut.result && typeof rawOut.result === "object" ? rawOut.result : rawOut;
@@ -411,7 +425,7 @@ function doneGate(input, projectDir) {
   } catch {
     /* not a git worktree we can read — skip this half */
   }
-  if (problems.length === 0) return;
+  if (problems.length === 0) return stampStage(projectDir, id, out.stage, wt);
   refuseDone(
     id,
     `its record would be refused at land${awaiting ? " (linted with --awaiting-doc-sync: the doc-sync rows may stay unchecked until the run hands you their outcomes)" : ""}:\n` +

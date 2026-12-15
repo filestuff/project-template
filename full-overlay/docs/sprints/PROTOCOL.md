@@ -353,9 +353,19 @@ drift.
   3. **Implement (GREEN), then refactor** — the simplest change that passes (run the decision
      ladder first — reuse > stdlib > platform > installed dep > one line > new code; YAGNI/KISS,
      `docs/ENGINEERING_PRINCIPLES.md`); clean up only once the test is green.
-  4. **Gate before commit** — run `scripts/sprint/gate.sh`; all commands must pass, plus any
-     deliverable-relevant tests not covered by the gate. Fix failures before committing — do
-     NOT commit broken code and defer.
+  4. **Gate before commit** — run `scripts/sprint/gate.sh --scoped --sprint S-NNN`; all
+     commands must pass, plus any deliverable-relevant tests not covered by the gate. Fix
+     failures before committing — do NOT commit broken code and defer.
+     **Scoped gate:** if the project set a scoped command in `scripts/sprint/gate.json`, this
+     runs only what your changed files need (`gate: scoped …` — *not* a full pass, and
+     reported as such); with none set it IS the full gate. `critical` / `risk: high` sprints,
+     a deleted file, and any change touching a listed always-full path (lockfiles, CI,
+     migrations, shared config) always get the full gate in the worktree too. **The full gate
+     runs once, at landing** — `merge-sprint.sh land` runs `gate.sh` itself in the branch's
+     worktree unless a passing unscoped run is already recorded for the branch's exact tree
+     (a batch's one gate run in its integration worktree is that record), and refuses a red
+     one (exit 7, `main` untouched). Loosening `gate.json` is the user's decision
+     (`docs/DECISION_POLICY.md`).
   5. Check off acceptance criteria only when you can point to the file/test/output that
      proves each — and write that proof into the sprint file as the criterion's
      `- Evidence: [read|ran|reproduced|unproven] …` line (sprint-file-guide grammar — the level
@@ -567,8 +577,10 @@ the sprint branch.
 
 - Exit 0 — the branch already contains `main`; go straight to Step 5.
 - Exit 3 — the merge brought in changes from other landed sprints: **re-run
-  `scripts/sprint/gate.sh`** (plus deliverable-relevant tests) in the worktree, then Step 5.
-  The lock is held while the gate runs — that serialization is the point of the merge queue.
+  `scripts/sprint/gate.sh`** (the bare, full gate; plus deliverable-relevant tests) in the
+  worktree, then Step 5. The lock is held while the gate runs — that serialization is the
+  point of the merge queue. (With a scoped gate configured, `land` re-runs it for you if you
+  do not: the merge changed the tree, so no earlier record applies.)
 - Exit 1 with conflicts listed — real conflicts outside the generated docs (the script
   auto-resolves generated-doc conflicts by taking `main`'s side, since their regeneration
   happens on `main`). Resolve in the worktree, commit, re-run `prepare`. Branches following
@@ -592,7 +604,10 @@ the sprint branch.
    to Deviations; using it, like `--allow-incomplete`, is a *reserved* decision
    (`docs/DECISION_POLICY.md`) — ask the user. A `GATE-SENSITIVE:` list in the output
    (the commit gate, CI config or deleted tests changed) needs the user's confirmation
-   before `finish`. Then it merges `--no-ff` into `main`, moves the sprint file
+   before `finish`. **Then, where a scoped gate is configured, the full gate** (see Phase 2
+   step 4): exit 7 = it was red — `main` untouched, lock kept, the sprints whose files the
+   failure names are listed; fix on the branch and re-run `land`, or `abort`. Then it merges
+   `--no-ff` into `main`, moves the sprint file
    `in-progress/ → done/<bucket>/` (its permanent home; nothing else moves), flips
    `status: done` + `end_date`, **stamps the sprint's `S-NNN:` deliverable commits + merge
    SHA under `### Commits`**, and regenerates the generated blocks — including INDEX's
@@ -619,7 +634,10 @@ the sprint branch.
    around a `git mv`), guards against `" 2."` macOS sync-duplicate files, commits
    `sprint: complete S-NNN — [name]` `--no-verify` — the lifecycle files plus every tracked
    edit and every file created since `land` (listed in the commit body), and releases
-   the lock. **`finish` never pushes, in any mode** (`--no-push` is accepted as a no-op) —
+   the lock. It also writes each sprint's phase timings into its done file (one `timings:`
+   frontmatter line, folded from stamps `start.sh`, `gate.sh`, the DONE gate and the landing
+   scripts keep outside git — so parallel branches never conflict over them; a sprint with
+   no stamps is left alone). `node scripts/sprint/timings.mjs report` summarises them. **`finish` never pushes, in any mode** (`--no-push` is accepted as a no-op) —
    the code-bearing push is settled after the lock is released, behind the deploy gate, by
    `push-main.sh --expect <ids>` only. Other ledger-only lifecycle
    commits (start, claim expansions, wave reservations)

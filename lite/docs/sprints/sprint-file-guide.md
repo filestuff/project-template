@@ -70,6 +70,10 @@ A single `---` rule, after Production notes, divides the file.
 - **`outcome:`** is NOT in the template. The orchestrator writes it when a wave or train
   lands the sprint: assigned and final tier, escalations, fix rounds, findings.
   `scripts/sprint/tiers.mjs` reads it to calibrate the rubric. Never set it by hand.
+- **`timings:`** is NOT in the template either: one line of JSON (phase seconds, fix rounds, gate
+  time) that `scripts/sprint/timings.mjs fold` writes when the sprint closes, from stamps kept
+  outside git. `timings.mjs report` reads it. Absent on any sprint older than v1.28.0 — that is
+  never an error. Never set it by hand.
 - **`summary:`** is the sprint's one-sentence row in the Done ledger (≤200 chars,
   double-quoted so a `#` survives). It is written at close, after `### Outcome`, and
   `close-check.mjs` blocks the close without it. `scripts/sprint/ledger.mjs` renders it

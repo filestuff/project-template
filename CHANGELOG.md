@@ -4,6 +4,60 @@ All notable changes to the project-template payload. Downstream repos read these
 entries during `/template-upgrade` — write every bullet for the person running a
 repo that installed this template, not for template maintainers.
 
+## [1.28.0] - 2026-12-15
+
+**Faster sprints, measured: phase timings, and a scoped gate that runs the full gate once, at
+landing.** Both reach every repo (lite, full and orca).
+
+**What changes for you on upgrade: nothing, until you opt in.** `gate.sh --scoped` runs the full
+gate in a repo with no scoped command, and landing does not change for such a repo. Timings start
+appearing on sprints started after the upgrade; older sprints simply have none, and nothing
+treats that as an error.
+
+- **Phase timings: where does a sprint's time go?** Every sprint now records when its phases
+  started and ended, and `node scripts/sprint/timings.mjs report [--json]` totals them over your
+  done sprints: per phase the total, the median and the share of wall time, plus fix rounds and
+  how much of the time was gate runs. Phases are `execute`, `close` (doc-sync and the close stage),
+  `review_fix` (review, verification and the executor's fixes, one stretch per fix round),
+  `review` (the last review pass and any wait for a landing batch) and `land`; a lite sprint has
+  `execute` and the gate runs. They tile the wall time, so the shares add up. Stamps are written
+  by scripts, never by an agent typing a time: `start.sh`, the executor DONE gate (a hook, when it
+  accepts a stage), `gate.sh` (every run, with its kind and duration), `assemble-train.sh` and
+  `merge-sprint.sh`. They are kept in `<git-dir>/sprint-timings/`, outside your tracked files, so
+  parallel sprint branches cannot conflict over them and nothing is staged from a branch; only
+  `merge-sprint.sh finish`, on main under the lock, copies the summary into the done file as one
+  `timings:` frontmatter line. Stamping never fails a lifecycle step. In the lite tier the
+  `/sprint start` and `/sprint done` steps run `timings.mjs stamp` and `fold` (an instruction to
+  the agent, not a script that forces it). `sprint-file-guide.md` documents the field.
+- **Scoped gate: the narrow check while building, the full gate at landing.** `gate.sh
+  --scoped --sprint S-NNN` (executors and the workflows now call it that way) runs the project's
+  narrow command, e.g. only the changed test files, when `scripts/sprint/gate.json` sets one. A
+  new seeded `gate.json` ships blank; `node scripts/sprint/gate-scope.mjs configure --command
+  "pytest {files}" --include "tests/**"` creates or fills it (a repo upgrading from 1.27.0 has no
+  such file, and a missing file means "off"). The full gate is used instead, whatever is
+  configured, for a `critical` or `risk: high` sprint, a deleted file, a sprint whose tier and
+  risk cannot be read, any change to a lockfile, manifest, CI, migration or shared config
+  (the default `alwaysFull` list; replacing or emptying it is yours to decide), `gate.sh`,
+  `gate.json` or `quality.json` themselves, and a change set no `include` glob covers. Docs-only
+  changes say so in one line and pass. In a linked worktree running the reduced worktree gate
+  (link mode) `--scoped` changes nothing.
+- **Landing now enforces the full gate (only where you opted in).** Before this release the full
+  gate before landing was an instruction in the docs; nothing in `merge-sprint.sh land` checked it.
+  With a scoped command configured, `land` requires a passing unscoped gate recorded for the
+  branch's exact tree (a batch's one gate run in the integration worktree records it) and
+  otherwise runs `gate.sh` itself in the branch's worktree, before main is touched. A red gate is
+  exit 7 with `main` untouched and the lock kept; the output names the sprints whose files the
+  failure mentions (`gate-scope.mjs implicate`, also used by the batch recipe in ORCHESTRATION).
+  Recovery is to fix on the branch and re-run `land`, or `abort` and re-assemble the batch without
+  the named sprint. All three landing routes (one sprint, `assemble-train.sh` batches, trains) go
+  through `land`. A broken `gate.json` counts as opted in. A repo with no scoped command is not
+  held to this: its `land` runs exactly as it did.
+- **Editing `gate.json` is guarded like `quality.json`:** a subagent cannot edit it, and setting
+  or widening it is a reserved decision in `DECISION_POLICY.md` (weakening a check).
+- **Bootstrap offers a scoped command** for the detected runner (pytest with the changed test
+  paths, `vitest related --run`, `jest --findRelatedTests`), each flag checked against the tool's
+  current docs, only on your yes. Other runners: it asks you for the command.
+
 ## [1.27.0] - 2026-12-15
 
 **Orca add-on: usage-aware runs, browser evidence, an `orca.yaml` setup script, and a

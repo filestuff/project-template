@@ -50,6 +50,8 @@ Do NOT silently skip unmet dependencies.
 2. `git mv` the file `backlog/ → in-progress/`; set `status: in-progress` and `start_date`.
 3. Update the In Progress / Backlog tables in `docs/sprints/INDEX.md` by hand.
 4. Commit: `sprint: start S-NNN — [name]`.
+5. Start the sprint's clock: `node scripts/sprint/timings.mjs stamp S-NNN start` (silent; it never fails
+   a step — see Phase 3 Step 4 for what the stamps become).
 
 Work happens on the current branch by default; use a feature branch if the user prefers.
 
@@ -175,8 +177,15 @@ Phase 2 solo exactly as written.
   3. **Implement (GREEN), then refactor** — the simplest change that passes (run the decision
      ladder first — reuse > stdlib > platform > installed dep > one line > new code; YAGNI/KISS,
      `docs/ENGINEERING_PRINCIPLES.md`); clean up only once the test is green.
-  4. **Gate before commit** — run `scripts/sprint/gate.sh`; all commands must pass. Fix
-     failures before committing — do NOT commit broken code and defer.
+  4. **Gate before commit** — run `scripts/sprint/gate.sh --scoped --sprint S-NNN`; all
+     commands must pass. Fix failures before committing — do NOT commit broken code and defer.
+     **Scoped gate:** if the project set a scoped command in `scripts/sprint/gate.json`, that
+     runs only what your changed files need while you build (`gate: scoped …` — *not* a full
+     pass, and reported as such); with none set it IS the full gate. A `critical` or
+     `risk: high` sprint, a deleted file, or a change touching a listed always-full path (lockfiles,
+     CI, migrations, shared config) always gets the full gate. The full gate must pass before the
+     sprint closes: run the bare `scripts/sprint/gate.sh` once before Phase 3 Step 4 (lite has no
+     landing script to run it for you — this one is enforced by you, not by a script).
   5. Check off acceptance criteria only when you can point to the file/test/output that
      proves each — and write that proof into the sprint file as the criterion's
      `- Evidence: [read|ran|reproduced|unproven] …` line (sprint-file-guide grammar — the level
@@ -349,7 +358,10 @@ next reviewer acts on.
    annotated `pending` / `awaiting` / `tbd` — every row carries its real outcome from
    Steps 2–3); fix the file and re-run until exit 0. There is no override in lite: if something genuinely cannot
    be recorded, say so under `### Deviations from brief` and in the close summary.
-1. Move the file to its permanent home and flip it:
+1. Record the phase timings: `node scripts/sprint/timings.mjs fold S-NNN` writes one `timings:`
+   line (phase seconds, fix rounds, gate time) into the sprint file from the stamps `start` and
+   `gate.sh` left — it never fails the close, and a sprint with no stamps is left alone. Then
+   move the file to its permanent home and flip it:
    `H=$(node scripts/sprint/paths.mjs done-home S-NNN); mkdir -p "$H"; git mv docs/sprints/in-progress/S-NNN-*.md "$H/"`;
    set `status: done` and `end_date`.
 2. `node scripts/sprint/ledger.mjs` regenerates INDEX.md's Done block and the bucket's

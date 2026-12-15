@@ -215,7 +215,7 @@ for (const c of ["git commit --no-verify -m wip", "git commit -n -m wip", "git -
   check(allowed(bash(c)), `quality-guard must not touch the main session: ${c}`);
 }
 for (const c of ["bash scripts/sprint/install-git-hooks.sh", "bash scripts/sprint/install-git-hooks.sh --check", "node scripts/sprint/quality-check.mjs --staged", "cat scripts/sprint/install-git-hooks.sh", "git -C /wt commit -am 'S-001: handle --uninstall'"]) check(allowed(bash(c, SUB, {}, lite)), `quality-guard should allow a subagent: ${c}`);
-for (const rel of ["scripts/sprint/quality.json", "scripts/sprint/quality/ruff.toml", "nested/scripts/sprint/quality/biome.template.jsonc"]) {
+for (const rel of ["scripts/sprint/quality.json", "scripts/sprint/gate.json", "scripts/sprint/quality/ruff.toml", "nested/scripts/sprint/quality/biome.template.jsonc"]) {
   const d = hook(GUARD, lite, { tool_name: "Write", tool_input: { file_path: join(lite, rel) }, ...SUB });
   check(denied(d) && /QUALITY-GUARD/.test(d.reason), `quality-guard should deny a subagent editing ${rel}`);
   check(allowed(hook(GUARD, lite, { tool_name: "Write", tool_input: { file_path: join(lite, rel) } })), `quality-guard leaves the main session free to edit ${rel}`);
@@ -260,6 +260,22 @@ git(DWT, "commit", "-qam", "S-020: completion log");
 r = done(DONE, { agent_id: "ex4", agent_type: "sprint-executor" });
 check(r.code === 0 && r.stderr === "", `a complete, committed record passes: code ${r.code} ${r.stderr}`);
 check(done({ status: "DONE", worktree: DWT }, { agent_id: "ex5", agent_type: "sprint-executor" }).code === 0, "the sprint id is derived from the worktree name when not given");
+// Phase timings (v1.28.0): an ACCEPTED DONE stamps its stage mark (execute / close / fix), a refused
+// one stamps nothing, and a repo without timings.mjs is unaffected (every check above ran without it).
+const stampsOf = () => { const f = join(dg, ".git/sprint-timings/S-020.jsonl"); return existsSync(f) ? readFileSync(f, "utf8").trim().split("\n").map((l) => JSON.parse(l).mark) : []; };
+check(stampsOf().length === 0, "no stamp without scripts/sprint/timings.mjs");
+copyFileSync(join(REPO, "lite/scripts/sprint/timings.mjs"), join(dg, "scripts/sprint/timings.mjs"));
+copyFileSync(join(REPO, "lite/scripts/sprint/paths.mjs"), join(dg, "scripts/sprint/paths.mjs"));
+for (const f of ["store.mjs", "fold.mjs", "report.mjs"]) write(dg, `scripts/sprint/timings/${f}`, readFileSync(join(REPO, "lite/scripts/sprint/timings", f), "utf8"));
+check(done({ ...DONE, stage: "execute" }, { agent_id: "tm1", agent_type: "sprint-executor" }).code === 0 && done({ ...DONE, stage: "fix" }, { agent_id: "tm2", agent_type: "sprint-executor" }).code === 0, "setup: complete record passes");
+check(JSON.stringify(stampsOf()) === JSON.stringify(["execute", "fix"]), `an accepted DONE must stamp its stage: ${JSON.stringify(stampsOf())}`);
+check(done({ ...DONE, stage: "review" }, { agent_id: "tm3", agent_type: "sprint-executor" }).code === 0 && stampsOf().length === 2, "a DONE with no executor stage stamps nothing");
+const rec0 = readFileSync(REC, "utf8");
+writeFileSync(REC, `${rec0}\nuncommitted\n`);
+check(done({ ...DONE, stage: "close" }, { agent_id: "tm4", agent_type: "sprint-executor" }).code === 2 && stampsOf().length === 2, "a REFUSED DONE must not stamp");
+writeFileSync(REC, rec0);
+rmSync(join(dg, "scripts/sprint/timings.mjs"));
+check(done({ ...DONE, stage: "close" }, { agent_id: "tm5", agent_type: "sprint-executor" }).code === 0, "a missing timings.mjs never refuses a DONE");
 // Stages: the execute-stage DONE comes before the run's doc-sync pass, so the three doc-sync
 // rows may still be open; every later DONE needs them ticked with real outcomes.
 const complete = readFileSync(REC, "utf8");

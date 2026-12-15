@@ -23,6 +23,10 @@
 #       scripts/sprint/paths.mjs; nothing else moves), flip status/end_date, stamp
 #       the `S-NNN:` deliverable commits + merge SHA under `### Commits`, regenerate
 #       (INDEX/ROADMAP blocks + the bucket's LEDGER.md, from each file's `summary:`).
+#       Where the project has set a scoped gate command (scripts/sprint/gate.json), `land` ALSO
+#       requires a passing full (unscoped) gate recorded for the branch's exact tree and runs
+#       scripts/sprint/gate.sh in the branch's worktree itself when there is none — exit 7 on a red
+#       gate, naming the sprints whose files the failure mentions; main is untouched (lock kept).
 #       Exits 4: author the semantic docs on main (docs/DOC_HEALTH.md row + History;
 #       INDEX.md's ONE `_Last updated_` line, overwritten; ROADMAP.md narrative),
 #       then `finish`.
@@ -48,7 +52,8 @@
 # Exit codes: 0 ok · 1 error (lock kept — fix and re-run, or abort) ·
 # 3 gate re-run needed · 4 paused for doc authoring · 5 completion log incomplete
 # (lock kept, main untouched) · 6 branch changed paths outside the roster's claims, or a claim is malformed
-# (lock kept, main untouched) · 75 lock busy
+# (lock kept, main untouched) · 7 the full gate failed at land (lock kept, main untouched) ·
+# 75 lock busy
 #
 # Must run under macOS /bin/bash 3.2: no mapfile/readarray/associative arrays,
 # and empty-array "${arr[@]}" expansion is an unbound-variable error under set -u.
@@ -220,6 +225,15 @@ require_roster() {
     { echo "cannot derive a sprint id from branch '$BRANCH' — pass --sprints S-A,S-B,…" >&2; exit 1; }
 }
 
+# Phase timings (scripts/sprint/timings.mjs): best effort, one mark per roster member.
+stamp_roster() { # stamp_roster <mark>
+  local s
+  [[ -f "$SELF_DIR/timings.mjs" ]] || return 0
+  for s in ${SPRINTS[@]+"${SPRINTS[@]}"}; do
+    node "$SELF_DIR/timings.mjs" stamp "$s" "$1" >/dev/null 2>&1 || true
+  done
+}
+
 LABEL="land-$BRANCH"
 GENERATED=(docs/sprints/INDEX.md docs/sprints/ROADMAP.md docs/DOC_HEALTH.md)
 
@@ -228,6 +242,47 @@ worktree_path() {
   # "worktree " is 9 chars, "branch " is 7.
   git worktree list --porcelain | awk -v b="refs/heads/$BRANCH" '
     /^worktree /{wt=substr($0,10)} /^branch /{if (substr($0,8)==b) print wt}'
+}
+
+# The full gate, once, on exactly what lands — run BEFORE main is touched, so a red gate needs no
+# rollback. A project with no scoped gate command (scripts/sprint/gate.json) is not held to it:
+# its worktrees never run less than the full gate. One that has set it is: unless a passing
+# UNSCOPED gate is recorded for the branch tip's tree (a batch's one gate run in its integration
+# worktree records it), land runs gate.sh itself, in the branch's worktree, lock held.
+gate_verdict() {
+  node "$SELF_DIR/gate-scope.mjs" landing-check --rev "$BRANCH" --root "$ROOT" 2>/dev/null || echo missing
+}
+full_gate_before_land() {
+  local wt log rc
+  [[ -f "$SELF_DIR/gate-scope.mjs" ]] || return 0
+  if [[ $(gate_verdict | tail -1) != missing ]]; then return 0; fi
+  wt=$(worktree_path)
+  if [[ -z $wt ]]; then
+    echo "$BRANCH has no worktree to run the full gate in, and no passing full-gate record (lock kept, $MAIN untouched) — recreate the worktree or run scripts/sprint/gate.sh on the branch, then re-run land" >&2
+    exit 7
+  fi
+  log="$LOCK_DIR/land-gate.log"
+  echo "land: no passing full-gate record for $BRANCH — running scripts/sprint/gate.sh in $wt ($MAIN untouched, lock held)"
+  set +e
+  (cd "$wt" && bash scripts/sprint/gate.sh) 2>&1 | tee "$log"
+  rc=${PIPESTATUS[0]}
+  set -e
+  if [[ $rc -ne 0 ]]; then
+    echo "the full gate FAILED — $BRANCH was not landed (lock kept, $MAIN untouched)." >&2
+    node "$SELF_DIR/gate-scope.mjs" implicate --base "$MAIN" --branch "$BRANCH" --output "$log" --root "$ROOT" >&2 || true
+    echo "fix it on the branch (hand the output above to the sprint's run as its resume), then re-run: merge-sprint.sh land $BRANCH$FINISH_ARGS" >&2
+    echo "— or release the lock: merge-sprint.sh abort $BRANCH (a land-W-* batch: then assemble-train.sh --cleanup $BRANCH --force and re-assemble without the implicated sprint(s))" >&2
+    exit 7
+  fi
+  # gate.sh records its own pass; this covers a copy that predates the record hook. A clean
+  # worktree's tree IS the branch tip's, so the record is truthful — a dirty one is not recorded.
+  if [[ -z $(git -C "$wt" status --porcelain) ]]; then
+    node "$SELF_DIR/gate-scope.mjs" mark --kind full --root "$wt" >/dev/null 2>&1 || true
+  fi
+  if [[ $(gate_verdict | tail -1) == missing ]]; then
+    echo "the gate passed in $wt, but $BRANCH's committed tree is not the tree it ran on (uncommitted or gate-modified files there?) — commit or discard them, then re-run land (lock kept, $MAIN untouched)" >&2
+    exit 7
+  fi
 }
 
 sprint_title() { # $1 = sprint id, $2 = absolute sprint file path
@@ -281,6 +336,8 @@ prepare)
     "$SELF_DIR/lock.sh" acquire "$LABEL" --wait "$WAIT" >/dev/null
   fi
 
+  stamp_roster land
+
   [[ $(git -C "$ROOT" branch --show-current) == "$MAIN" ]] ||
     { echo "primary checkout is not on $MAIN — stop and ask the user (lock kept)" >&2; exit 1; }
   [[ -z $(git -C "$ROOT" status --porcelain --untracked-files=no) ]] ||
@@ -330,13 +387,14 @@ prepare)
     echo "branch already contains $MAIN — proceed to: merge-sprint.sh land $BRANCH"
     exit 0
   fi
-  echo "merged $MAIN into $BRANCH — re-run the commit gate in the worktree, then: merge-sprint.sh land $BRANCH"
+  echo "merged $MAIN into $BRANCH — re-run the commit gate in the worktree, then: merge-sprint.sh land $BRANCH (with a scoped gate configured, land runs the full gate itself when it has no record for this tree)"
   exit 3
   ;;
 
 land)
   "$SELF_DIR/lock.sh" continue "$LABEL" || { echo "run prepare first (it takes the lock)" >&2; exit 75; }
   require_roster
+  stamp_roster land
   git -C "$ROOT" merge-base --is-ancestor "$MAIN" "$BRANCH" ||
     { echo "$BRANCH does not contain $MAIN — run prepare first" >&2; exit 1; }
 
@@ -435,6 +493,8 @@ land)
     printf '%s\n' "$SENSITIVE" | sed 's/^/  /' >&2
   fi
 
+  full_gate_before_land
+
   if [[ ${#SPRINTS[@]} -eq 1 ]]; then
     git -C "$ROOT" merge --no-ff "$BRANCH" -m "sprint: merge ${SPRINTS[0]} — ${TITLES[0]}"
   else
@@ -492,6 +552,12 @@ finish)
     # The Done ledger row is the file's `summary:` — land lints it; say so if it is still empty.
     grep -Eq '^summary: *("|[^n ])' "${files[0]}" ||
       echo "WARNING: ${files[0]#"$ROOT"/} has no summary: — its Done-ledger row reads \"—\"; write one sentence there and re-run regen" >&2
+  done
+
+  # Phase timings: the one tracked write, here on main under the lock — stamps live outside git.
+  for ((i = 0; i < ${#REL_FILES[@]}; i++)); do
+    [[ -f "$SELF_DIR/timings.mjs" ]] || break
+    node "$SELF_DIR/timings.mjs" fold "${SPRINTS[i]}" --file "$ROOT/${REL_FILES[i]}" || true
   done
 
   # A summary: written during the pause must reach the ledger before the commit.

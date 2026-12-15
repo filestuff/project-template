@@ -213,6 +213,9 @@ if [[ ${#MERGED[@]} -eq 0 ]]; then
 fi
 
 DONE=1
+for s in "${MERGED[@]}"; do # phase timings: landing starts when the batch is assembled. Never fatal.
+  node "$SELF_DIR/timings.mjs" stamp "$s" land >/dev/null 2>&1 || true
+done
 CSV=$(IFS=,; echo "${MERGED[*]}")
 echo "branch: $BRANCH"
 echo "worktree: $WT"

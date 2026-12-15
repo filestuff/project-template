@@ -60,6 +60,7 @@
       "scripts/sprint/ci-gates.json",
       "scripts/sprint/worktree-links.json",
       "scripts/sprint/quality.json",
+      "scripts/sprint/gate.json",
       "scripts/orca/config.json",
       "docs/sprints/INDEX.md",
       "docs/sprints/ROADMAP.md",
@@ -77,6 +78,7 @@
     "chmod+x": ["scripts/sprint/*.sh", "scripts/template/*.sh", "scripts/hooks/*.mjs", "scripts/hooks/*.sh", "scripts/orca/*.sh"],
     "writePerProject": [
       "scripts/sprint/quality.json (all tiers — `node scripts/sprint/quality-check.mjs --init --force` over the shipped skeleton: detects Python/ruff, Biome, ESLint and seeds framework base classes)",
+      "scripts/sprint/gate.json (all tiers — SEEDED blank: the scoped gate stays off, `gate.sh --scoped` = the full gate, until the user confirms a command bootstrap suggests for their test runner, written with `node scripts/sprint/gate-scope.mjs configure --command … --include …`)",
       "git pre-commit hook (all tiers — `bash scripts/sprint/install-git-hooks.sh`; a foreign hook or core.hooksPath is reported, never overwritten)",
       "scripts/sprint/claims-tokens.json (full tier — from stack answers)",
       "scripts/sprint/ci-gates.json (full tier — required CI workflows {name,file} + optional deployEnvironment, from stack answers)",
