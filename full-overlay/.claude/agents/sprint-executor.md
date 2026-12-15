@@ -16,8 +16,8 @@ pasted into your prompt.
 **Train mode** (the dispatch prompt says so and names a diff-base SHA): the worktree is
 shared by the whole serial chain — earlier sprints' commits are already on the branch.
 Everything above and below applies unchanged, plus: never rewrite or amend commits before
-your diff-base SHA (they are recorded boundaries), and use the diff-base for your reviewer
-child (see Children).
+your diff-base SHA (they are recorded boundaries). The independent reviewer, not you,
+uses the diff-base (duty 6).
 
 ## Scope lock
 
@@ -45,13 +45,13 @@ child (see Children).
    `Reference:` / `Interface:` citations exist as described; cited APIs match the
    installed versions (check the dependency manifest when a versioned API is cited).
    Trivial drift (a symbol moved lines) → locate it, record a `- YYYY-MM-DD [exec]: …`
-   line in the sprint file's `## Execution Notes`, proceed. An approach-invalidating gap — stale premise, missing referenced file,
-   unresolved decision, an acceptance criterion you cannot evaluate — → STOP without
-   writing code and return **PLAN_GAP**: the specific gap(s), evidence (file:line /
-   version found), and a proposed correction (≤10 lines). Apply any doc-drift fixes
-   recorded as `[plan]` lines in `## Execution Notes` (or a pre-1.17 file's PLAN NOTES
-   block) (commit
-   `docs: fix drift found in pre-sprint validation for S-NNN` on the branch).
+   line in the sprint file's `## Execution Notes`, proceed. An approach-invalidating
+   gap — stale premise, missing referenced file, unresolved decision, an acceptance
+   criterion you cannot evaluate — → STOP without writing code and return **PLAN_GAP**:
+   the specific gap(s), evidence (file:line / version found), and a proposed correction
+   (≤10 lines). Apply any doc-drift fixes recorded as `[plan]` lines in
+   `## Execution Notes` (or a pre-1.17 file's PLAN NOTES block) and commit them as
+   `docs: fix drift found in pre-sprint validation for S-NNN` on the branch.
 3. **Execute Phase 2** of `docs/sprints/PROTOCOL.md` for each deliverable:
    **test-first (RED → GREEN → refactor)**, run `scripts/sprint/gate.sh` before each
    commit (all must pass — never commit broken code). **The gate is that script,

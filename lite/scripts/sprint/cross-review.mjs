@@ -16,7 +16,7 @@
 //
 // Zero external dependencies; Node >= 18 built-ins only.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -298,10 +298,28 @@ Rules:
 ${outputGuidance}`;
 }
 
+// Workflows pass the sprint file as `<worktree>/docs/sprints/in-progress/S-NNN-*.md` — a glob
+// inside quotes, which no shell expands. Resolve it here; when it does not match exactly one
+// file, keep the literal value so the reviewer still sees what it was given.
+function resolveSprintFile(value) {
+  if (!value?.includes("*")) return value;
+  const slash = value.lastIndexOf("/");
+  const dir = slash >= 0 ? value.slice(0, slash) : ".";
+  if (dir.includes("*")) return value;
+  const escapeRe = (part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(`^${value.slice(slash + 1).split("*").map(escapeRe).join(".*")}$`);
+  try {
+    const hits = readdirSync(dir).filter((name) => re.test(name));
+    return hits.length === 1 ? `${dir}/${hits[0]}` : value;
+  } catch {
+    return value;
+  }
+}
+
 function buildCodeReviewPrompt(flags, lens, repoRoot) {
   const wt = flags.worktree || repoRoot;
   const diffSpec = flags["diff-spec"] || `git -C "${wt}" diff main...HEAD`;
-  const sprintFile = flags["sprint-file"] || "";
+  const sprintFile = resolveSprintFile(flags["sprint-file"] || "");
   const focus = flags.focus || CODE_LENS_FOCUS[lens] || CODE_LENS_FOCUS.review;
 
   const outsideVoice = flags["outside-voice"]
@@ -324,7 +342,7 @@ ${sprintLine}- Repo root: ${repoRoot}
 - Focus: ${focus}
 ${outsideVoice}
 Rules:
-1. Before reading the diff, if \`${repoRoot}/scripts/sprint/learnings.mjs\` exists, run \`node "${repoRoot}/scripts/sprint/learnings.mjs" --root "${repoRoot}" --class review,test --limit 20\` and check the diff against those past misses first.
+1. Before reading the diff, if \`${repoRoot}/scripts/sprint/learnings.mjs\` exists, run \`node scripts/sprint/learnings.mjs --root "${repoRoot}" --class review,test --limit 20\` from the repo root and check the diff against those past misses first.
 2. Read \`${repoRoot}/docs/sprints/review-calibration.md\`, \`${repoRoot}/docs/sprints/testing-anti-patterns.md\`, and \`${repoRoot}/docs/ENGINEERING_PRINCIPLES.md\` when calibrating severity, tests, or quality findings.
 3. Distrust author claims and commit messages. Verify every claim against the diff and surrounding code. A test loosened, skipped, or deleted to make the diff pass is Critical.
 4. Evidence gate: every Critical/Important finding MUST quote the verbatim motivating line(s) at \`file:line\`. If you cannot quote it, do not emit it as Critical/Important.
@@ -526,6 +544,9 @@ function main() {
     writeFileSync(schemaFilePath, JSON.stringify(schema));
   }
 
+  const cleanup = () => {
+    if (tmpDir) rmSync(tmpDir, { recursive: true, force: true });
+  };
   const attempts = [];
   try {
     for (const t of transports) {
@@ -568,6 +589,7 @@ function main() {
           `[cross-review] role=${role} host=${host} provider=${provider} transport=${t.transport} model=${t.model} effort=${t.effort}\n`,
         );
         process.stdout.write(`${JSON.stringify(parsed.data)}\n`);
+        cleanup(); // process.exit skips `finally`
         process.exit(0);
       }
 
@@ -575,10 +597,11 @@ function main() {
         `[cross-review] role=${role} host=${host} provider=${provider} transport=${t.transport} model=${t.model} effort=${t.effort}\n`,
       );
       process.stdout.write(`<!-- reviewed-by: ${t.model} (${provider} via ${t.transport}) -->\n${parsed.text.trim()}\n`);
+      cleanup();
       process.exit(0);
     }
   } finally {
-    if (tmpDir) rmSync(tmpDir, { recursive: true, force: true });
+    cleanup();
   }
 
   fail(1, `cross-provider review failed (${host} -> ${provider})`, { role, host, provider, attempts });
