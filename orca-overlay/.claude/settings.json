@@ -1,0 +1,78 @@
+{
+  "$comment": "Checked-in team defaults. Machine-specific paths and any tokens stay in .claude/settings.local.json (gitignored). Keep this file secret-free. If the default branch is not 'main', add env.SPRINT_MAIN_BRANCH (the full-tier sprint scripts read it). The hooks block runs scripts/hooks/guard.mjs before Bash/edit/StructuredOutput calls (main-branch protection in both tiers; file-claim, lifecycle and completion guards in the full tier) and scripts/hooks/agent-log.mjs on subagent start/stop; the orca tier adds scripts/hooks/orca-sync.mjs after Bash calls (it only acts after a sprint lifecycle script, and only when scripts/orca/config.json names a Linear team). /template-upgrade owns every hook group whose handlers all run scripts under scripts/hooks/ — add your own hooks as separate groups and they are preserved. Unattended runs need auto mode set in USER settings (~/.claude/settings.json): a defaultMode of auto or bypassPermissions in this file is ignored by Claude Code.",
+  "permissions": {
+    "allow": [
+      "Bash({{PACKAGE_MANAGER}} run *)",
+      "Bash({{PACKAGE_MANAGER}} test *)",
+      "Bash({{PACKAGE_MANAGER}} lint *)",
+      "Bash(scripts/sprint/*)",
+      "Bash(node scripts/sprint/*)",
+      "Bash(node scripts/orca/*)",
+      "Bash(git status*)",
+      "Bash(git diff*)",
+      "Bash(git log*)",
+      "Bash(git show*)",
+      "Workflow(design-review)",
+      "Workflow(sprint-flow)",
+      "Workflow(plan-flow)",
+      "Skill(sprint)",
+      "Skill(proposal)",
+      "Skill(plan)",
+      "Skill(adr)",
+      "Skill(review)",
+      "Skill(explain-changes)",
+      "Skill(code-simplifier)",
+      "Skill(debug)",
+      "Skill(template-upgrade)"
+    ],
+    "deny": []
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "^Bash$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR\"/scripts/hooks/orca-sync.mjs",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "^(Bash|Edit|Write|NotebookEdit|MultiEdit|StructuredOutput)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR\"/scripts/hooks/guard.mjs",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR\"/scripts/hooks/agent-log.mjs",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR\"/scripts/hooks/agent-log.mjs",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

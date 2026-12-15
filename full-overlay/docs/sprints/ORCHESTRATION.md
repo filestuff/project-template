@@ -460,7 +460,7 @@ at land; `tiers.mjs` calibrates the rubric on it). Act on the status; record one
 | Status | Meaning | You |
 |---|---|---|
 | `READY_TO_LAND` | executed, reviewed, findings fixed or refuted | land it — Step 5 |
-| `PARKED` | a decision that is the user's (`question.class: reserved`), an unresolved review finding, a review that did not complete, or an escalation past the top of the ladder | put `question` to the user (AskUserQuestion, with its stake and options), then re-launch the sprint's run with `resume: "<the answer>"` |
+| `PARKED` | a decision that is the user's (`question.class: reserved`), an unresolved review finding, a review that did not complete, or an escalation past the top of the ladder | put `question` to the user (AskUserQuestion, with its stake and options) — when `scripts/orca/escalate.mjs` exists, run it first (`--sprint S-NNN --class <question.class> --question … --options …`) so the question reaches the user outside this session, then ask as before — then re-launch the sprint's run with `resume: "<the answer>"` |
 | `NEEDS_CLAIM` | the sprint needs a file outside its `touches:` | `claims.mjs add S-NNN <path> --no-push` under the lock, then re-launch with `resume: "claim granted for <path> — mirror the touches: addition in your branch copy and proceed"`. Exit 2 from `claims.mjs add` = another sprint holds it: a real conflict — re-launch with `resume` telling the executor to do without the file, or sequence the sprints (re-cutting a seam is the user's call) |
 | `PLAN_GAP` | the brief is wrong | Failure handling → PLAN_GAP, then re-launch |
 | `DIED` | the executor died twice | read `git -C <worktree> log`; re-launch once, or surface it |
@@ -986,7 +986,9 @@ in train-progress.md.
    `claims.mjs add S-i <path> --no-push` under the lock (S-i is in `in-progress/`, so the
    precondition holds) and re-launch with `resume`; `PARKED` with a `reserved` question is
    hard stop (4); `PARKED` on review findings that survived two fix rounds is a hard stop
-   too — a train never lands over an open Critical.
+   too — a train never lands over an open Critical. At either hard stop, when
+   `scripts/orca/escalate.mjs` exists, run it before stopping so the question reaches the
+   user outside this session.
 5. **On `READY_TO_LAND`:** evidence check via `close-check.mjs --json` on the worktree's
    in-progress file (structured output only, never the diff; `ok:false` → re-launch with
    the failure list as `resume`); record the boundary SHA (`git -C <wt> rev-parse HEAD`) +

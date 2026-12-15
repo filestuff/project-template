@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# migrations/v1.19.0.sh on scratch repos (lite and full): flat done/ + done/archive/ files
+# migrations/v1.19.0.sh on scratch repos (lite, full and orca — orca is full plus the add-on): flat done/ + done/archive/ files
 # move into done/<bucket>/, summaries are seeded from the hand-written INDEX Done rows (or
 # ### Outcome), references are rewritten, the Done table becomes the generated block, the
 # stacked header moves to INDEX-HISTORY.md, the checks come out clean, and a re-run
@@ -16,11 +16,11 @@ sprint() { # sprint <dir> <id> <slug> [outcome-prose]
     "$2" "$2" "$3" "$(( 10#${2#S-} % 9 + 1 ))" "$2" "$3" "${4:-Shipped it. More detail.}" >"$f"
 }
 
-setup() { # setup <tier>
+setup() { # setup <tier>   (orca installs the full scripts)
   R="$T/$1"
   mkdir -p "$R/scripts/sprint" "$R/docs/sprints/"{backlog,in-progress,done/archive,rejected} "$R/docs/proposals"
   cp "$REPO_DIR"/lite/scripts/sprint/{paths,ledger}.mjs "$R/scripts/sprint/"
-  if [[ $1 == full ]]; then
+  if [[ $1 != lite ]]; then
     cp "$REPO_DIR"/full-overlay/scripts/sprint/*.mjs "$REPO_DIR/full-overlay/scripts/sprint/claims-tokens.json" "$R/scripts/sprint/"
     cp "$REPO_DIR/full-overlay/docs/sprints/ROADMAP.md" "$R/docs/sprints/"
     perl -0pi -e 's/^(_Last updated: [^\n]*\n)/$1\n_Previously: roadmap narrative that piled up._\n/m' "$R/docs/sprints/ROADMAP.md"
@@ -87,7 +87,7 @@ migrate() {
 }
 
 ran=0
-for TIER in lite full; do
+for TIER in lite full orca; do
   setup "$TIER"
   migrate
   D="$R/docs/sprints/done"
@@ -110,7 +110,7 @@ for TIER in lite full; do
   grep -q '^_Previously' "$I" && fail "$TIER: _Previously lines left in INDEX"
   [[ $(grep -c '^_Previously' "$R/docs/sprints/INDEX-HISTORY.md") -eq 2 ]] || fail "$TIER: header history not moved"
   grep -q 'Project-specific section — must survive.' "$I" || fail "$TIER: project-specific section lost"
-  if [[ $TIER == full ]]; then
+  if [[ $TIER != lite ]]; then
     grep -q '^_Previously' "$R/docs/sprints/ROADMAP.md" && fail "full: _Previously left in ROADMAP"
     grep -qF '_Previously: roadmap narrative that piled up._' "$R/docs/sprints/ROADMAP-HISTORY.md" || fail "full: ROADMAP header history not moved verbatim"
   fi
@@ -120,7 +120,7 @@ for TIER in lite full; do
   grep -q '\[S-001\](S-001-first.md)' "$D/0000-0099/LEDGER.md" || fail "$TIER: bucket LEDGER.md missing its row"
   git -C "$R" diff --cached --name-only | grep -q 'done/0000-0099/LEDGER.md' || fail "$TIER: LEDGER.md not staged"
 
-  if [[ $TIER == full ]]; then
+  if [[ $TIER != lite ]]; then
     (cd "$R" && SPRINT_ROOT="$R" node scripts/sprint/regen.mjs --check) || fail "full: regen --check not clean after migration"
   else
     node "$R/scripts/sprint/ledger.mjs" --root "$R" --check || fail "lite: ledger --check not clean after migration"
@@ -135,5 +135,5 @@ for TIER in lite full; do
   echo "ok $TIER"
   ran=$((ran + 1))
 done
-[[ $ran -eq 2 ]] || fail "only $ran of 2 tiers ran"
+[[ $ran -eq 3 ]] || fail "only $ran of 3 tiers ran"
 echo "PASS test-migration-v1.19.0"

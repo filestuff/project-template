@@ -19,7 +19,7 @@ Each migration runs with these variables set:
 |---|---|
 | `TEMPLATE_OLD_VERSION` | version being upgraded from (e.g. `1.0.0`) |
 | `TEMPLATE_NEW_VERSION` | version being upgraded to |
-| `TEMPLATE_TIER` | `lite` or `full` (from the downstream manifest) |
+| `TEMPLATE_TIER` | `lite`, `full` or `orca` (from the downstream manifest; `orca` is full plus the Orca add-on, so a full-tier migration must treat it as full) |
 | `TEMPLATE_DIR` | absolute path to the extracted NEW template tree |
 | `REPO_ROOT` | absolute path to the downstream repo root (== cwd) |
 | `JOURNAL_FILE` | `<git-dir>/template-update/migrations/vX.Y.Z.journal` |
@@ -46,7 +46,7 @@ Every migration must check `TEMPLATE_TIER` and no-op cleanly (exit 0) when it
 doesn't apply:
 
 ```bash
-[ "$TEMPLATE_TIER" = "full" ] || exit 0   # full-only migration
+case "$TEMPLATE_TIER" in full | orca) ;; *) exit 0 ;; esac   # full-only migration (orca = full + add-on)
 ```
 
 ## What belongs in a migration

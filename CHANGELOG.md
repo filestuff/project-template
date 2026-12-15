@@ -4,6 +4,60 @@ All notable changes to the project-template payload. Downstream repos read these
 entries during `/template-upgrade` — write every bullet for the person running a
 repo that installed this template, not for template maintainers.
 
+## [1.24.0] - 2026-12-15
+
+**An optional Orca + Linear layer: mirror the board to Linear, get questions pushed to you,
+run waves on a schedule.** A repo that does not opt in changes in no way you can observe —
+two conditional sentences in `ORCHESTRATION.md` and a few bytes of bootstrap and migration
+plumbing are the whole footprint on lite and full installs.
+
+Changes:
+
+- **New `orca` tier** (`/bootstrap-project`, or `/bootstrap-project --upgrade` on a full
+  repo; needs the `orca` CLI on PATH). It is the full tier plus `orca-overlay/`, so a repo
+  on it upgrades with `/template-upgrade` like any other. Nothing about the sprint workflow
+  changes: sprint files, directory-as-status, the main lock, claims and lints stay as they
+  are, and nothing is ever written back into a sprint file.
+- **`scripts/orca/linear-sync.mjs`** — a one-way mirror of *open* work into Linear.
+  `sync` creates one issue per sprint in `backlog/` and `in-progress/` and one parent issue
+  per unfinished proposal, titled `[<project>] S-NNN: <name>` (`P-NNN` for proposals) —
+  that title is the only link, so a repo's issues are found by lookup, never by an id
+  stored in git. State follows the directory; a sprint that lands or is rejected has its
+  issue moved to Done / Canceled and is not touched again. `sync --dry-run` prints every
+  write without making one. `count` warns when the workspace's non-archived issues pass a
+  threshold (default 200 of the free plan's 250) and says closed issues must be
+  auto-archived in Linear. `status` shows config, reachability and the mapping.
+  Duplicate issues are the failure it is built against: it checks the bulk list, then a
+  search by exact title prefix, then the issue its cache remembers, before it creates
+  anything. A write Linear cannot confirm is retried once only when Linear hands back a
+  write id, otherwise read back first.
+- **`scripts/orca/escalate.mjs`** — when a sprint needs a human (`PARKED`, a reserved
+  decision, an unresolved finding), posts one Linear comment with the question and options,
+  adds the `needs-you` label if it exists, assigns the issue to you, and marks the Orca
+  workspace unread. The same question is never posted twice; `--resolve` clears it. The
+  orchestration protocol now says to run it first, when it exists.
+- **`scripts/orca/ready-check.mjs`** — the precheck for a scheduled Orca automation: exit 0
+  only when a certified, unblocked backlog sprint exists, nothing is in `in-progress/`, the
+  primary checkout is clean and on main, and the sprint-main lock is free. Anything else
+  skips the run at zero cost. `docs/sprints/ORCA.md` has the one-paste setup, including the
+  unattended-wave prompt (it escalates every reserved question and never pushes code).
+- **`scripts/hooks/orca-sync.mjs`** — a `PostToolUse` hook (Claude Code and Antigravity)
+  that, after `start.sh`, `unstart.sh`, `merge-sprint.sh`, `reserve-wave.sh` or
+  `push-main.sh`, starts a background sync and returns at once. It does nothing until
+  `scripts/orca/config.json` names a Linear team, and its automatic runs never create the
+  first issues — that first sync is yours, by hand.
+- **Everything is best-effort.** No `orca` on PATH, Linear not connected, or a failed call
+  prints one line to stderr and exits 0, so the sprint workflow never waits on or fails
+  because of this layer (`--strict` is for diagnostics). Text read back from Linear is
+  treated as data and never acted on.
+- **Plumbing for the new tier.** Migrations and `migrations/README.md` now accept
+  `TEMPLATE_TIER=orca` as full-plus; the `/template-upgrade` skills add an orca validation
+  line; `bootstrap` offers the tier, installs it, and upgrades full → orca. The orca overlay
+  carries its own copies of `.claude/settings.json` and `.agents/hooks.json` (yours are
+  merged, never overwritten) — a template test keeps them equal to lite's plus the one hook.
+- **Seeded file.** `scripts/orca/config.json` is copied once and never auto-merged; edit it
+  freely (team key, state names, threshold). It is only present on the orca tier.
+
 ## [1.23.0] - 2026-12-15
 
 **Cross-provider reviews are budgeted and survive a quota limit.** Your Gemini (or Claude)

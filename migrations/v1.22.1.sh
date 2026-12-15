@@ -12,7 +12,7 @@
 set -euo pipefail
 
 case "${TEMPLATE_TIER:-}" in
-lite | full) ;;
+lite | full | orca) ;;
 *) echo "v1.22.1: unknown TEMPLATE_TIER '${TEMPLATE_TIER:-}' — nothing to do"; exit 0 ;;
 esac
 cd "${REPO_ROOT:-$(git rev-parse --show-toplevel)}"

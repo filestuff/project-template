@@ -21,14 +21,14 @@ have_ultracite=$(node -e 'console.log(JSON.parse(require("fs").readFileSync("nod
 [ "$have_ultracite" = "$(pin ultracite)" ] || fail "ultracite $have_ultracite installed, package.json pins $(pin ultracite). Run \`npm ci\`."
 
 # 1. The shipped tree is clean.
-out=$("$BIOME" check --diagnostic-level=error --max-diagnostics=50 lite full-overlay 2>&1) || {
+out=$("$BIOME" check --diagnostic-level=error --max-diagnostics=50 lite full-overlay orca-overlay 2>&1) || {
   echo "$out" >&2
   fail "Biome errors in shipped scripts (see above). Fix them; do not widen biome.jsonc's excludes."
 }
 
 # 2. Coverage: Biome must have checked every shipped .js/.mjs/.cjs/.json, apart from the
 #    documented .claude/workflows exclusion. This stops a config edit from narrowing the check unnoticed.
-want=$(git ls-files -- lite full-overlay | grep -E '\.(m?js|cjs|jsonc?)$' | grep -vc '/\.claude/workflows/' || true)
+want=$(git ls-files -- lite full-overlay orca-overlay | grep -E '\.(m?js|cjs|jsonc?)$' | grep -vc '/\.claude/workflows/' || true)
 got=$(echo "$out" | sed -nE 's/^Checked ([0-9]+) files?.*/\1/p')
 [ "$got" = "$want" ] || fail "Biome checked ${got:-?} files but ${want} shipped .js/.mjs/.cjs/.json files are tracked. Is biome.jsonc's files.includes too narrow?"
 

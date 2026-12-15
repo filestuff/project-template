@@ -15,7 +15,7 @@
 set -euo pipefail
 
 case "${TEMPLATE_TIER:-}" in
-lite | full) ;;
+lite | full | orca) ;;
 *) echo "v1.19.0: unknown TEMPLATE_TIER '${TEMPLATE_TIER:-}' — nothing to do"; exit 0 ;;
 esac
 cd "${REPO_ROOT:-$(git rev-parse --show-toplevel)}"
@@ -38,7 +38,7 @@ script() {
 }
 
 regen() {
-  if [ "$TEMPLATE_TIER" = full ] && [ -f scripts/sprint/regen.mjs ]; then
+  if [ "$TEMPLATE_TIER" != lite ] && [ -f scripts/sprint/regen.mjs ]; then
     node scripts/sprint/regen.mjs
     node scripts/sprint/check-ledger-links.mjs || true # fix mode; leftovers are reported, not fatal
   else
