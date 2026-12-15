@@ -4,7 +4,7 @@
 // automatic claude -> agy-claude fallback with xhigh -> high clamping, fail-closed errors,
 // and CROSS_REVIEW=off opt-out.
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -202,6 +202,31 @@ const mockFail = makeMockBin("mock-fail", `process.stderr.write("auth expired\\n
 {
   const r = run(["--role", "reviewer", "--host", "claude", "--dry-run"], { CROSS_REVIEW: "off" });
   check(r.status === 4, `CROSS_REVIEW=off must exit 4, got ${r.status}`);
+}
+
+// Sprint-file glob is resolved, the learnings command matches the Claude allowlist, and a
+// successful --json run leaves no temp dir behind (v1.22.2)
+{
+  const wt = join(tmp, "wt-glob");
+  mkdirSync(join(wt, "docs/sprints/in-progress"), { recursive: true });
+  writeFileSync(join(wt, "docs/sprints/in-progress/S-033-calibration.md"), "x");
+  const childTmp = join(tmp, "child-tmp");
+  mkdirSync(childTmp);
+  const echoPrompt = makeMockBin(
+    "agy-echo-prompt",
+    'const prompt = process.argv[process.argv.indexOf("-p") + 1];\nconsole.log(JSON.stringify({ status: "SUCCESS", structured_output: { findings: [], summary: prompt } }));',
+  );
+  const base = ["--role", "reviewer", "--host", "claude", "--tier", "standard", "--worktree", wt, "--repo-root", FULL_ROUTING_DIR, "--json"];
+  let r = run([...base, "--sprint-file", join(wt, "docs/sprints/in-progress/S-033-*.md")], { CROSS_REVIEW_AGY_BIN: echoPrompt, TMPDIR: childTmp });
+  check(r.status === 0, `glob run exited ${r.status}: ${r.stderr}`);
+  const prompt = JSON.parse(r.stdout).summary;
+  check(prompt.includes(join(wt, "docs/sprints/in-progress/S-033-calibration.md")), "a unique --sprint-file glob resolves to the real file");
+  check(!prompt.includes("S-033-*.md"), "the literal glob never reaches the reviewer when it resolves");
+  check(prompt.includes("node scripts/sprint/learnings.mjs --root"), "learnings command is the relative form the Claude allowlist permits");
+  eq(readdirSync(childTmp), [], "a successful --json run removes its schema temp dir");
+
+  r = run([...base, "--sprint-file", join(wt, "docs/sprints/in-progress/S-999-*.md")], { CROSS_REVIEW_AGY_BIN: echoPrompt, TMPDIR: childTmp });
+  check(JSON.parse(r.stdout).summary.includes("S-999-*.md"), "an unmatched glob is passed through unchanged");
 }
 
 if (failed) {

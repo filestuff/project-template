@@ -4,6 +4,28 @@ All notable changes to the project-template payload. Downstream repos read these
 entries during `/template-upgrade` — write every bullet for the person running a
 repo that installed this template, not for template maintainers.
 
+## [1.22.2] - 2026-12-15
+
+**Cross-provider review fixes, and a stale line in the Claude sprint-executor.**
+
+Changes:
+
+- **The reviewer now gets the real sprint-file path.** `/sprint` workflows (Claude Code and
+  Antigravity) passed `…/in-progress/S-NNN-*.md` to the reviewer inside quotes, so no shell
+  expanded it and the reviewer was told to read a file literally named `S-NNN-*.md`. It could
+  not check the diff against the sprint's acceptance criteria. `cross-review.mjs` now resolves
+  the pattern itself when it matches exactly one file.
+- **No more leaked temp folders.** Every successful `cross-review.mjs --json` run left a
+  `cross-review-*` folder in your temp directory. They are now removed on exit. Existing ones
+  are safe to delete.
+- **The "past misses" check works when Claude does the reviewing.** On a review run from
+  Antigravity, the reviewer was told to run `learnings.mjs` by absolute path, which the
+  read-only Claude allowlist refused. The prompt now uses the relative form the allowlist
+  permits.
+- **`sprint-executor` (Claude): removed the leftover "reviewer child" line.** Train mode told
+  the executor to "use the diff-base for your reviewer child" while duty 6 and Children say
+  never to spawn a reviewer. Also tidied the duty 2 wording. No behaviour change.
+
 ## [1.22.1] - 2026-12-15
 
 **`/template-upgrade` fixes: a run lock, and the new version renders itself.**
