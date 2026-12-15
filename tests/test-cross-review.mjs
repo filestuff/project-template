@@ -3,12 +3,16 @@
 // roles/tiers/lenses/hosts, JSON & text envelope parsing via mock agy/claude binaries,
 // automatic claude -> agy-claude fallback with xhigh -> high clamping, fail-closed errors,
 // CROSS_REVIEW=off opt-out, and (v1.23) the cross-provider budget plus quota handling:
-// retry -> step-down -> host fallback, never a fallback on critical / risk high (exit 5).
+// retry -> step-down -> host fallback, never a fallback on critical / risk high (exit 5), and
+// (v1.27.0) the orca tier's usage pre-flight: an exhausted cross provider is skipped for the host
+// provider (reason quota-preempt) only where a fallback is allowed; every other case is unchanged.
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { makeRepo, usageLimits } from "./orca-fixture.mjs";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..");
 const RUNNER = join(REPO, "lite/scripts/sprint/cross-review.mjs");
@@ -489,6 +493,170 @@ const code = (extra) => ["--role", "reviewer", "--host", "claude", "--lens", "re
   run(code(["--tier", "standard"]), { CROSS_REVIEW_AGY_BIN: agy.bin, CROSS_REVIEW_QUOTA_WAIT: "1" });
   const dt = Date.now() - t0;
   check(dt >= 900 && dt < 15000, `CROSS_REVIEW_QUOTA_WAIT=1 waits about a second before the retry (took ${dt}ms)`);
+}
+
+// ---------------------------------------------------------------- 4. usage pre-flight (v1.27.0, orca tier)
+// A repo that has scripts/orca/usage.mjs is asked, once, whether the CROSS provider is exhausted.
+// The stub below stands in for it (STUB_USAGE picks its answer; it logs how it was called); the last
+// block runs the real usage.mjs against the fake `orca`.
+const routingJson = JSON.parse(readFileSync(join(FULL_ROUTING_DIR, "scripts/sprint/routing.json"), "utf8"));
+let addOnSeq = 0;
+function addOnRepo({ routing = routingJson, stub = true } = {}) {
+  const dir = join(tmp, `addon-${++addOnSeq}`);
+  mkdirSync(join(dir, "scripts/sprint"), { recursive: true });
+  writeFileSync(join(dir, "scripts/sprint/routing.json"), JSON.stringify(routing));
+  const log = join(dir, "usage-calls.log");
+  writeFileSync(log, "");
+  if (stub) {
+    mkdirSync(join(dir, "scripts/orca"), { recursive: true });
+    writeFileSync(
+      join(dir, "scripts/orca/usage.mjs"),
+      `import { appendFileSync } from "node:fs";
+appendFileSync(${JSON.stringify(log)}, process.argv.slice(2).join(" ") + "\\n");
+const mode = process.env.STUB_USAGE ?? "ok";
+const provider = process.argv[process.argv.indexOf("--provider") + 1];
+if (mode === "crash") { process.stderr.write("boom\\n"); process.exit(1); }
+if (mode === "garbage") { process.stdout.write("this is not json"); process.exit(0); }
+if (mode === "wrong-shape") { process.stdout.write(JSON.stringify({ providers: { [provider]: { verdict: "nonsense" } } })); process.exit(0); }
+process.stdout.write(JSON.stringify({ providers: { [provider]: { verdict: mode, binding: mode === "exhausted" ? { window: "weekly", usedPercent: 99 } : null } } }));
+`,
+    );
+  }
+  return { dir, usageCalls: () => readFileSync(log, "utf8").split("\n").filter(Boolean) };
+}
+const withUsage = (verdict, args, repo, env = {}) => run([...args, "--repo-root", repo.dir], { STUB_USAGE: verdict, ...NOWAIT, ...env });
+const review = (extra = []) => ["--role", "reviewer", "--host", "claude", "--lens", "review", "--worktree", "/tmp/wt", "--json", ...extra];
+
+// exhausted + a fallback allowed: the doomed cross-provider call is never made
+{
+  const repo = addOnRepo();
+  const agy = scriptedBin("agy-pre1", []);
+  const claude = scriptedBin("claude-pre1", []);
+  const r = withUsage("exhausted", review(["--tier", "standard"]), repo, { CROSS_REVIEW_AGY_BIN: agy.bin, CROSS_REVIEW_CLAUDE_BIN: claude.bin });
+  check(r.status === 0, `preempt: exits 0 (${r.stderr})`);
+  eq(JSON.parse(r.stdout).reviewed_by, { provider: "claude", model: "opus", via: "claude", reason: "quota-preempt" }, "preempt: the host provider reviews, recorded as quota-preempt");
+  eq([agy.calls().length, claude.calls().length], [0, 1], "preempt: the cross provider (agy) is never called, the host once");
+  eq(repo.usageCalls(), ["--provider gemini --json"], "preempt: usage.mjs is asked once, for the CROSS provider");
+  check(/reason=quota-preempt/.test(r.stderr), "preempt: the stderr line names the reason");
+  const t = withUsage("exhausted", review(["--tier", "standard"]).filter((a) => a !== "--json"), repo, { CROSS_REVIEW_AGY_BIN: agy.bin, CROSS_REVIEW_CLAUDE_BIN: scriptedBin("claude-pre1t", []).bin });
+  check(/^<!-- reviewed-by: opus \(claude via claude; quota-preempt\) -->/.test(t.stdout), `preempt: the text header names it: ${t.stdout.slice(0, 90)}`);
+}
+
+// not exhausted, or unreadable: exactly today's behaviour (cross-provider, no reason)
+for (const verdict of ["ok", "low", "unknown", "crash", "garbage", "wrong-shape"]) {
+  const repo = addOnRepo();
+  const agy = scriptedBin(`agy-pre-${verdict}`, []);
+  const claude = scriptedBin(`claude-pre-${verdict}`, []);
+  const r = withUsage(verdict, review(["--tier", "standard"]), repo, { CROSS_REVIEW_AGY_BIN: agy.bin, CROSS_REVIEW_CLAUDE_BIN: claude.bin });
+  eq([r.status, JSON.parse(r.stdout).reviewed_by, agy.calls().length, claude.calls().length], [0, { provider: "gemini", model: "gemini-4-neon-high", via: "agy" }, 1, 0], `${verdict}: unchanged — cross-provider, no reason, host untouched`);
+  eq(repo.usageCalls().length, 1, `${verdict}: still asked exactly once`);
+}
+
+// no fallback allowed: the cross-provider call is still attempted — critical, risk high, --no-host-fallback
+for (const [label, extra] of [["tier critical", ["--tier", "critical"]], ["--risk high", ["--tier", "standard", "--risk", "high"]], ["--no-host-fallback", ["--tier", "standard", "--no-host-fallback"]]]) {
+  const repo = addOnRepo();
+  const agy = scriptedBin(`agy-pre-nf-${extra.length}-${label.length}`, []);
+  const claude = scriptedBin(`claude-pre-nf-${extra.length}-${label.length}`, []);
+  const r = withUsage("exhausted", review(extra), repo, { CROSS_REVIEW_AGY_BIN: agy.bin, CROSS_REVIEW_CLAUDE_BIN: claude.bin });
+  eq([r.status, JSON.parse(r.stdout).reviewed_by, agy.calls().length, claude.calls().length, repo.usageCalls().length], [0, { provider: "gemini", model: JSON.parse(r.stdout).reviewed_by.model, via: "agy" }, 1, 0, 0], `${label}: no preempt even when exhausted — the cross call is attempted, usage.mjs is not even asked`);
+  // …and a real quota failure there still exits 5 (the v1.23.0 contract)
+  const q = withUsage("exhausted", review(extra), repo, { CROSS_REVIEW_AGY_BIN: scriptedBin(`agy-pre-q-${extra.length}-${label.length}`, ["quota", "quota", "quota", "quota"]).bin, CROSS_REVIEW_CLAUDE_BIN: claude.bin });
+  eq([q.status, claude.calls().length], [5, 0], `${label}: a quota failure still exits 5 and never falls back`);
+}
+// the dry-run says why it was skipped
+{
+  const repo = addOnRepo();
+  const p = JSON.parse(withUsage("exhausted", review(["--tier", "critical", "--dry-run"]), repo).stdout);
+  eq([p.route, p.routeReason, p.preflight.ran, /tier critical/.test(p.preflight.skipped)], ["cross", null, false, true], "dry-run (critical): the pre-flight is reported as skipped, and why");
+}
+
+// route already host (a budgeted lens): nothing to preempt, usage.mjs is not asked
+{
+  const repo = addOnRepo();
+  const claude = scriptedBin("claude-pre-host", []);
+  const r = withUsage("exhausted", review(["--tier", "standard", "--lens", "security"]), repo, { CROSS_REVIEW_CLAUDE_BIN: claude.bin });
+  eq([r.status, JSON.parse(r.stdout).reviewed_by.reason, repo.usageCalls().length], [0, "budget", 0], "a budgeted host lens keeps its reason `budget`; usage.mjs is not asked");
+  const p = JSON.parse(withUsage("exhausted", review(["--tier", "standard", "--lens", "security", "--dry-run"]), repo).stdout);
+  eq([p.route, p.routeReason, p.preflight], ["host", "budget", { ran: false, skipped: "route is already host" }], "dry-run (host route): reported as skipped");
+}
+
+// the switch: cross_review.quota.preflight=false
+{
+  const off = JSON.parse(JSON.stringify(routingJson));
+  off.cross_review.quota.preflight = false;
+  const repo = addOnRepo({ routing: off });
+  const agy = scriptedBin("agy-pre-off", []);
+  const r = withUsage("exhausted", review(["--tier", "standard"]), repo, { CROSS_REVIEW_AGY_BIN: agy.bin });
+  eq([r.status, JSON.parse(r.stdout).reviewed_by.reason, agy.calls().length, repo.usageCalls().length], [0, undefined, 1, 0], "preflight:false — cross-provider as ever, usage.mjs never asked");
+  eq(JSON.parse(withUsage("exhausted", review(["--tier", "standard", "--dry-run"]), repo).stdout).preflight, { ran: false, skipped: "cross_review.quota.preflight=false" }, "dry-run reports the switch");
+  // a routing.json from before v1.27.0 has no `preflight` key: the pre-flight is on
+  const old = JSON.parse(JSON.stringify(routingJson));
+  delete old.cross_review.quota.preflight;
+  const oldRepo = addOnRepo({ routing: old });
+  check(JSON.parse(withUsage("exhausted", review(["--tier", "standard", "--dry-run"]), oldRepo).stdout).route === "host", "a routing.json without the key defaults to preflight on");
+}
+
+// dry-run shows the pre-flight result and the plan it leads to
+{
+  const repo = addOnRepo();
+  const p = JSON.parse(withUsage("exhausted", review(["--tier", "standard", "--dry-run"]), repo).stdout);
+  eq([p.route, p.routeReason, p.provider, p.crossProvider, p.preflight.verdict, p.transports[0].transport], ["host", "quota-preempt", "claude", "gemini", "exhausted", "claude"], "dry-run (exhausted): plans the host call, reason quota-preempt, shows the verdict");
+  check(p.hostFallback.allowed === true, "dry-run: hostFallback.allowed is unchanged");
+  const ok = JSON.parse(withUsage("ok", review(["--tier", "standard", "--dry-run"]), repo).stdout);
+  eq([ok.route, ok.routeReason, ok.preflight.verdict, ok.transports[0].transport], ["cross", null, "ok", "agy"], "dry-run (ok): the cross plan, with the verdict shown");
+}
+
+// a repo WITHOUT the add-on: no usage.mjs → no `preflight` key at all, the plan is what it always was
+{
+  const none = addOnRepo({ stub: false });
+  const p = JSON.parse(run([...review(["--tier", "standard", "--dry-run"]), "--repo-root", none.dir]).stdout);
+  eq([p.route, p.routeReason, "preflight" in p], ["cross", null, false], "no usage.mjs: no pre-flight, no `preflight` key in the plan");
+  const full = JSON.parse(run([...review(["--tier", "standard", "--dry-run"]), "--repo-root", FULL_ROUTING_DIR]).stdout);
+  check(!("preflight" in full) && full.route === "cross", "the shipped full-overlay (no add-on) plans exactly as before");
+  const agy = scriptedBin("agy-pre-none", []);
+  const claude = scriptedBin("claude-pre-none", []);
+  const r = run([...review(["--tier", "standard"]), "--repo-root", none.dir], { CROSS_REVIEW_AGY_BIN: agy.bin, CROSS_REVIEW_CLAUDE_BIN: claude.bin, STUB_USAGE: "exhausted", ...NOWAIT });
+  eq([r.status, agy.calls().length, claude.calls().length, JSON.parse(r.stdout).reviewed_by.reason], [0, 1, 0, undefined], "no usage.mjs: runs cross-provider whatever the environment says");
+}
+
+// a preempted review that is itself quota-limited fails closed (exit 5): no cross attempt behind its back
+{
+  const repo = addOnRepo();
+  const agy = scriptedBin("agy-pre-hq", []);
+  const claude = scriptedBin("claude-pre-hq", ["quota", "quota", "quota", "quota", "quota", "quota"]);
+  const r = withUsage("exhausted", review(["--tier", "standard"]), repo, { CROSS_REVIEW_AGY_BIN: agy.bin, CROSS_REVIEW_CLAUDE_BIN: claude.bin });
+  eq([r.status, agy.calls().length], [5, 0], "preempted + the host is quota-limited too: exit 5, the cross provider is not tried");
+  check(JSON.parse(r.stderr).route === "host", "…and the structured error says the route was host");
+}
+
+// Gemini host: the cross provider is Claude; usage is asked for claude, and the host (agy) reviews
+{
+  const repo = addOnRepo();
+  const agy = scriptedBin("agy-pre-gh", []);
+  const claude = scriptedBin("claude-pre-gh", []);
+  const r = withUsage("exhausted", ["--role", "reviewer", "--host", "gemini", "--lens", "review", "--worktree", "/tmp/wt", "--json", "--tier", "standard"], repo, { CROSS_REVIEW_AGY_BIN: agy.bin, CROSS_REVIEW_CLAUDE_BIN: claude.bin });
+  eq([r.status, JSON.parse(r.stdout).reviewed_by.provider, JSON.parse(r.stdout).reviewed_by.reason, repo.usageCalls(), claude.calls().length], [0, "gemini", "quota-preempt", ["--provider claude --json"], 0], "host=gemini: usage asked for claude; exhausted → the Gemini host reviews, quota-preempt");
+}
+
+// end to end with the REAL usage.mjs and the fake `orca` (tests/fake-orca.mjs)
+{
+  const o = makeRepo();
+  o.write("scripts/sprint/routing.json", JSON.stringify(routingJson));
+  copyFileSync(join(REPO, "lite/scripts/sprint/paths.mjs"), join(o.root, "scripts/sprint/paths.mjs"));
+  const env = (limits) => {
+    o.setState({ account: limits });
+    return { ...o.env(), CROSS_REVIEW: "", ...NOWAIT };
+  };
+  const agy = scriptedBin("agy-pre-e2e", []);
+  const claude = scriptedBin("claude-pre-e2e", []);
+  let r = run(review(["--tier", "standard", "--repo-root", o.root]), { ...env(usageLimits({ gemini: { session: 20, weekly: 97 } })), CROSS_REVIEW_AGY_BIN: agy.bin, CROSS_REVIEW_CLAUDE_BIN: claude.bin });
+  eq([r.status, JSON.parse(r.stdout).reviewed_by.reason, agy.calls().length, claude.calls().length], [0, "quota-preempt", 0, 1], "end to end: Gemini's antigravity weekly at 97% → the review runs on Claude, quota-preempt");
+  r = run(review(["--tier", "standard", "--repo-root", o.root]), { ...env(usageLimits({ gemini: { session: 20, weekly: 60 } })), CROSS_REVIEW_AGY_BIN: agy.bin, CROSS_REVIEW_CLAUDE_BIN: claude.bin });
+  eq([r.status, JSON.parse(r.stdout).reviewed_by.reason, agy.calls().length], [0, undefined, 1], "end to end: Gemini with headroom → cross-provider as ever");
+  r = run(review(["--tier", "standard", "--repo-root", o.root]), { ...env({ $fail: "runtime_unavailable" }), CROSS_REVIEW_AGY_BIN: agy.bin, CROSS_REVIEW_CLAUDE_BIN: claude.bin });
+  eq([r.status, JSON.parse(r.stdout).reviewed_by.reason], [0, undefined], "end to end: `orca account list` failing → unknown → cross-provider as ever");
+  r = run(review(["--tier", "standard", "--repo-root", o.root]), { ...env(usageLimits({ gemini: { session: 99, weekly: 99, ageMinutes: 120 } })), CROSS_REVIEW_AGY_BIN: agy.bin, CROSS_REVIEW_CLAUDE_BIN: claude.bin });
+  eq(JSON.parse(r.stdout).reviewed_by.reason, undefined, "end to end: a stale 99% reading is unknown, not exhausted");
 }
 
 if (failed) {

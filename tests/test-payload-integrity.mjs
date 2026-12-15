@@ -233,6 +233,41 @@ for (const l of modes) {
   // The shipped default config leaves the mirror off and names no team.
   const cfg = json("orca-overlay/scripts/orca/config.json");
   check(cfg.linear?.team === "" && cfg.linear?.project === "{{PROJECT_NAME}}", "orca-overlay config.json: linear.team must ship blank and linear.project must be {{PROJECT_NAME}}");
+  // v1.27.0: orca.yaml is a SEEDED file (a repo may already have one — never overwritten) whose setup
+  // command comes from the package manager; the usage thresholds ship in config.json's `usage`.
+  check((config.fileClasses?.seeded ?? []).includes("orca.yaml") && config.placeholders["{{PACKAGE_MANAGER}}"].files.includes("orca.yaml"), "template.config.json: orca.yaml must be seeded and listed under {{PACKAGE_MANAGER}}");
+  const yaml = readFileSync(join(REPO, "orca-overlay/orca.yaml"), "utf8");
+  check(/^scripts:\n {2}setup: bash scripts\/orca\/worktree-setup\.sh \{\{PACKAGE_MANAGER\}\} install$/m.test(yaml), "orca-overlay/orca.yaml: scripts.setup must run worktree-setup.sh with {{PACKAGE_MANAGER}} install");
+  check(cfg.usage && typeof cfg.usage.lowPercent === "number" && typeof cfg.usage.exhaustedPercent === "number" && typeof cfg.usage.maxAgeMinutes === "number" && cfg.usage.skipWhenLow === false, "orca-overlay config.json: the `usage` section (low/exhausted %, maxAgeMinutes, skipWhenLow:false) must ship");
+  // Setup instructions: register.mjs wherever a repo becomes an orca-tier repo — the bootstrap
+  // (fresh install and full → orca) and the operator guide — with the remaining first-run steps.
+  const boot = readFileSync(join(REPO, "bootstrap/SKILL.md"), "utf8");
+  const fresh = boot.slice(boot.indexOf("## Step 11:"), boot.indexOf("## Upgrade (lite → full)"));
+  const upgrade = boot.slice(boot.indexOf("## Upgrade (full → orca)"), boot.indexOf("## Adopt"));
+  for (const [label, part] of [["Step 11 (fresh orca install)", fresh], ["Upgrade (full → orca)", upgrade]]) {
+    check(part.includes("node scripts/orca/register.mjs") && /linear\.team/.test(part) && /sync --dry-run/.test(part) && /usage\.mjs/.test(part) && /disabled/.test(part), `bootstrap/SKILL.md ${label}: must run register.mjs and list the first-run steps (linear.team, sync --dry-run, usage.mjs, automation created disabled)`);
+  }
+  check(/^7\. \*\*Register the repo with Orca/m.test(upgrade), "bootstrap/SKILL.md Upgrade (full → orca): registration is an explicit numbered step");
+  const guide = readFileSync(join(REPO, "orca-overlay/docs/sprints/ORCA.md"), "utf8");
+  check(guide.includes("node scripts/orca/register.mjs") && !/^orca repo add /m.test(guide) && /primary branch/.test(guide) && /Browser evidence/.test(guide), "ORCA.md: setup uses register.mjs (no hand-written `orca repo add`), notes orca.yaml is read from the primary branch, and has the browser-evidence recipe");
+}
+
+// 5b. browser evidence (v1.27.0) reaches every tier and both harnesses: the brief mark, the executor
+// duty, the auditor check — in the shared docs, in neutral terms (no tool is hard-wired).
+{
+  const read = (rel) => readFileSync(join(REPO, rel), "utf8");
+  for (const t of ["lite", "full-overlay"]) check(/Browser-visible/.test(read(`${t}/docs/sprints/PROTOCOL.md`)) && /sprint-file-guide §Browser evidence/.test(read(`${t}/docs/sprints/PROTOCOL.md`)), `${t}/docs/sprints/PROTOCOL.md: must point the evidence step at the Browser-visible rule`);
+  const guide = read("lite/docs/sprints/sprint-file-guide.md");
+  check(/### Browser evidence/.test(guide) && /Browser-visible:/.test(guide) && /docs\/sprints\/evidence\//.test(guide) && /never a `\[reproduced\]` it did not perform/.test(guide), "sprint-file-guide.md: §Browser evidence must define the mark, the artifact location and the honesty rule");
+  check(/browser tool this project or the user's own instructions name \(none named: the harness's default\)/.test(guide.replace(/\s+/g, " ")), "sprint-file-guide.md: the browser tool is the project's/user's named one, else the harness default");
+  check(!/orca (tab|snapshot|screenshot|goto)/.test(guide), "the shared guide names no Orca browser command (the recipe lives in ORCA.md only)");
+  for (const [rel, re] of [["full-overlay/.claude/agents/sprint-planner.md", /Browser-visible/], ["full-overlay/.agents/agents/sprint-planner.md", /Browser-visible/], ["full-overlay/.claude/agents/sprint-executor.md", /Browser-visible[\s\S]*\[reproduced\][\s\S]*never a `\[reproduced\]` you did not perform/], ["full-overlay/.agents/agents/sprint-executor.md", /Browser-visible[\s\S]*\[reproduced\][\s\S]*never a `\[reproduced\]` you did not perform/], ["lite/.claude/agents/brief-auditor.md", /Browser-visible/], ["lite/.agents/agents/brief-auditor.md", /Browser-visible/]]) {
+    check(re.test(read(rel)), `${rel}: must carry the Browser-visible duty`);
+    check(!/orca (tab|snapshot|screenshot|goto)/.test(read(rel)), `${rel}: must not hard-wire Orca's browser`);
+  }
+  // the one new reason, everywhere reasons are enumerated
+  for (const rel of ["lite/scripts/sprint/cross-review.mjs", "lite/.claude/workflows/design-review.js", "full-overlay/.claude/workflows/sprint-flow.js", "full-overlay/docs/sprints/ORCHESTRATION.md", "full-overlay/scripts/sprint/routing.json"]) check(/quota-preempt/.test(read(rel)), `${rel}: must list the quota-preempt reason`);
+  check(JSON.parse(read("full-overlay/scripts/sprint/routing.json")).cross_review.quota.preflight === true, "routing.json: cross_review.quota.preflight must default to true");
 }
 
 // 6. skills: every lite skill is allowed in settings.json, has an Antigravity twin, and its

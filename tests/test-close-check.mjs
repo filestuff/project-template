@@ -289,6 +289,70 @@ ${evs.map((e, i) => `       - [x] \`check ${i + 1}\` → ok\n${e.map((l) => `   
   check("legacy file: unchanged (exit 0, legacy-log warning)", r.code === 0 && /WARNING legacy-log/.test(r.out), r.out);
 }
 
+// 16. browser evidence (1.27.0) — a WARNING only: exit codes unchanged, old-shape output byte-identical
+{
+  const MARK = "- Browser-visible: /settings — the Save button is new\n";
+  const mark = (v, line = MARK) => v.replace("## Verification\n\n", `## Verification\n\n${line}`);
+  const shot = "docs/sprints/evidence/S-001/settings.png";
+  const withEv = (v, ev) => v.replace("- Evidence: `npm run e2e` → 1 passed", ev);
+  const warn = (out) => out.split("\n").filter((l) => /^WARNING browser-evidence/.test(l));
+  const base = FM + deliverables();
+
+  // Byte-identical for every old-shape file. These literals are what the pre-1.27.0 script printed
+  // for these exact fixtures (captured from that script, not from this one).
+  const expectText = "SUMMARY S-001 automated=1/1 descoped=0 manual=1/1 checklist=6/6 sections=ok\n";
+  r = run("be-old.md", base + log());
+  check("old shape (no Verification): output byte-identical to before", r.code === 0 && r.out === expectText, JSON.stringify(r.out));
+  r = run("be-old-verif.md", base + verification() + log());
+  check("old shape with a Verification section: output byte-identical to before", r.code === 0 && r.out === "SUMMARY S-001 automated=2/2 descoped=0 manual=2/2 checklist=6/6 sections=ok\n", JSON.stringify(r.out));
+  r = run("be-old-json.md", base + verification() + log(), "--json");
+  j = JSON.parse(r.out);
+  check("old shape --json: exactly the pre-1.27.0 keys, no warnings", JSON.stringify(Object.keys(j)) === JSON.stringify(["sprint", "status", "ok", "legacy", "awaiting_doc_sync", "failures", "warnings", "counts", "summary", "evidence_levels", "evidence_levels_by_region", "unproven", "failing_first", "review", "deviations", "deferred", "learnings"]) && j.warnings.length === 0, r.out);
+
+  // marked, no browser evidence → one warning, nothing else changes
+  r = run("be-marked-none.md", base + mark(verification()) + log());
+  check("marked + no [reproduced] evidence: one browser-evidence WARNING, exit 0", r.code === 0 && warn(r.out).length === 1 && /L\d+: the brief marks this sprint Browser-visible/.test(r.out) && /\[unproven\]/.test(r.out), r.out);
+  check("…and the rest of the output is untouched (SUMMARY line is the same)", r.out.includes("SUMMARY S-001 automated=2/2 descoped=0 manual=2/2 checklist=6/6 sections=ok"), r.out);
+  r = run("be-marked-json.md", base + mark(verification()) + log(), "--json");
+  j = JSON.parse(r.out);
+  check("marked --json: the warning is in `warnings`, ok stays true, no new keys", j.ok === true && j.warnings.length === 1 && /^browser-evidence L/.test(j.warnings[0]) && Object.keys(j).length === 17, r.out);
+
+  // the exit code is unchanged by the warning — a failing record still exits 5, a passing one 0
+  r = run("be-marked-fail.md", FM + deliverables({ evidence: false }) + mark(verification()) + log());
+  check("marked + a real failure: exit 5 as before (the warning does not change it)", r.code === 5 && /FAIL criterion-unevidenced/.test(r.out) && warn(r.out).length === 1, r.out);
+
+  // evidence that satisfies it
+  r = run("be-ok.md", base + mark(withEv(verification(), `- Evidence: [reproduced] drove /settings in the browser → ${shot}`)) + log());
+  check("[reproduced] citing a file under docs/sprints/evidence/: no warning", r.code === 0 && warn(r.out).length === 0, r.out);
+  r = run("be-ok-deliv.md", FM + deliverables().replace("- Evidence: `npm test` → Tests 3 passed (3)", `- Evidence: [reproduced] page drove, text saved → ${shot}`) + mark(verification()) + log());
+  check("…also when the evidence is on a deliverable criterion", r.code === 0 && warn(r.out).length === 0, r.out);
+
+  // evidence that does not
+  r = run("be-ran.md", base + mark(withEv(verification(), `- Evidence: [ran] \`npm run e2e\` → passed; see ${shot}`)) + log());
+  check("[ran] citing the path does not satisfy it", warn(r.out).length === 1, r.out);
+  r = run("be-nopath.md", base + mark(withEv(verification(), "- Evidence: [reproduced] looked at the page")) + log());
+  check("[reproduced] without a docs/sprints/evidence/ path does not satisfy it", warn(r.out).length === 1, r.out);
+  r = run("be-otherpath.md", base + mark(withEv(verification(), "- Evidence: [reproduced] looked at the page → docs/screenshots/a.png")) + log());
+  check("[reproduced] citing a file elsewhere does not satisfy it", warn(r.out).length === 1, r.out);
+  r = run("be-unproven.md", base + mark(withEv(verification(), "- Evidence: [unproven] no runnable app in the worktree")) + log());
+  check("[unproven] with a reason is honest but still draws the warning (it never fails)", r.code === 0 && warn(r.out).length === 1 && /UNPROVEN/.test(r.out), r.out);
+
+  // what counts as "not marked"
+  for (const [label, line] of [["none", "- Browser-visible: none\n"], ["no — api only", "- Browser-visible: no — API only\n"], ["n/a", "- Browser-visible: n/a\n"], ["empty", "- Browser-visible:\n"], ["placeholder", "- Browser-visible: <page or route — what changes>\n"], ["commented out", "<!-- - Browser-visible: /settings -->\n"]]) {
+    r = run("be-unmarked.md", base + mark(verification(), line) + log());
+    check(`not marked (${label}): no warning`, r.code === 0 && warn(r.out).length === 0, r.out);
+  }
+  // the mark only counts inside ## Verification
+  r = run("be-elsewhere.md", base.replace("### Out of Scope", "- Browser-visible: /x — outside Verification\n\n### Out of Scope") + verification() + log());
+  check("a Browser-visible line outside ## Verification is ignored", warn(r.out).length === 0, r.out);
+  // case-insensitive, with or without the bullet
+  r = run("be-case.md", base + mark(verification(), "  browser-visible: /settings\n") + log());
+  check("the mark is matched case-insensitively", warn(r.out).length === 1, r.out);
+  // a legacy log is never warned (no grammar to hold it to)
+  r = run("be-legacy.md", FM + deliverables({ evidence: false }) + mark(verification({ evidence: false })) + "\n## Completion Log\n\n- [ ] Implementation complete\n");
+  check("legacy file: no browser-evidence warning", warn(r.out).length === 0, r.out);
+}
+
 // 10. usage
 r = run("nofm.md", "# no frontmatter\n");
 check("no frontmatter exits 1", r.code === 1);

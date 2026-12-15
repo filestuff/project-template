@@ -4,6 +4,78 @@ All notable changes to the project-template payload. Downstream repos read these
 entries during `/template-upgrade` — write every bullet for the person running a
 repo that installed this template, not for template maintainers.
 
+## [1.27.0] - 2026-12-15
+
+**Orca add-on: usage-aware runs, browser evidence, an `orca.yaml` setup script, and a
+one-command repo registration.** Two parts reach every repo (the browser-evidence brief line
+and one conditional hook in the review runner); the rest installs only with the orca tier.
+
+For every repo (lite, full and orca):
+
+- **Browser evidence for user-visible changes.** A sprint whose deliverables change something
+  a user sees in a browser now says so with one line in its `## Verification` section:
+  `- Browser-visible: <page or route — what changes>` (no frontmatter field; absent means no).
+  The planner adds it, the brief-auditor flags a missing one when the deliverables plainly
+  touch UI, and the executor must back the affected criteria with `[reproduced]` evidence it
+  actually produced: start the app from the worktree, drive the page with the browser tool
+  your project or your own instructions name (none named: the harness's default), and save a
+  screenshot and/or the observed text under `docs/sprints/evidence/S-NNN/`, cited on the
+  Evidence line. If it cannot (no runnable app, no browser tool) it writes `[unproven]` with
+  the reason, never a `[reproduced]` it did not perform. `close-check.mjs` only WARNS
+  (`browser-evidence`) when a brief carries the line and no `[reproduced]` Evidence line cites a
+  file under `docs/sprints/evidence/`; exit codes are unchanged and a record without the line
+  prints exactly what it did before. See `sprint-file-guide.md` §Browser evidence. Existing
+  briefs are unaffected.
+- **A new `reviewed_by.reason`: `quota-preempt`.** `cross-review.mjs` can now skip a
+  cross-provider review it knows would fail on quota and run it on the host provider instead
+  (see the orca items below). It only ever does so when `scripts/orca/usage.mjs` exists, so
+  without the orca tier nothing changes; the reason is added to the enumerations in
+  `ORCHESTRATION.md`, `routing.json` and the workflow result schemas, and
+  `cross_review.quota.preflight` (default `true`; an existing `routing.json` without the key
+  behaves as `true`) switches it off.
+
+Orca tier only (nothing here is installed on lite or full):
+
+- **Usage-aware runs.** `scripts/orca/usage.mjs [--provider claude|gemini] [--json]` reads
+  Orca's own provider usage (`orca account list`) and prints each provider's session and
+  weekly percentage used, when each window resets, how fresh the reading is, and a verdict:
+  `ok`, `low` (a window at 80% or more), `exhausted` (95% or more) or `unknown` (no fresh
+  readable data; never blocks anything). Gemini is read from Orca's `antigravity` entry, since
+  Gemini is reached through the `agy` CLI. Thresholds and the freshness limit live in a new
+  `usage` section of `scripts/orca/config.json`; a config written before this release gets the
+  same defaults from the code. `ready-check.mjs` now skips a scheduled wave when Claude is
+  `exhausted` (and when it is `low`, only if you set `usage.skipWhenLow: true`; default
+  `false`), with one line naming the provider, the window and its reset time. Gemini cannot
+  block a wave; both readings appear in `ready-check.mjs --json`.
+- **Reviews skip an exhausted provider.** When the other provider is `exhausted` and a host
+  fallback is allowed for that call, the review runs on the host provider directly and records
+  `quota-preempt`. A `critical` sprint, `--risk high`, `--no-host-fallback` and a lens already
+  routed to the host behave exactly as before. `--dry-run` shows the pre-flight result.
+- **`orca.yaml`.** A new seeded `orca.yaml` carries the `scripts.setup` line Orca's doctor asks
+  for. It runs `scripts/orca/worktree-setup.sh`, which does what the workflow does for its own
+  sprint worktrees: `worktree-link.sh setup` (env files; in link mode, the shared dependency
+  links), then your package manager's install in install mode only. Seeded means it is copied
+  once and never overwritten or auto-merged: a repo that already has an `orca.yaml` keeps it
+  and is shown the line to add. Orca reads `orca.yaml` from the primary branch.
+- **`scripts/orca/register.mjs`.** One idempotent command registers the repo with Orca (from
+  any worktree it resolves the primary checkout) and turns on "show external worktrees" so the
+  workflow's own sprint worktrees appear in Orca's sidebar. `--check` and `--dry-run` write
+  nothing. The bootstrap now runs it as an explicit step for a fresh orca install and for the
+  full → orca upgrade, then lists the remaining first-run steps (fill `linear.team`,
+  `linear-sync.mjs sync --dry-run` then the first real sync, `usage.mjs`, create the
+  scheduled automation disabled). `docs/sprints/ORCA.md` replaces its hand-written
+  `orca repo add` line with it, and gains sections on usage, `orca.yaml`, and the recipe for
+  browser evidence in Orca's built-in browser (dev server in a worktree terminal, `orca ports`,
+  snapshot or screenshot saved under `docs/sprints/evidence/`, cleanup, and the worktree and
+  link-mode caveats).
+
+Upgrading: no migration. An existing orca-tier install receives the new managed files
+(`usage.mjs`, `register.mjs`, `worktree-setup.sh`) and the edited ones through the normal
+upgrade plan. The seeded files, `scripts/orca/config.json` and `orca.yaml`, are never
+touched by `/template-upgrade`; for an existing orca install add the `usage` section to
+`config.json` only if you want to change a default, and add `orca.yaml` by hand if you want
+the setup script (copy it from the template).
+
 ## [1.26.0] - 2026-12-15
 
 **Shape limits, enforced at commit.** A git pre-commit hook now refuses a commit that adds

@@ -41,6 +41,9 @@ export const DEFAULTS = {
     issueWarnThreshold: 200,
   },
   notify: { orcaUnread: true, linearComment: true },
+  // Provider usage (usage.mjs, ready-check.mjs). Percentages are "used", 0-100, for EITHER window
+  // (session or weekly). A reading older than maxAgeMinutes is "unknown", not a verdict.
+  usage: { lowPercent: 80, exhaustedPercent: 95, maxAgeMinutes: 30, skipWhenLow: false },
 };
 
 // The primary checkout (the lifecycle ledger), from any worktree. SPRINT_ROOT overrides it.
@@ -60,6 +63,23 @@ export function readJson(path, fallback = null) {
   }
 }
 
+// The `usage` section merged over its defaults. A repo's seeded config.json predates this
+// section (seeded files are never auto-merged), so every field falls back to DEFAULTS.usage, and
+// a nonsense value (non-number, negative, low above exhausted) falls back too.
+function usageConfig(raw) {
+  const d = DEFAULTS.usage;
+  const u = raw && typeof raw === "object" ? raw : {};
+  const num = (v, fallback, { min = 0, max = Number.POSITIVE_INFINITY } = {}) =>
+    typeof v === "number" && Number.isFinite(v) && v >= min && v <= max ? v : fallback;
+  let lowPercent = num(u.lowPercent, d.lowPercent, { max: 100 });
+  let exhaustedPercent = num(u.exhaustedPercent, d.exhaustedPercent, { max: 100 });
+  if (lowPercent > exhaustedPercent) {
+    lowPercent = d.lowPercent;
+    exhaustedPercent = d.exhaustedPercent;
+  }
+  return { lowPercent, exhaustedPercent, maxAgeMinutes: num(u.maxAgeMinutes, d.maxAgeMinutes, { min: 1 }), skipWhenLow: u.skipWhenLow === true };
+}
+
 // scripts/orca/config.json merged over DEFAULTS. `enabled` = a Linear team is configured.
 export function loadConfig(root) {
   const path = join(root, "scripts/orca/config.json");
@@ -67,6 +87,7 @@ export function loadConfig(root) {
   const cfg = {
     linear: { ...DEFAULTS.linear, ...(raw?.linear ?? {}) },
     notify: { ...DEFAULTS.notify, ...(raw?.notify ?? {}) },
+    usage: usageConfig(raw?.usage),
   };
   cfg.linear.states = { ...DEFAULTS.linear.states, ...(raw?.linear?.states ?? {}) };
   cfg.linear.team = String(cfg.linear.team ?? "").trim();
@@ -329,4 +350,147 @@ export function describeFailure(r) {
   if (r.code === "runtime_unavailable") return "the Orca app is not running — skipping";
   if (r.unconfirmed) return `Linear write unconfirmed (${r.code}) — stopped; check the issue before re-running`;
   return `orca failed: ${r.code}${r.message ? ` — ${r.message}` : ""}`;
+}
+
+// ---------------------------------------------------------------- provider usage
+
+// Orca tracks provider usage: `orca account list --json` → result.rateLimits.<key>, each
+//   { provider, status: "ok"|"unavailable"|"error", error, updatedAt (epoch ms),
+//     session: {usedPercent, windowMinutes, resetsAt (epoch ms), resetDescription} | null,
+//     weekly:  {…same…} | null }
+// Gemini is reached through the Antigravity `agy` CLI, so its budget is the `antigravity` entry
+// (whose `buckets` split "Gemini Models" from "Claude and GPT models"); a separate `gemini`
+// entry exists but reports status "unavailable" on hosts that only use agy. The first usable
+// entry in `keys` wins.
+export const USAGE_PROVIDERS = { claude: { keys: ["claude"] }, gemini: { keys: ["antigravity", "gemini"] } };
+
+// Epoch seconds or milliseconds → ms, or null.
+const toMs = (t) => {
+  if (typeof t !== "number" || !Number.isFinite(t) || t <= 0) return null;
+  return t < 1e11 ? t * 1000 : t;
+};
+
+// One window → { usedPercent, windowMinutes, resetsAtMs } | null (missing, null or malformed).
+function usageWindow(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  if (typeof raw.usedPercent !== "number" || !Number.isFinite(raw.usedPercent) || raw.usedPercent < 0) return null;
+  const wm = typeof raw.windowMinutes === "number" && Number.isFinite(raw.windowMinutes) ? raw.windowMinutes : null;
+  return { usedPercent: raw.usedPercent, windowMinutes: wm, resetsAtMs: toMs(raw.resetsAt) };
+}
+
+// Antigravity reports Gemini and non-Gemini models in separate buckets. When "gemini…" buckets
+// are present they are the Gemini budget: the shortest window is the session, the longest the
+// weekly. Otherwise the entry's own session/weekly stand.
+function entryWindows(provider, entry) {
+  if (provider === "gemini" && Array.isArray(entry.buckets)) {
+    const own = entry.buckets
+      .filter((b) => /^gemini/i.test(String(b?.id ?? b?.name ?? "")))
+      .map((b) => usageWindow(b))
+      .filter((w) => w && w.windowMinutes !== null)
+      .sort((a, b) => a.windowMinutes - b.windowMinutes);
+    if (own.length) {
+      const short = own[0];
+      const long = own[own.length - 1];
+      return { session: short, weekly: long === short ? null : long };
+    }
+  }
+  return { session: usageWindow(entry.session), weekly: usageWindow(entry.weekly) };
+}
+
+const minutesAgo = (ms, now) => Math.max(0, Math.round((now - ms) / 60_000));
+
+// A verdict for one provider from `rateLimits`. Never throws; anything unreadable is "unknown"
+// and `reason` says why. A window whose reset time has passed is ignored: its percentage
+// describes the window before it rolled over.
+//   → { provider, verdict: ok|low|exhausted|unknown, source, reason?, updatedAt, ageMinutes,
+//       session, weekly, binding }   (session/weekly/binding: { usedPercent, windowMinutes,
+//       resetsAt (ISO|null), expired? } | null; binding = the window that decided low/exhausted)
+export function usageVerdict(provider, rateLimits, thresholds, now = Date.now()) {
+  const unknown = (reason, extra = {}) => ({ provider, verdict: "unknown", source: null, reason, updatedAt: null, ageMinutes: null, session: null, weekly: null, binding: null, ...extra });
+  try {
+    const keys = USAGE_PROVIDERS[provider]?.keys;
+    if (!keys) return unknown(`no usage mapping for provider "${provider}"`);
+    if (!rateLimits || typeof rateLimits !== "object") return unknown("orca reported no rateLimits");
+    const why = [];
+    for (const key of keys) {
+      const entry = rateLimits[key];
+      if (!entry || typeof entry !== "object") {
+        why.push(`${key}: no entry`);
+        continue;
+      }
+      if (entry.status !== undefined && entry.status !== "ok") {
+        why.push(`${key}: status ${safe(entry.status, 40)}`);
+        continue;
+      }
+      if (entry.error) {
+        why.push(`${key}: error ${safe(entry.error, 80)}`);
+        continue;
+      }
+      const updated = toMs(entry.updatedAt);
+      if (updated === null) {
+        why.push(`${key}: no updatedAt`);
+        continue;
+      }
+      const age = minutesAgo(updated, now);
+      if (age > thresholds.maxAgeMinutes) {
+        why.push(`${key}: stale (updated ${age}m ago, limit ${thresholds.maxAgeMinutes}m)`);
+        continue;
+      }
+      const raw = entryWindows(provider, entry);
+      const shape = (w) => (w ? { usedPercent: w.usedPercent, windowMinutes: w.windowMinutes, resetsAt: w.resetsAtMs ? new Date(w.resetsAtMs).toISOString() : null, ...(w.resetsAtMs && w.resetsAtMs <= now ? { expired: true } : {}) } : null);
+      const live = (w) => (w && !(w.resetsAtMs && w.resetsAtMs <= now) ? w : null);
+      const windows = [["session", raw.session], ["weekly", raw.weekly]].filter(([, w]) => live(w));
+      const base = { provider, source: key, updatedAt: new Date(updated).toISOString(), ageMinutes: age, session: shape(raw.session), weekly: shape(raw.weekly) };
+      if (windows.length === 0) {
+        why.push(`${key}: no usable window`);
+        continue;
+      }
+      const hit = (floor) => windows.filter(([, w]) => w.usedPercent >= floor);
+      const exhausted = hit(thresholds.exhaustedPercent);
+      const low = hit(thresholds.lowPercent);
+      // The binding window: for exhausted, the one that resets last (the run cannot resume before it);
+      // for low, the fullest one.
+      const pick = (rows, byReset) => rows.slice().sort((a, b) => (byReset ? (b[1].resetsAtMs ?? 0) - (a[1].resetsAtMs ?? 0) : 0) || b[1].usedPercent - a[1].usedPercent)[0];
+      const verdict = exhausted.length ? "exhausted" : low.length ? "low" : "ok";
+      const bound = verdict === "exhausted" ? pick(exhausted, true) : verdict === "low" ? pick(low, false) : null;
+      return { ...base, verdict, binding: bound ? { window: bound[0], ...shape(bound[1]) } : null };
+    }
+    return unknown(why.join("; ") || "no entry");
+  } catch (e) {
+    return unknown(`could not read usage (${safe(e?.message, 80)})`);
+  }
+}
+
+// `orca account list` → { claude: verdict, gemini: verdict }. Never throws; a failed call makes
+// every requested provider "unknown" with the failure as the reason.
+export function usageReport(cfg, { providers = ["claude", "gemini"], now = Date.now(), timeoutMs = 15_000 } = {}) {
+  try {
+    const r = orca(["account", "list"], { timeoutMs });
+    const out = {};
+    for (const p of providers) {
+      out[p] = r.ok
+        ? usageVerdict(p, r.result?.rateLimits, cfg.usage, now)
+        : { provider: p, verdict: "unknown", source: null, reason: r.missing ? "the `orca` CLI is not on PATH" : `orca account list failed: ${r.code}`, updatedAt: null, ageMinutes: null, session: null, weekly: null, binding: null };
+    }
+    return out;
+  } catch (e) {
+    const out = {};
+    for (const p of providers) out[p] = { provider: p, verdict: "unknown", source: null, reason: `usage check failed (${safe(e?.message, 80)})`, updatedAt: null, ageMinutes: null, session: null, weekly: null, binding: null };
+    return out;
+  }
+}
+
+const fmtIn = (ms) => {
+  const m = Math.max(0, Math.round(ms / 60_000));
+  const d = Math.floor(m / 1440);
+  const h = Math.floor((m % 1440) / 60);
+  return d ? `${d}d ${h}h` : h ? `${h}h ${m % 60}m` : `${m}m`;
+};
+
+// "weekly 97% used, resets 2026-12-18T09:00Z (in 2d 3h)" — one window.
+export function describeWindow(name, w, now = Date.now()) {
+  if (!w) return `${name} n/a`;
+  const at = w.resetsAt ? Date.parse(w.resetsAt) : Number.NaN;
+  const reset = Number.isFinite(at) ? (at > now ? `resets ${w.resetsAt.slice(0, 16)}Z (in ${fmtIn(at - now)})` : `reset ${w.resetsAt.slice(0, 16)}Z passed`) : "reset time unknown";
+  return `${name} ${Math.round(w.usedPercent)}% used, ${reset}`;
 }

@@ -61,6 +61,11 @@ against the code — its premises are claims to check, not facts to transcribe.
    (early-exit if no UI scope); otherwise verify interaction states are specified
    in the file, and turn missing states or unresolved design decisions into
    decision-ready Open Questions (they surface through the batched decision round).
+   When the deliverables change something a user sees in a browser (a page, component,
+   style, route or client-side behaviour), add ONE line to `## Verification`:
+   `- Browser-visible: <page or route — what changes>` (sprint-file-guide §Browser
+   evidence) — it obliges the executor to back the affected criteria with `[reproduced]`
+   browser evidence. No such change: add nothing.
 4. **Touches correction.** Recompute `touches:` from the (possibly changed) Files
    lists plus tokens from `scripts/sprint/claims-tokens.json` and likely doc-sync
    targets; edit the frontmatter to match.

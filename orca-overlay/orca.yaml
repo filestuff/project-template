@@ -1,0 +1,8 @@
+# Orca reads this file from the repo's primary branch (see docs/sprints/ORCA.md → orca.yaml).
+# `scripts.setup` runs in every new Orca workspace so it can build and test: the sprint
+# workflow's own worktree setup (worktree-links.json env files; in link mode the shared
+# dependency links, otherwise the install below). Edit the install command freely — this file is
+# yours after install. A non-JavaScript stack: replace `{{PACKAGE_MANAGER}} install` with its real
+# install (e.g. `pip install -r requirements.txt`, `cargo fetch`).
+scripts:
+  setup: bash scripts/orca/worktree-setup.sh {{PACKAGE_MANAGER}} install

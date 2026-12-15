@@ -1,5 +1,5 @@
 {
-  "$comment": "Per-repo settings for the Orca + Linear add-on (docs/sprints/ORCA.md). An empty linear.team turns the Linear mirror off: linear-sync.mjs exits 0 quietly and escalate.mjs only marks the Orca workspace unread. linear.project is the title prefix that makes an issue belong to this repo — '[<project>] S-NNN: <name>' — so keep it unique among the repos that share one Linear team, and never change it once issues exist. linear.states are exact Linear workflow-state names; sync warns and skips a transition whose state the team does not have. linear.workspace is the Linear workspace id when Orca has several connected (blank = Orca's default). linear.setEstimate copies story points into Linear's estimate field (leave false unless the team has estimates switched on). linear.issueWarnThreshold is what `linear-sync.mjs count` warns at; the free plan's cap is 250 non-archived issues across the whole workspace. notify.* choose what escalate.mjs does when a sprint needs you.",
+  "$comment": "Per-repo settings for the Orca + Linear add-on (docs/sprints/ORCA.md). An empty linear.team turns the Linear mirror off: linear-sync.mjs exits 0 quietly and escalate.mjs only marks the Orca workspace unread. linear.project is the title prefix that makes an issue belong to this repo — '[<project>] S-NNN: <name>' — so keep it unique among the repos that share one Linear team, and never change it once issues exist. linear.states are exact Linear workflow-state names; sync warns and skips a transition whose state the team does not have. linear.workspace is the Linear workspace id when Orca has several connected (blank = Orca's default). linear.setEstimate copies story points into Linear's estimate field (leave false unless the team has estimates switched on). linear.issueWarnThreshold is what `linear-sync.mjs count` warns at; the free plan's cap is 250 non-archived issues across the whole workspace. notify.* choose what escalate.mjs does when a sprint needs you. usage.* sets what usage.mjs and ready-check.mjs call a provider's headroom: a provider is `low` when its session OR weekly window is at least lowPercent used, `exhausted` at exhaustedPercent, and a reading older than maxAgeMinutes is `unknown` (never blocks). ready-check skips a scheduled wave when Claude is `exhausted`, and when it is `low` only if skipWhenLow is true. cross-review.mjs moves a review to the host provider when the OTHER provider is `exhausted` (switch that off with cross_review.quota.preflight=false in scripts/sprint/routing.json). A config that predates this section gets these defaults from the code.",
   "linear": {
     "team": "",
     "workspace": "",
@@ -19,5 +19,11 @@
   "notify": {
     "orcaUnread": true,
     "linearComment": true
+  },
+  "usage": {
+    "lowPercent": 80,
+    "exhaustedPercent": 95,
+    "maxAgeMinutes": 30,
+    "skipWhenLow": false
   }
 }

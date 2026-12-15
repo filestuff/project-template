@@ -83,6 +83,34 @@ blocked_by: []
 # Proposal ${num}: ${title}
 `;
 
+// The `result.rateLimits` of `orca account list`, in the shape real Orca returns (field names
+// confirmed against `orca account list --json`): one entry per provider key, each with
+// status / error / updatedAt (epoch ms) / session / weekly ({ usedPercent, windowMinutes,
+// resetsAt (epoch ms), resetDescription }). `claude` and `gemini` (served by the `antigravity`
+// entry, as on a real host) take { session, weekly, ageMinutes?, status?, error?, resetInMinutes? }
+// — a number is a usedPercent; `null` omits that window; `false` leaves the provider's entry out.
+// Every other provider is "unavailable", as on a host that does not use it.
+export function usageLimits({ claude = { session: 10, weekly: 5 }, gemini = { session: 10, weekly: 5 }, now = Date.now() } = {}) {
+  const entry = (provider, spec) => {
+    const win = (used, minutes, resetMin) => (used === null || used === undefined ? null : { usedPercent: used, windowMinutes: minutes, resetsAt: now + resetMin * 60_000, resetDescription: "soon" });
+    return {
+      provider,
+      session: win(spec.session, 300, spec.sessionResetMinutes ?? 180),
+      weekly: win(spec.weekly, 10080, spec.weeklyResetMinutes ?? 3000),
+      updatedAt: now - (spec.ageMinutes ?? 1) * 60_000,
+      error: spec.error ?? null,
+      status: spec.status ?? "ok",
+    };
+  };
+  const out = {
+    codex: { provider: "codex", session: null, weekly: null, updatedAt: now, error: "Codex not signed in", status: "unavailable" },
+    gemini: { provider: "gemini", session: null, weekly: null, updatedAt: now, error: null, status: "unavailable" },
+  };
+  if (claude !== false) out.claude = entry("claude", claude);
+  if (gemini !== false) out.antigravity = entry("antigravity", gemini);
+  return out;
+}
+
 // opts: { team, project, threshold, full: install claims/lock for ready-check }
 export function makeRepo({ team = "ENG", project = "demo", threshold = 200, withFull = true } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "orca-test-")));
@@ -90,7 +118,7 @@ export function makeRepo({ team = "ENG", project = "demo", threshold = 200, with
   execFileSync("git", ["init", "-q", "-b", "main", root]);
   git(root, "config", "user.email", "t@example.com");
   git(root, "config", "user.name", "t");
-  for (const f of ["orca-lib", "linear-sync", "escalate", "ready-check"]) copy(`orca-overlay/scripts/orca/${f}.mjs`, root, `scripts/orca/${f}.mjs`);
+  for (const f of ["orca-lib", "linear-sync", "escalate", "ready-check", "usage", "register"]) copy(`orca-overlay/scripts/orca/${f}.mjs`, root, `scripts/orca/${f}.mjs`);
   copy("orca-overlay/scripts/hooks/orca-sync.mjs", root, "scripts/hooks/orca-sync.mjs");
   copy("lite/scripts/sprint/paths.mjs", root, "scripts/sprint/paths.mjs");
   copy("full-overlay/scripts/sprint/frontmatter.mjs", root, "scripts/sprint/frontmatter.mjs");
@@ -105,6 +133,7 @@ export function makeRepo({ team = "ENG", project = "demo", threshold = 200, with
   cfg.linear.project = project;
   cfg.linear.issueWarnThreshold = threshold;
   write(root, "scripts/orca/config.json", `${JSON.stringify(cfg, null, 2)}\n`);
+  copy("orca-overlay/scripts/orca/worktree-setup.sh", root, "scripts/orca/worktree-setup.sh");
   for (const d of ["backlog", "in-progress", "done/0000-0099", "rejected"]) write(root, `docs/sprints/${d}/.gitkeep`, "");
   write(root, "docs/proposals/.gitkeep", "");
 
@@ -125,6 +154,7 @@ export function makeRepo({ team = "ENG", project = "demo", threshold = 200, with
     bin,
     env,
     write: (rel, body) => write(root, rel, body),
+    read: (rel) => readFileSync(join(root, rel), "utf8"),
     commit: (msg = "c") => {
       git(root, "add", "-A");
       git(root, "commit", "-q", "-m", msg, "--allow-empty");

@@ -103,7 +103,7 @@ _(none yet)_
 
 ## Verification
 
-<!-- guide: §Verification -->
+<!-- guide: §Verification — a deliverable that changes what a user sees in a browser adds one line here: "- Browser-visible: <page or route — what changes>" (§Browser evidence) -->
 
 - Test pattern: follow `path/to/existing_test` for mocking approach and assertions
 - End-to-end — proves the `goal:` with the deliverables together:
