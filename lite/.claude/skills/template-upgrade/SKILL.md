@@ -197,6 +197,10 @@ contains it).
 ## Step 11: Validate
 
 - `bash -n` every `scripts/sprint/*.sh` and `scripts/template/*.sh`.
+- v1.26.0+ shape limits: `bash scripts/sprint/install-git-hooks.sh --check` prints `installed` (a
+  `foreign` hook or `hookspath` is information, not a failure — the v1.26.0 migration already printed the
+  one line to add), and `node scripts/sprint/quality-check.mjs --all --quiet` runs (counts only; it
+  never gates). A tool it reports as unavailable is the repo's to install.
 - Full tier (the orca tier too) additionally: `scripts/sprint/lock.sh status` prints `FREE`;
   `node scripts/sprint/regen.mjs --check` exits 0;
   `node scripts/sprint/claims.mjs waves` runs clean.

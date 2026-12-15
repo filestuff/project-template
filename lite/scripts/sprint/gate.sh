@@ -6,6 +6,14 @@
 # runs at push time — keep the heavy/slow checks here.)
 set -euo pipefail
 
+# Shape limits (docs/ENGINEERING_PRINCIPLES.md → "Shape limits"): the same ratchet the git
+# pre-commit hook runs, against the main branch (or HEAD when on it). It runs first, ahead of the
+# linked-worktree branch below, so the reduced worktree gate cannot skip it. It calls tool
+# binaries directly as quality.json configures them and never a package manager.
+if [ -f "$(dirname "${BASH_SOURCE[0]}")/quality-check.mjs" ]; then
+  node "$(dirname "${BASH_SOURCE[0]}")/quality-check.mjs" --base auto
+fi
+
 # Linked-worktree guard (full tier only: worktree-guard.sh ships with the parallel-sprint
 # machinery). When worktrees share the primary checkout's dependency install by symlink
 # (scripts/sprint/worktree-link.sh, "link mode"), running the package manager inside a linked

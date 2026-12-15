@@ -1,0 +1,30 @@
+# Shape-limit rules for scripts/sprint/quality-check.mjs — ONLY these rules, nothing from the
+# repo's own ruff configuration. quality-check passes this file with `ruff check --config` and
+# overrides the five thresholds below from scripts/sprint/quality.json, so tune them THERE;
+# the values here are the template defaults and what a manual run of this file uses.
+#
+# threshold in quality.json  ->  ruff setting                  rule (nearest measure noted)
+#   maxFunctionLines            lint.pylint.max-statements      PLR0915 too-many-statements (ruff has no
+#                                                               lines-per-function rule; statements are the nearest)
+#   maxBranches                 lint.pylint.max-branches        PLR0912 too-many-branches
+#   maxParams                   lint.pylint.max-args            PLR0913 too-many-arguments
+#   maxNesting                  lint.pylint.max-nested-blocks   PLR1702 too-many-nested-blocks
+#   maxComplexity               lint.mccabe.max-complexity      C901 complex-structure
+#
+# PLR1702 is a PREVIEW rule in ruff. `preview = true` with `explicit-preview-rules = true`
+# switches on ONLY the preview rules named in `select`, so nothing else in preview mode
+# changes. It is included because "nesting depth" is one of the agreed limits; a ruff too old
+# to know PLR1702 fails on this file and quality-check reports the tool as unusable.
+[lint]
+preview = true
+explicit-preview-rules = true
+select = ["C901", "PLR0912", "PLR0913", "PLR0915", "PLR1702"]
+
+[lint.mccabe]
+max-complexity = 10
+
+[lint.pylint]
+max-branches = 10
+max-args = 5
+max-statements = 50
+max-nested-blocks = 4

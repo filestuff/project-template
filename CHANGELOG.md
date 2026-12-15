@@ -4,6 +4,74 @@ All notable changes to the project-template payload. Downstream repos read these
 entries during `/template-upgrade` — write every bullet for the person running a
 repo that installed this template, not for template maintainers.
 
+## [1.26.0] - 2026-12-15
+
+**Shape limits, enforced at commit.** A git pre-commit hook now refuses a commit that adds
+over-long or branchy functions, inheritance used for reuse, or comments that narrate code. It
+is a **ratchet**: only what a commit adds is judged, so your existing code never blocks you and
+there is no baseline file to conflict across parallel sprint branches.
+
+What happens on your next commit:
+
+- **The limits** (defaults, all in `scripts/sprint/quality.json`): a function may have at
+  most 50 lines (ruff: 50 statements), 10 branches (Biome/ESLint: cyclomatic complexity 10 or
+  cognitive complexity 15, the nearest measure), nesting depth 4 and 5 parameters; a new class
+  may not extend a project class (compose instead — exceptions, enums, protocols, `ABC`,
+  `NamedTuple`, `TypedDict`, `Generic` and test-case bases are fine, and framework bases such as
+  `BaseModel` or `React.Component` are listed in `builtin.inheritance.frameworkBases`);
+  comments may not exceed 20% of the code lines a file adds (from five comments up) — a
+  docstring, licence header, shebang or lint directive is not a comment here — commented-out
+  code is refused outright, and a `noqa` / `type: ignore` / `eslint-disable` / `biome-ignore` /
+  `@ts-expect-error` added without a reason on the same line is refused.
+- **How the ratchet treats existing code.** For each file and rule the commit may not leave
+  more violations than the file had before, and may not make one worse (a function whose
+  complexity grew from 12 to 15 is refused). Touching an over-limit function without worsening
+  it passes; so does renaming a file. A new file must be clean. Deleted files are ignored.
+  The failure names `path:line`, what is over (value vs limit), the direction of the fix, and
+  the principle doc to open.
+- **What runs it.** `scripts/hooks/git-pre-commit.sh` (installed as a git hook; one install
+  covers every linked worktree, and a sprint worktree runs its own branch's copy) and
+  `scripts/sprint/gate.sh`, which now runs the same check first, against the main branch.
+  A commit with no code files (lifecycle, ledger, docs) costs milliseconds. Template-managed
+  paths (`scripts/sprint/`, `scripts/hooks/`, `.claude/`, `docs/` and so on), `node_modules`,
+  `dist` and the like are never checked. The full gate with tests stays an explicit step.
+- **Tools.** ruff (Python), Biome and ESLint 9+ (JS/TS) are driven with this template's own
+  rule sets, passed explicitly, so your normal lint configuration and lint runs are untouched.
+  Tool binaries are called directly as configured (`uv run --no-sync ruff`,
+  `./node_modules/.bin/biome`) and never a package manager install, so it is safe in a linked
+  sprint worktree in link mode. A tool that is not installed is reported on one line, naming the
+  checks that did not run; `onMissingTool` (`"warn"` default, or `"fail"`) decides whether that
+  fails the commit. Biome has no nesting-depth or branch-count rule (cognitive complexity is
+  its measure); ruff's nesting rule `PLR1702` is a ruff *preview* rule, selected explicitly and
+  nothing else in preview.
+- **Tune or turn off.** `scripts/sprint/quality.json` is the one place: thresholds, which
+  adapters are on and their command, `code.include` / `code.exclude`, `overrides` (test files
+  are exempt from the function-length rule only), and each built-in check (`enabled: false`
+  turns one off). Loosening a limit or removing the hook is **your** decision: agents are
+  refused `git commit --no-verify`, `install-git-hooks.sh --uninstall` and edits to
+  `quality.json`, and `docs/DECISION_POLICY.md` lists them under "weakening a check". You can
+  still `git commit --no-verify` yourself.
+- **Husky or another hook manager.** The installer never overwrites a `pre-commit` hook that is
+  not its own, and does nothing when `core.hooksPath` is set. It prints the one line to add —
+  `bash "$(git rev-parse --show-toplevel)/scripts/hooks/git-pre-commit.sh"` — to your
+  `.husky/pre-commit` (exit 3 = a foreign hook, exit 4 = `core.hooksPath`). The upgrade does
+  not fail on either. `bash scripts/sprint/install-git-hooks.sh --check` reports the state.
+- **See where you stand.** `node scripts/sprint/quality-check.mjs --all` lists every existing
+  violation by rule (information only; it never gates).
+- **Agents.** `docs/ENGINEERING_PRINCIPLES.md` has a short "Shape limits" section and smell
+  rows; the sprint executor and PROTOCOL tell agents to fix the shape, never the threshold, and
+  never to restructure a test or silence the tool to pass; the reviewer's correctness and
+  single-pass lenses now also flag inheritance used for reuse and comments that narrate code;
+  `/code-simplifier` stays inside the limits.
+
+Upgrade: the file-level upgrade installs the scripts and `scripts/sprint/quality/` rule files
+and merges the new call into your `gate.sh` without touching your gate commands. The
+**v1.26.0 migration** does the rest: it writes `scripts/sprint/quality.json` for your stack
+(a seeded file the engine would not create — Python/uv gets ruff, a Biome or ESLint repo gets
+that tool, framework base classes are detected from your dependency manifests; an existing
+`quality.json` is kept) and installs the git hook. To switch to a different tool, edit
+`adapters` in `quality.json`.
+
 ## [1.25.0] - 2026-12-15
 
 **Engineering principles and three quality skills from pstack, added unmodified.** Agents

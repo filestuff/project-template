@@ -24,6 +24,7 @@ Do not introduce broad refactors, formatting churn, dependency changes, or unrel
    - Prefer existing local patterns, frameworks, and helper APIs over introducing new ones.
    - Follow the conventions `GEMINI.md` / `AGENTS.md` establish for imports, file organization, typing, validation, logging, and testing when touching those areas.
    - Add comments only for why, not what.
+   - Stay inside the shape limits the pre-commit hook enforces (`docs/ENGINEERING_PRINCIPLES.md`, "Shape limits"): functions of at most 50 lines, 10 branches, nesting 4 and 5 parameters; composition over inheritance; code clear enough that comments are rare. Splitting a function that is over them is a valid simplification; raising a limit is not.
 3. Enhance clarity.
    - Reduce unnecessary complexity and nesting.
    - Remove redundant code and weak abstractions.

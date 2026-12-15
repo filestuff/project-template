@@ -1,0 +1,31 @@
+{
+  // Shape-limit rules for scripts/sprint/quality-check.mjs — ONLY these rules, nothing from the
+  // repo's own Biome configuration. quality-check writes this file out as biome.json in a temp
+  // directory (the name Biome insists on) after setting the three options below from
+  // scripts/sprint/quality.json, and passes that directory with --config-path. Tune the numbers
+  // in quality.json; the values here are the template defaults. It is NOT named biome.json
+  // here so Biome never mistakes it for a nested root configuration of this repo.
+  //
+  // threshold in quality.json  ->  Biome option                                  rule
+  //   maxFunctionLines            noExcessiveLinesPerFunction.options.maxLines    complexity/noExcessiveLinesPerFunction
+  //   maxParams                   useMaxParams.options.max                        complexity/useMaxParams
+  //   maxCognitiveComplexity      noExcessiveCognitiveComplexity.options.maxAllowedComplexity
+  //
+  // Biome has no max-branches or max-depth rule; cognitive complexity (which penalises each
+  // level of nesting) is the nearest measure for both. Add the eslint adapter for max-depth.
+  "vcs": { "enabled": false },
+  "files": { "ignoreUnknown": true },
+  "formatter": { "enabled": false },
+  "assist": { "enabled": false },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "recommended": false,
+      "complexity": {
+        "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 15 } },
+        "noExcessiveLinesPerFunction": { "level": "error", "options": { "maxLines": 50, "skipBlankLines": true } },
+        "useMaxParams": { "level": "error", "options": { "max": 5 } }
+      }
+    }
+  }
+}

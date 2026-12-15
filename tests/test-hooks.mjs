@@ -192,7 +192,7 @@ for (const c of [
   "bash scripts/sprint/start.sh S-001 --no-push", "scripts/sprint/merge-sprint.sh land S-001-thing", `bash ${gr}/scripts/sprint/merge-sprint.sh prepare S-001-x`,
   "scripts/sprint/lock.sh acquire mine", "scripts/sprint/lock.sh steal --force", "bash scripts/sprint/reserve-wave.sh S-1 S-2", "bash scripts/sprint/push-main.sh",
   "bash scripts/sprint/unstart.sh S-001 --reason x", "node scripts/sprint/claims.mjs add S-001 src/b.ts --no-push", "cd /x && bash scripts/sprint/start.sh S-2",
-  "git push origin S-001-thing", "git -C /wt push", "git commit --no-verify -m wip", "git commit -n -m wip", "git -C /wt commit -anm wip", "bash scripts/sprint/assemble-train.sh W-1 S-1",
+  "git push origin S-001-thing", "git -C /wt push", "bash scripts/sprint/assemble-train.sh W-1 S-1",
 ]) {
   const d = bash(c, SUB);
   check(denied(d) && /LIFECYCLE-GUARD/.test(d.reason), `lifecycle-guard should deny a subagent: ${c}`);
@@ -205,6 +205,22 @@ for (const c of [
   "git -C /wt commit --amend --no-edit", "git -C /wt log --oneline -n 3", "cat scripts/sprint/start.sh", "grep -n lock scripts/sprint/merge-sprint.sh", "npm test",
 ]) check(allowed(bash(c, SUB)), `lifecycle-guard should allow a subagent: ${c}`);
 check(allowed(bash("", SUB)) && allowed(hook(GUARD, gr, { tool_name: "Bash", tool_input: {}, ...SUB })), "an empty command is ignored");
+
+// quality-guard: the shape-limit hook and its thresholds — subagents, both tiers
+for (const c of ["git commit --no-verify -m wip", "git commit -n -m wip", "git -C /wt commit -anm wip", "bash scripts/sprint/install-git-hooks.sh --uninstall", "scripts/sprint/install-git-hooks.sh --uninstall", "cd /x && bash scripts/sprint/install-git-hooks.sh --uninstall"]) {
+  for (const repo of [gr, lite]) {
+    const d = bash(c, SUB, {}, repo);
+    check(denied(d) && /QUALITY-GUARD/.test(d.reason), `quality-guard should deny a subagent (${repo === gr ? "full" : "lite"} tier): ${c}`);
+  }
+  check(allowed(bash(c)), `quality-guard must not touch the main session: ${c}`);
+}
+for (const c of ["bash scripts/sprint/install-git-hooks.sh", "bash scripts/sprint/install-git-hooks.sh --check", "node scripts/sprint/quality-check.mjs --staged", "cat scripts/sprint/install-git-hooks.sh", "git -C /wt commit -am 'S-001: handle --uninstall'"]) check(allowed(bash(c, SUB, {}, lite)), `quality-guard should allow a subagent: ${c}`);
+for (const rel of ["scripts/sprint/quality.json", "scripts/sprint/quality/ruff.toml", "nested/scripts/sprint/quality/biome.template.jsonc"]) {
+  const d = hook(GUARD, lite, { tool_name: "Write", tool_input: { file_path: join(lite, rel) }, ...SUB });
+  check(denied(d) && /QUALITY-GUARD/.test(d.reason), `quality-guard should deny a subagent editing ${rel}`);
+  check(allowed(hook(GUARD, lite, { tool_name: "Write", tool_input: { file_path: join(lite, rel) } })), `quality-guard leaves the main session free to edit ${rel}`);
+}
+check(allowed(hook(GUARD, lite, { tool_name: "Edit", tool_input: { file_path: join(lite, "scripts/sprint/quality-check.mjs") }, ...SUB })), "quality-guard only guards the settings, not the checker's own code");
 
 // ---------------------------------------------------------------- done-gate
 const dg = fullRepo("donegate");

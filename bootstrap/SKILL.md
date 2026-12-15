@@ -87,8 +87,8 @@ direct binary). Also ask which untracked env files a worktree needs copied (e.g.
    copies of `.claude/settings.json` and `.agents/hooks.json` (lite's plus the Orca hook). The
    rule from item 1 still holds: where the repo already had either file, the overlay's copy
    goes to the same scratch path (replacing lite's scratch copy) and is merged ONCE in step 8.
-3. `chmod +x scripts/sprint/*.sh scripts/template/*.sh scripts/hooks/*.mjs` (the
-   `postCopy.chmod+x` globs in `template.config.json`).
+3. `chmod +x scripts/sprint/*.sh scripts/template/*.sh scripts/hooks/*.mjs scripts/hooks/*.sh`
+   (the `postCopy.chmod+x` globs in `template.config.json`).
 
 ## Step 4: Replace placeholders (deterministic)
 
@@ -131,6 +131,26 @@ placeholder is a bootstrap bug, not a cosmetic issue.
   mode keeps `links: []`. The two worktree gate placeholders (`{{WORKTREE_GATE_COMMANDS}}`,
   `{{WORKTREE_PREPUSH_GATE_COMMANDS}}`) got the reduced commands in step 4 — blank in install
   mode and in the lite tier (blank = run the normal gate).
+- **Shape limits (all tiers)** — `scripts/sprint/quality-check.mjs` is a ratchet that refuses a
+  commit adding long or branchy functions, inheritance for reuse, or narrating comments;
+  existing code never blocks (only what a change adds is judged, so there is no baseline file).
+  1. Detect the stack and write the repo's config over the pristine skeleton the copy just
+     installed: `node scripts/sprint/quality-check.mjs --init --force`. It enables `ruff`
+     (Python; `uv run --no-sync ruff` when the repo uses uv, so the check never syncs or
+     installs), `biome` or `eslint` (`./node_modules/.bin/…`, called directly — never the
+     package manager), and seeds `builtin.inheritance.frameworkBases` from the dependency
+     manifests (pydantic, Django, SQLAlchemy, torch, React). Show the user what it detected and
+     the thresholds (50 lines / 10 branches / nesting 4 / 5 parameters / complexity 10, cognitive
+     15 — all in `scripts/sprint/quality.json`, the one place to tune; loosening one later is
+     the user's decision). No Python/JS manifest → only the built-in checks run, which is fine.
+  2. Install the git pre-commit hook: `bash scripts/sprint/install-git-hooks.sh` (one install
+     covers every linked worktree; skip outside a git repo). It never overwrites: exit 3 = a
+     pre-commit hook that is not ours exists, exit 4 = `core.hooksPath` is set. For husky, add the
+     printed line (`bash "$(git rev-parse --show-toplevel)/scripts/hooks/git-pre-commit.sh"`) to
+     `.husky/pre-commit` — offer to do it, never silently. Neither exit is a bootstrap failure.
+  3. Run `node scripts/sprint/quality-check.mjs --all` once and show the count as information
+     ("N existing violations the ratchet will leave alone") — never as a failure.
+  The gate calls the same check (`gate.sh` runs it first, against the main branch).
 - Default branch ≠ main: set `SPRINT_MAIN_BRANCH` in the `env` object of
   `.claude/settings.json` — add the key to the existing `env` object if there is one,
   otherwise add `"env": { "SPRINT_MAIN_BRANCH": "<branch>" }`. The full-tier scripts and
@@ -236,6 +256,10 @@ Scan `README.md` and `docs/*.md` (top level only) for pre-existing documentation
   force-push or deletion of the main branch (both tiers); in the full tier it also refuses
   edits outside a sprint's `touches:` inside its worktree, lifecycle scripts and pushes run
   by subagents, and a `sprint-executor`'s DONE while its completion record fails the lint.
+  Subagents are also refused `git commit --no-verify`, `install-git-hooks.sh --uninstall` and
+  edits to `scripts/sprint/quality.json` (both tiers). The git pre-commit hook itself is not a
+  Claude/Antigravity hook: it runs for every `git commit`, human or agent, and a human can
+  still bypass it with `--no-verify`.
   `scripts/hooks/agent-log.mjs` records subagent start/stop times (full tier). Orca tier:
   `scripts/hooks/orca-sync.mjs` runs after each Bash call and acts only after a sprint
   lifecycle script (`start`, `unstart`, `merge-sprint`, `reserve-wave`, `push-main`): it
@@ -261,6 +285,11 @@ Scan `README.md` and `docs/*.md` (top level only) for pre-existing documentation
   prints nothing and exits 0; and
   `node scripts/sprint/cross-review.mjs --role design-reviewer --host claude --lens feasibility --dry-run`
   and `--host gemini --dry-run` both exit 0 showing the alternate-provider transports.
+- Shape limits (all tiers): `scripts/sprint/quality.json` parses;
+  `node scripts/sprint/quality-check.mjs --base auto` exits 0 on the fresh install (nothing
+  changed); `bash scripts/sprint/install-git-hooks.sh --check` prints `installed` — or `foreign`
+  / `hookspath` when step 5 told the user to add the line themselves;
+  `bash -n scripts/sprint/install-git-hooks.sh scripts/hooks/git-pre-commit.sh`.
 - Manifest (all tiers):
   - `.claude/template-manifest.json` parses
     (`node -e 'JSON.parse(require("fs").readFileSync(".claude/template-manifest.json","utf8"))'`)

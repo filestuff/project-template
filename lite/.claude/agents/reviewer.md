@@ -136,6 +136,9 @@ beyond the stated requirements are Minor at most.
   - **Ladder** — reimplementation of something the codebase, stdlib, or an installed
     dependency already provides.
   - **Root cause** — a symptom patch at one caller when the fault lives in shared code.
+  - **Shape** — inheritance used for reuse where composition would do; comments that narrate
+    code instead of the code being made clear (`docs/ENGINEERING_PRINCIPLES.md`, "Shape
+    limits"; the pre-commit check enforces the numbers, you judge the rest).
 - **Project conventions** — whatever `AGENTS.md` / `CLAUDE.md` and the surrounding code establish.
 
 ## Severity tiers
