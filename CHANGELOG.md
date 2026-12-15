@@ -4,6 +4,50 @@ All notable changes to the project-template payload. Downstream repos read these
 entries during `/template-upgrade` — write every bullet for the person running a
 repo that installed this template, not for template maintainers.
 
+## [1.23.0] - 2026-12-15
+
+**Cross-provider reviews are budgeted and survive a quota limit.** Your Gemini (or Claude)
+plan has limited usage, and every review lens used to spend it; a quota error parked the
+sprint with "review did not complete". Now only the passes that matter most go to the other
+provider, and a quota limit is handled instead of stalling an unattended wave.
+
+Changes:
+
+- **Fewer cross-provider calls.** For code reviews the single pass and the `correctness`
+  lens always run on the other provider; the `security` and `tests` lenses do only on a
+  `critical` sprint, otherwise they run on your host provider in a fresh context. For
+  proposal and plan panels only the first lens goes cross-provider; the rest run on the
+  host. The rest of the panel (`finding-verifier`) is unchanged.
+- **Quota and rate-limit errors are retried, stepped down, then fall back.** A
+  cross-provider call that fails with a quota error is retried once after ~20 seconds, then
+  run on the next smaller model of the same provider (for example `gemini-4-neon` to
+  `gemini-4-hydrogen`), then run on the host provider in a fresh context. A `critical` sprint
+  or one with `risk: high` never falls back: the review fails with the new exit code `5`
+  (`reason: "quota"`), the lens is recorded as unreviewed, and the sprint parks for you. For
+  design reviews pass `--no-host-fallback` for the same behaviour. Any other failure is still
+  fail-closed, and `CROSS_REVIEW=off` still exits 4.
+- **A degraded review is never silent.** Every review result now carries `reviewed_by`
+  (provider, model, how it ran, and a `reason` of `budget`, `quota-step-down` or
+  `quota-fallback` when it was not the planned cross-provider model). `sprint-flow` writes a
+  `- Reviewed by:` line into the sprint's `review_record`, `design-review` returns it per
+  lens, and the plain-text output's `reviewed-by` comment carries the reason.
+- **Tuned in `scripts/sprint/routing.json` under the new `cross_review` key** (which lenses
+  are always cross-provider, which tiers get every lens, design-panel slots, quota patterns,
+  retries and wait, step-down, host fallback, and the tiers and risk that never fall back).
+  `routing.json` is a normal merged file, not a seeded one, so the key arrives on upgrade; a
+  repo whose copy lacks it (or the lite tier, which has no `routing.json`) gets the same
+  defaults built into the script. No migration is needed.
+- **New flags on `cross-review.mjs`:** `--risk <low|high>` (code reviews),
+  `--panel-index <n>` (0-based lens position in a design panel) and `--no-host-fallback`.
+  The workflows, agents and skills that call it pass them; `CROSS_REVIEW_QUOTA_WAIT=<seconds>`
+  overrides the retry wait. Quota detection matches the failure text only (quota, rate limit,
+  429, resource exhausted, usage limit, too many requests, limit reached); the list is
+  configurable.
+- **Docs.** `DECISION_POLICY.md` records the budget and quota fallback as a standing policy
+  that excludes `critical` and `risk: high` sprints; PROTOCOL, ORCHESTRATION, the tier
+  rubric, the reviewer agents and the `/proposal` and `/plan` skills no longer say every
+  review pass runs cross-provider.
+
 ## [1.22.2] - 2026-12-15
 
 **Cross-provider review fixes, and a stale line in the Claude sprint-executor.**

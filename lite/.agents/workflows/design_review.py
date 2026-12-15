@@ -1,7 +1,9 @@
 # Design review panel — Antigravity dynamic workflow behind /proposal Step 6 and /plan Phase 4.
 #
-# One cross-provider Claude `design-reviewer` per lens (via scripts/sprint/cross-review.mjs
-# --host gemini), in parallel and blind to each other; then every blocker/major finding goes
+# One `design-reviewer` per lens (via scripts/sprint/cross-review.mjs --host gemini), in
+# parallel and blind to each other. Only the first lens of the panel is cross-provider Claude
+# (--panel-index 0); the rest run on the host provider in a fresh context, and a quota limit may
+# step down or fall back — each lens's `reviewed_by` says which. Then every blocker/major finding goes
 # to a host-provider Gemini `finding-verifier` (flash / Gemini 4 Hydrogen) told to refute it.
 # Each lens flows review -> verify independently (no cross-lens barrier).
 #
@@ -78,6 +80,8 @@ async def run_cross_review_lens(lens):
         kind,
         "--lens",
         lens,
+        "--panel-index",
+        str(lenses.index(lens)),
         "--artifact",
         artifact,
         "--repo-root",
@@ -117,7 +121,7 @@ async def verify_finding(lens, idx, finding):
     prompt = (
         "You are the finding-verifier subagent. Follow your agent instructions "
         "(.agents/agents/finding-verifier.md).\n\n"
-        f'A cross-provider Claude reviewer applying the "{lens}" lens to {subject} '
+        f'An independent reviewer applying the "{lens}" lens to {subject} '
         "raised this finding. Try to refute it.\n\n"
         f"- Severity claimed: {finding.get('severity')}\n"
         f"- Claim: {finding.get('claim')}\n"
@@ -178,6 +182,7 @@ async def run_lens_pipeline(lens):
         "died": False,
         "score": review.get("score"),
         "summary": review.get("summary", ""),
+        "reviewed_by": review.get("reviewed_by"),
         "findings": list(verified),
     }
 
@@ -230,6 +235,7 @@ output = {
             "died": r["died"],
             "score": r["score"],
             "summary": r["summary"],
+            "reviewed_by": r.get("reviewed_by"),
             "findings": [f for f in r["findings"] if _standing(f)],
             "refuted": [f for f in r["findings"] if not _standing(f)],
         }

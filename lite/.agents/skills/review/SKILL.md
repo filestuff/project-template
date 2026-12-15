@@ -7,7 +7,7 @@ description: Review code changes, auto-fix safe issues, and report bugs. Use whe
 
 Code review with craftsman's eye. Auto-fix obvious issues, surface real bugs.
 
-Reference `GEMINI.md` / `AGENTS.md` (if present) for project conventions. Apply those patterns as review criteria. For sprint/wave/train independent reviews (cross-provider Claude model), use `scripts/sprint/cross-review.mjs --role reviewer --host gemini` or `.agents/agents/reviewer.md`.
+Reference `GEMINI.md` / `AGENTS.md` (if present) for project conventions. Apply those patterns as review criteria. For sprint/wave/train independent reviews (cross-provider Claude model, budgeted), use `scripts/sprint/cross-review.mjs --role reviewer --host gemini` or `.agents/agents/reviewer.md`.
 
 Out of scope: behavior-preserving polish (`/code-simplifier`) and root-causing a failing test (`/debug`) — hand off, don't fold them into the review.
 

@@ -25,7 +25,7 @@ When the user says "start S-NNN", "what's next", or "show the board", activate t
 ## Model Routing & Cross-Provider Reviews
 
 - **Host work (Antigravity / Gemini 4)**: planning, execution, doc-sync, brief auditing, finding verification, and arbitration run on Gemini 4 peers (`sonnet` → `gemini-4-hydrogen` / `flash`; `opus` → `gemini-4-neon` / `pro`), preserving tier/effort progression from `scripts/sprint/routing.json`.
-- **Cross-provider reviews (mandatory)**: proposal reviews, plan-breakdown reviews (`design-reviewer`), and sprint/wave/train code reviews (`reviewer`) MUST execute on a **Claude** model via `node scripts/sprint/cross-review.mjs --host gemini ...` (using `claude -p` with automatic fallback to `agy -p --model claude-...`). `finding-verifier` and `brief-auditor` remain on the host Gemini provider for adversarial second-opinion verification.
+- **Cross-provider reviews (mandatory, budgeted)**: proposal reviews, plan-breakdown reviews (`design-reviewer`), and sprint/wave/train code reviews (`reviewer`) MUST run through `node scripts/sprint/cross-review.mjs --host gemini ...` (using `claude -p` with automatic fallback to `agy -p --model claude-...`). Claude quota is limited, so the runner decides which passes go to Claude (the single-pass and `correctness` lenses always; `security`/`tests` only on `critical` sprints; only the first lens of a design panel) and runs the rest on host Gemini in a fresh context; on a quota limit it retries, steps down, then falls back to host Gemini, except for `critical` / `risk: high` sprints, which stop (exit 5). Each result's `reviewed_by` names who reviewed and why. `finding-verifier` and `brief-auditor` remain on the host Gemini provider for adversarial second-opinion verification.
 
 ## Conventions
 

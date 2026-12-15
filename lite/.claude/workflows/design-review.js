@@ -18,8 +18,12 @@
 //     sprintFiles: ["/abs/path/docs/sprints/backlog/S-012-x.md"]  // kind "plan" only
 //   } })
 //
-// Returns { pass, lenses: [{ lens, score, summary, died, findings: [...] }],
+// Returns { pass, lenses: [{ lens, score, summary, died, reviewed_by, findings: [...] }],
 //           failing: [lens...], counts: { raised, confirmed, refuted, downgraded, unverified } }
+//   reviewed_by: { provider, model, via, reason? } — who actually ran that lens. Only the first
+//   lens of the panel spends cross-provider quota (cross-review.mjs --panel-index); the rest run
+//   on the host provider (reason "budget"), and a quota limit may step down or fall back. The
+//   caller records it in the review record so a degraded panel is never silent.
 //
 // Models and effort come from the agent definitions (.claude/agents/design-reviewer.md,
 // finding-verifier.md). No shell, clock or file access here — agents do the reading.
@@ -43,6 +47,13 @@ const REVIEW_SCHEMA = {
     lens: { type: 'string' },
     score: { type: 'integer', minimum: 1, maximum: 10 },
     summary: { type: 'string', description: 'one sentence — what this lens thinks of the artifact' },
+    reviewed_by: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['provider', 'model', 'via'],
+      description: 'who actually ran the review — added by cross-review.mjs, returned verbatim; `reason` (budget | quota-step-down | quota-fallback) is present only when it was not the planned cross-provider model',
+      properties: { provider: { type: 'string' }, model: { type: 'string' }, via: { type: 'string' }, reason: { type: 'string' } },
+    },
     findings: {
       type: 'array',
       items: {
@@ -85,7 +96,8 @@ log(`design-review (${kind}): ${lenses.length} lens(es) — ${lenses.join(', ')}
 
 const reviewed = await pipeline(
   lenses,
-  // Stage 1 — one cross-provider Gemini reviewer per lens (via scripts/sprint/cross-review.mjs).
+  // Stage 1 — one reviewer per lens (via scripts/sprint/cross-review.mjs): the first lens is
+  // cross-provider Gemini, the rest run on the host in a fresh context (the script's budget).
   (lens) =>
     agent(
       `You are the design-reviewer subagent. Follow your agent instructions (.claude/agents/design-reviewer.md).
@@ -94,8 +106,8 @@ const reviewed = await pipeline(
 - Review ${subject}
 - Repo root: ${repoRoot}
 
-Execute the mandatory cross-provider Gemini review immediately via Bash and return its JSON verbatim as your structured output:
-\`node "${repoRoot}/scripts/sprint/cross-review.mjs" --role design-reviewer --host claude --kind ${kind} --lens ${lens} --artifact "${artifact}" --repo-root "${repoRoot}"${kind === 'plan' && sprintFiles && sprintFiles.length ? ` --sprint-files "${sprintFiles.join(',')}"` : ''} --model-class opus --effort high --json\`
+Execute the mandatory review immediately via Bash — the script decides which provider runs it (cross-provider Gemini for panel index 0; the host in a fresh context for the rest, or when a quota limit says so) — and return its JSON verbatim as your structured output, \`reviewed_by\` included:
+\`node "${repoRoot}/scripts/sprint/cross-review.mjs" --role design-reviewer --host claude --kind ${kind} --lens ${lens} --panel-index ${lenses.indexOf(lens)} --artifact "${artifact}" --repo-root "${repoRoot}"${kind === 'plan' && sprintFiles && sprintFiles.length ? ` --sprint-files "${sprintFiles.join(',')}"` : ''} --model-class opus --effort high --json\`
 
 Do NOT substitute a self-review if the command fails.`,
       { agentType: 'design-reviewer', schema: REVIEW_SCHEMA, label: `review:${lens}`, phase: 'Review' },
@@ -129,7 +141,7 @@ Return your verdict via the structured output (use downgrade-major / downgrade-m
     )
     // parallel() turns a thrown thunk into null; keep the original finding rather than lose it.
     const kept = findings.map((r, i) => r || { ...review.findings[i], verdict: 'unverified', verifier_note: 'verification failed' })
-    return { lens, died: false, score: review.score, summary: review.summary, findings: kept }
+    return { lens, died: false, score: review.score, summary: review.summary, reviewed_by: review.reviewed_by || null, findings: kept }
   },
 )
 

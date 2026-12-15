@@ -49,6 +49,22 @@ orchestrated in Claude Code (`agy -p`), and **Claude** when orchestrated in Anti
 (`claude -p`, with fallback to `agy -p --model claude-...`). `finding-verifier` and
 `brief-auditor` stay on the host provider so verification is an adversarial second opinion.
 
+**The alternate provider's quota is limited, so the runner budgets it** (the `cross_review`
+key in `scripts/sprint/routing.json`; the script carries the same defaults when the key is
+absent). The single-pass lens (`review`) and `correctness` always go cross-provider;
+`security` and `tests` only when the sprint's tier is `critical`, otherwise they run on the
+**host** provider in a fresh context — and in a design panel only the first lens does. On a
+quota or rate-limit error the runner retries once (~20 s), steps down to the next smaller
+model of the same provider, then falls back to the host provider in a fresh context —
+**except** for a `critical` sprint or one with `risk: high` (`--risk high`), which never fall
+back: the runner exits `5`, the lens is unreviewed, and the sprint parks for you. Every
+result carries `reviewed_by` (provider, model, and `reason` — `budget` | `quota-step-down` |
+`quota-fallback` — when it was not the planned cross-provider model), and `sprint-flow`
+writes it into `review_record` as a `- Reviewed by:` line; paste it with the rest. A
+post-wave or post-train review you dispatch yourself passes `--risk high` when any member
+sprint is `risk: high` or `critical`. This is a standing, recorded policy
+(`docs/DECISION_POLICY.md`), not a per-run call.
+
 **What is enforced, not just asked.** `scripts/hooks/guard.mjs` (wired in
 `.claude/settings.json`) runs before every Bash and file-edit call of every agent: an edit
 inside a sprint worktree outside that sprint's `touches:` is refused (the agent is told to
@@ -495,7 +511,9 @@ order and the rules are identical; only the dispatcher changes:
   findings=<confirmed>/<raised>`.
 - Compose the `review_record` lines yourself, one per finding:
   `- <severity> (<lens>) <file:line> — <description> — fixed <sha> | refuted on
-  verification: <why> | declined: <why>`, or `— no material issues found (…)`.
+  verification: <why> | declined: <why>`, or `— no material issues found (…)`; then one
+  `- Reviewed by: <lens> — <model> (<provider> via <transport>[; <reason>])` line from each
+  review's `reviewed_by`.
 
 Executors cannot be relied on to spawn children in either path — agents started by a
 workflow never can, and environments that cap subagent nesting
@@ -774,7 +792,7 @@ roles are pinned in their agent definitions under `.claude/agents/` and `.agents
 
 The **executor and the reviewer are routed per sprint, by its `tier:`** — how hard the work
 is (`docs/sprints/tier-rubric.md`), assigned by the planner at certification with a
-recorded reason. **Reviewers always execute cross-provider** via
+recorded reason. **Reviewers execute cross-provider** (within the quota budget above) via
 `scripts/sprint/cross-review.mjs` (Gemini 4 in Claude Code; Claude in Antigravity):
 
 | `tier:` | The work is… | Executor (Host) | Reviewer (Cross-provider) |

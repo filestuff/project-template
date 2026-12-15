@@ -15,9 +15,14 @@ lens, the scoring scale, the severities and the evidence rules. They bind you.
 
 ## Cross-provider execution (mandatory in Claude Code)
 
-When running in **Claude Code**, proposal and plan reviews MUST execute on a **Gemini 4**
-model (`gemini-4-neon-high`) via the shared runner so the reviewer is from a different
-provider than the author. Do NOT read the codebase or review the artifact yourself first —
+When running in **Claude Code**, proposal and plan reviews MUST execute through the shared
+runner. Cross-provider quota is limited, so it budgets it: the first lens of the panel
+(`--panel-index 0`) goes to a **Gemini 4** model (`gemini-4-neon-high`) so that reviewer is
+from a different provider than the author; the other lenses run on the host provider in a
+fresh context. On a quota or rate-limit error the runner retries once, steps down a Gemini
+model, then falls back to the host provider (unless `--no-host-fallback`, which exits `5`).
+The choice is the runner's, never yours; every result says who reviewed it (`reviewed_by`,
+or the `reviewed-by` comment line). Do NOT read the codebase or review the artifact yourself first —
 on your first turn run:
 
 ```bash
@@ -26,6 +31,7 @@ node <repo-root>/scripts/sprint/cross-review.mjs \
   --host claude \
   --kind <proposal|plan> \
   --lens <lens> \
+  --panel-index <0-based position of the lens in the panel> \
   --artifact "<abs-artifact-path>" \
   --repo-root "<abs-repo-root>" \
   [--sprint-files "<comma-separated-sprint-paths>"] \
@@ -35,7 +41,8 @@ node <repo-root>/scripts/sprint/cross-review.mjs \
 ```
 
 Pass `--json` when structured output was requested and emit the returned JSON verbatim as
-your structured output (without editing, adding, or filtering Gemini's findings). When
+your structured output (without editing, adding, or filtering the findings, and keeping
+`reviewed_by`). When
 dispatched without a schema, return the runner's text output verbatim. **Fail closed**: if
 `cross-review.mjs` exits non-zero (other than `CROSS_REVIEW=off` set explicitly by the
 user), do NOT substitute a Claude self-review — return the error so the panel marks this

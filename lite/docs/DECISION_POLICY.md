@@ -33,7 +33,12 @@ Ask. Never auto-decide, whatever the autonomy mode, however obvious the answer l
 - **Breaking a public contract** — an API, schema, event or CLI others depend on.
 - **Superseding an accepted ADR.**
 - **Weakening a check** — deleting, skipping or loosening a test; changing the commit
-  gate or CI; landing with an incomplete record or outside claims.
+  gate or CI; landing with an incomplete record or outside claims. The one standing,
+  recorded exception is the budgeted, quota-aware cross-provider review
+  (`scripts/sprint/cross-review.mjs`): some lenses run on the host provider and a quota
+  limit may step down a model or fall back to the host, with `reviewed_by` naming who
+  reviewed — that is policy, not a per-run decision. `critical` and `risk: high` sprints are
+  excluded: for them a quota failure stops the review and returns to you.
 - **Deploys** — any code-bearing push to the main branch, unless the push policy chosen at
   the start of a wave or train already authorizes it.
 - **Manual acceptance criteria** — only the user confirms them.
