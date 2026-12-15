@@ -21,7 +21,7 @@ Run `/bootstrap-project` in a Claude Code session inside (or pointed at) the tar
 asks the questions, copies the right tier, fills placeholders, merges CLAUDE.md/settings.json
 safely, and validates the result. Manual install: copy `lite/` into the repo root, then (for
 full) copy `full-overlay/` over it, then (for the optional orca tier) `orca-overlay/`, replace every `{{PLACEHOLDER}}` (see
-`template.config.json`), and `chmod +x scripts/sprint/*.sh scripts/hooks/*.mjs`.
+`template.config.json`), and `chmod +x scripts/sprint/*.sh scripts/hooks/*.mjs scripts/hooks/*.sh`.
 
 ## Workflow at a glance
 
@@ -127,6 +127,7 @@ taste` lists what was decided on your behalf.
 | `/correct`, `/blast-radius`, `/benchmark-checklist` skills (user-invoked only) + `docs/principles/` (seven short design principles with an index) — copied unmodified from pstack, MIT | ✅ | ✅ |
 | `DOC_HEALTH.md` staleness gate, `TODOS.md` ledger, ADRs | ✅ | ✅ |
 | Commit gate (`scripts/sprint/gate.sh`, single source of truth) | ✅ | ✅ |
+| Shape limits at commit (`quality-check.mjs` ratchet + git pre-commit hook: function length / branches / nesting / parameters via ruff, Biome or ESLint adapters, no inheritance for reuse, narrating comments; tuned in `scripts/sprint/quality.json`) | ✅ | ✅ |
 | Update checks + `/template-upgrade` (three-way merge, migrations) | ✅ | ✅ |
 | Planning gates (scope challenge, coverage map, readiness checklist, `PLANNING_LEARNINGS.md` loop) | ✅ | ✅ |
 | Proposal rigor tiers + production-readiness sections, design-it-twice | ✅ | ✅ |
@@ -256,6 +257,10 @@ norms — each project grows its own in `.claude/skills/` alongside its `AGENTS.
 `/review` skill's "Project-Specific Checks" section and its Learnings check are the intake
 funnel: conventions that keep coming up in review graduate into per-project skills.
 
+The shape limits are the deliberate exception in kind, not in spirit: a stack-neutral ratchet
+(`quality-check.mjs`) with per-tool adapters that only measure shape — function size, nesting,
+parameters, inheritance, comments — never a language's style or idioms.
+
 ## What varies per project
 
 | Placeholder / mechanism | Where | Example |
@@ -270,4 +275,5 @@ funnel: conventions that keep coming up in review graduate into per-project skil
 | `scripts/sprint/claims-tokens.json` | full tier; claim-token definitions | see file |
 | `scripts/sprint/ci-gates.json` | full tier; required CI workflows + optional deploy environment for `verify-ci.sh` | `{"workflows":[{"name":"CI","file":"ci.yml"}]}` |
 | `scripts/sprint/worktree-links.json` | full tier; worktree env files + (link mode) shared dependency dirs | `{"envFiles":[".env"]}` |
+| `scripts/sprint/quality.json` | all tiers; shape-limit thresholds, which linter adapters run (and their command), code/exclude globs, built-in check settings; seeded by `quality-check.mjs --init` | `{"thresholds":{"maxParams":5},"adapters":{"ruff":{"enabled":true,"command":"uv run --no-sync ruff"}}}` |
 | Tag→doc table + DOC_HEALTH rows | PROTOCOL / DOC_HEALTH; seeded by bootstrap from a doc scan | — |

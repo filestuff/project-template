@@ -166,13 +166,13 @@ const CODE_REVIEW_SCHEMA = {
 
 const CODE_LENS_FOCUS = {
   correctness:
-    "correctness and logic — high-risk: deep pass. Trace the callers of changed shared code; run the failure-modes check per new codepath. Name any bug-hider the diff adds — a guard for a state that should never exist, a retry, a swallowed error, a clamp, discarded state (docs/principles/fix-root-causes.md) — and any leftover compatibility shim or parallel old+new API with no external users (docs/principles/migrate-callers-then-delete-legacy-apis.md).",
+    "correctness and logic — high-risk: deep pass. Trace the callers of changed shared code; run the failure-modes check per new codepath. Name any bug-hider the diff adds — a guard for a state that should never exist, a retry, a swallowed error, a clamp, discarded state (docs/principles/fix-root-causes.md) — and any leftover compatibility shim or parallel old+new API with no external users (docs/principles/migrate-callers-then-delete-legacy-apis.md). Also flag inheritance used for reuse and comments that narrate code (docs/ENGINEERING_PRINCIPLES.md, Shape limits).",
   security:
     "security and data — auth and permissions, input crossing a trust boundary, secrets, irreversible data mutation, migrations, and any cross-sprint or public contract this diff changes. High-risk: deep pass.",
   tests:
     "tests — do they assert the observable behaviour the change introduces; was any test loosened, skipped or deleted to make the diff pass; is each acceptance criterion actually demonstrated. Apply the two-edit test (docs/principles/test-behavior-not-implementation.md): break the behaviour and the test must fail; change only internals and it must keep passing. Flag a test whose expected value is computed by the code under test, or that asserts on data the test built itself.",
   review:
-    "the standard pass across correctness, security, tests and quality. Two things in brief: tests must fail when the behaviour breaks and survive an internals-only change (docs/principles/test-behavior-not-implementation.md); and flag bug-hiders the diff adds (guards for impossible states, retries, swallowed errors, clamps — docs/principles/fix-root-causes.md) and compatibility shims or parallel old+new APIs with no external users (docs/principles/migrate-callers-then-delete-legacy-apis.md).",
+    "the standard pass across correctness, security, tests and quality. Two things in brief: tests must fail when the behaviour breaks and survive an internals-only change (docs/principles/test-behavior-not-implementation.md); and flag bug-hiders the diff adds (guards for impossible states, retries, swallowed errors, clamps — docs/principles/fix-root-causes.md) and compatibility shims or parallel old+new APIs with no external users (docs/principles/migrate-callers-then-delete-legacy-apis.md). Also flag inheritance used for reuse and comments that narrate code (docs/ENGINEERING_PRINCIPLES.md, Shape limits).",
 };
 
 const CLAUDE_READ_ONLY_TOOLS =

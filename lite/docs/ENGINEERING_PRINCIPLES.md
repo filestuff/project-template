@@ -89,6 +89,31 @@ isn't lazy, it's a second bug. (`/debug` — `.claude/skills/debug/SKILL.md` —
 procedure; this is the principle.) A guard is a fix only when the state it handles is
 legitimate — see `docs/principles/fix-root-causes.md`.
 
+## Shape limits (enforced at commit)
+
+A git pre-commit hook (and `scripts/sprint/gate.sh`) runs `scripts/sprint/quality-check.mjs`.
+It refuses a commit that adds code over these limits:
+
+- **Functions** — at most 50 lines (ruff: statements), 10 branches (ESLint/Biome: the nearest
+  measure, cyclomatic or cognitive complexity), nesting depth 4, 5 parameters.
+- **Composition over inheritance** — a new class may not extend a project class. Hold the
+  collaborator as a field and delegate. Exceptions, enums, protocols and the framework bases
+  listed in `quality.json` are fine.
+- **Comments** — write code that needs few. Keep a comment only when it explains something
+  outside the code's control (an external constraint, a non-obvious why). A comment that
+  explains confusing code is a reason to fix the code: rename, extract, simplify, delete the
+  comment. No commented-out code; no `noqa` / `biome-ignore` / `@ts-expect-error` without a
+  reason on the same line.
+
+**It is a ratchet, not a baseline.** Only what a change adds is judged: a file may keep the
+violations it already had and may not gain any, so existing code never blocks you and touching
+an over-long function is fine as long as you do not make it worse. When the hook refuses, fix
+the shape (`docs/principles/minimize-reader-load.md` for length and depth,
+`docs/principles/model-the-domain.md` for branching and parameters). Never raise a threshold,
+add an exclusion, silence the tool or restructure a test to get past it: tuning lives in
+`scripts/sprint/quality.json`, and loosening a limit or removing the hook is the user's
+decision (`docs/DECISION_POLICY.md`, "weakening a check").
+
 ## Hard carve-outs — never simplified away
 
 Minimalism has a floor. These are never cut in the name of YAGNI/KISS:
@@ -116,6 +141,9 @@ code*, not the flimsier algorithm.
 | Reimplements what the codebase/stdlib/an installed dep already provides | Ladder (rungs 2–5) | Delete it; call the existing thing |
 | Guard/fix added at one caller of a shared function | Root cause | Grep all callers; fix the shared function once |
 | A guard, retry or catch that only hides a bad state | [Fix root causes](principles/fix-root-causes.md) | Find what produced the state; fix it there |
+| A function past the limits, or a long tree of `if`/`else` | Shape limits, [Model the domain](principles/model-the-domain.md) | Split it; replace the branching with a table or state machine |
+| A subclass that exists to reuse its parent's code | Composition over inheritance (SOLID) | Hold the collaborator as a field and delegate |
+| A comment explaining what the next lines do | KISS, [Minimize reader load](principles/minimize-reader-load.md) | Rename or extract until the comment is redundant; delete it |
 | New file where an existing module had room | Ladder tie-breakers | Fold it into the existing file |
 | Test still passes when the behavior breaks, or fails on a pure refactor | [Test behavior, not implementation](principles/test-behavior-not-implementation.md) | Assert what callers observe |
 | Hard to trace: one-caller wrappers, state mutated from many places | [Minimize reader load](principles/minimize-reader-load.md) | Inline forwarding layers; narrow state scope |

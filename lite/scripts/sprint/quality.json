@@ -1,0 +1,32 @@
+{
+  "$comment": "Shape limits. Read by scripts/sprint/quality-check.mjs (the git pre-commit hook and gate.sh). One place to tune: edit the thresholds here. Loosening one is the user's decision (docs/DECISION_POLICY.md). Omitted keys use the template defaults.",
+  "version": 1,
+  "onMissingTool": "warn",
+  "thresholds": {
+    "maxFunctionLines": 50,
+    "maxBranches": 10,
+    "maxNesting": 4,
+    "maxParams": 5,
+    "maxComplexity": 10,
+    "maxCognitiveComplexity": 15
+  },
+  "adapters": {
+    "ruff": {
+      "enabled": false,
+      "command": "ruff"
+    },
+    "biome": {
+      "enabled": false,
+      "command": "./node_modules/.bin/biome"
+    },
+    "eslint": {
+      "enabled": false,
+      "command": "./node_modules/.bin/eslint"
+    }
+  },
+  "builtin": {
+    "inheritance": {
+      "frameworkBases": []
+    }
+  }
+}

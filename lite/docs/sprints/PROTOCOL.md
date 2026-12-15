@@ -155,6 +155,11 @@ Phase 2 solo exactly as written.
   decision, with the decision (`Principle: <name> → <what you did differently>`) — a citation
   with no decision means it was not applied. The bar in the brief is the whole bar: add no
   gate, sign-off or review round above its criteria and `scripts/sprint/gate.sh`.
+- **Shape limits.** The git pre-commit hook (and `scripts/sprint/gate.sh`) refuses added code
+  with over-long or branchy functions, inheritance for reuse, or comments that narrate code
+  (`docs/ENGINEERING_PRINCIPLES.md`, "Shape limits"). When it refuses, fix the shape — never
+  the threshold, and never restructure a test or silence the tool (`noqa`, `biome-ignore`) to
+  get past it.
 - Read deliverables sequentially (1, 2, 3 …). The sprint file is the source of truth;
   under parallel dispatch each implementer reads only its own deliverable.
 - For each deliverable:

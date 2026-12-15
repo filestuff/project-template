@@ -70,6 +70,10 @@ uses the diff-base (duty 6).
      state. In `### Outcome` name each principle that changed a decision, with the
      decision (`Principle: <name> → <what you did differently>`). A citation with no
      decision means it was not applied — leave it out.
+   - **Shape limits.** The pre-commit hook and `gate.sh` refuse added over-long or branchy
+     functions, inheritance for reuse and narrating comments (`docs/ENGINEERING_PRINCIPLES.md`,
+     "Shape limits"). Fix the shape — never the threshold; never restructure a test or silence
+     the tool (`noqa`, `biome-ignore`) to pass. Past two honest attempts: BLOCKED with the question.
    - **Failing first.** A deliverable that fixes a bug or adds a tested behaviour: run
      the test before the change and see it fail for the intended reason, then record it
      (duty 5). If no cheap honest test path exists (broad harness, brittle mocks,

@@ -33,7 +33,8 @@ Ask. Never auto-decide, whatever the autonomy mode, however obvious the answer l
 - **Breaking a public contract** — an API, schema, event or CLI others depend on.
 - **Superseding an accepted ADR.**
 - **Weakening a check** — deleting, skipping or loosening a test; changing the commit
-  gate or CI; landing with an incomplete record or outside claims. The one standing,
+  gate or CI; raising a shape limit or adding an exclusion in `scripts/sprint/quality.json`,
+  or removing the git pre-commit hook; landing with an incomplete record or outside claims. The one standing,
   recorded exception is the budgeted, quota-aware cross-provider review
   (`scripts/sprint/cross-review.mjs`): some lenses run on the host provider and a quota
   limit may step down a model or fall back to the host, with `reviewed_by` naming who

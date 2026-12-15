@@ -6,12 +6,16 @@
 // (including agents spawned by workflow scripts). Zero-dependency.
 //
 //   main-guard       (both tiers)  Bash: force-pushing or deleting the main branch.
+//   quality-guard    (both tiers)  Subagents only: `git commit --no-verify` (it skips the git
+//                                  pre-commit shape-limit check), `install-git-hooks.sh
+//                                  --uninstall`, and edits to scripts/sprint/quality.json or
+//                                  scripts/sprint/quality/ — loosening a limit is the user's
+//                                  decision (docs/DECISION_POLICY.md, "weakening a check").
 //   claim-guard      (full tier)   Edit/Write/NotebookEdit/MultiEdit inside a sprint
 //                                  worktree: only paths the sprint's `touches:` claims
 //                                  (plus its own sprint file and evidence directory).
-//   lifecycle-guard  (full tier)   Bash, subagents only: the lifecycle scripts, any
-//                                  `git push`, and `git commit --no-verify` belong to the
-//                                  orchestrator.
+//   lifecycle-guard  (full tier)   Bash, subagents only: the lifecycle scripts and any
+//                                  `git push` belong to the orchestrator.
 //   done-gate        (full tier)   StructuredOutput from a `sprint-executor` claiming DONE:
 //                                  its Completion Log must pass close-check.mjs and its
 //                                  worktree must be committed. The gate HOLDS: a failing DONE
@@ -25,8 +29,8 @@
 //                                  failure not held: Manual criteria are the user's to
 //                                  confirm at close, and `land` still refuses until they are.
 //
-// "Full tier" means scripts/sprint/claims.mjs exists in the repo; without it those three
-// guards have no opinion, so one settings.json serves both tiers.
+// "Full tier" means scripts/sprint/claims.mjs exists in the repo; without it claim-guard,
+// lifecycle-guard and done-gate have no opinion, so one settings.json serves both tiers.
 //
 // A guard is EARLY FEEDBACK, not the guarantee: a shell redirect can write a file no
 // Edit hook sees, and command parsing is best-effort. The guarantee for claims is the
@@ -255,6 +259,26 @@ function currentBranch(dir) {
   }
 }
 
+// ---------------------------------------------------------------- quality-guard
+const QUALITY_FILES = /(^|\/)scripts\/sprint\/quality(\.json|\/)/;
+
+function qualityBashGuard(w, git) {
+  if (git && git.sub === "commit" && git.args.some((a) => a === "--no-verify" || (/^-[a-zA-Z]+$/.test(a) && a.includes("n")))) {
+    deny("QUALITY-GUARD: `git commit --no-verify` skips the pre-commit shape-limit check (scripts/sprint/quality-check.mjs) and the commit gate. Fix what the check reports — the shape of the code, never the thresholds — and commit normally. If the check itself is wrong, return BLOCKED with that as the question.");
+  }
+  const at = ["bash", "sh"].includes(basename(w[0] ?? "")) ? 1 : 0;
+  if (/(^|\/)install-git-hooks\.sh$/.test(norm(w[at] ?? "")) && w.includes("--uninstall")) {
+    deny("QUALITY-GUARD: removing the git pre-commit hook weakens a check, which is the user's decision (docs/DECISION_POLICY.md). Leave it installed; if the hook is wrong, return BLOCKED with that as the question.");
+  }
+}
+
+function qualityEditGuard(input) {
+  if (!input.agent_id) return; // the main session is the user's own
+  const target = input.tool_input?.file_path ?? input.tool_input?.notebook_path ?? input.tool_input?.Path ?? input.tool_input?.path;
+  if (typeof target !== "string" || !QUALITY_FILES.test(norm(target))) return;
+  deny("QUALITY-GUARD: scripts/sprint/quality.json and scripts/sprint/quality/ set the shape limits. Loosening a limit is the user's decision (docs/DECISION_POLICY.md, weakening a check) — fix the code's shape instead, or return BLOCKED with the question.");
+}
+
 // ---------------------------------------------------------------- Bash guards
 const LIFECYCLE = /(^|\/)scripts\/sprint\/(start|unstart|merge-sprint|lock|reserve-wave|push-main|assemble-train|ledger-push)\.sh$/;
 
@@ -292,6 +316,9 @@ function bashGuard(input, projectDir) {
         }
       }
 
+      // quality-guard — a subagent may not bypass or remove the shape-limit hook.
+      if (isSubagent) qualityBashGuard(w, git);
+
       // lifecycle-guard — the orchestrator owns every mutation of main.
       if (isSubagent && fullTier) {
         // Only when the script is what RUNS — `cat scripts/sprint/start.sh` is just reading.
@@ -305,9 +332,6 @@ function bashGuard(input, projectDir) {
         const claims = [0, 1].find((k) => /(^|\/)scripts\/sprint\/claims\.mjs$/.test(norm(w[k] ?? "")) && (k === 0 || basename(w[0]) === "node"));
         if (claims !== undefined && w[claims + 1] === "add") deny("LIFECYCLE-GUARD: `claims.mjs add` is a locked commit on main and belongs to the orchestrator. Return NEEDS_CLAIM with the path instead.");
         if (git && git.sub === "push") deny("LIFECYCLE-GUARD: subagents never push — pushes are settled by the orchestrator at the wave's checkpoints (push-main.sh). Commit on your branch and return your status.");
-        if (git && git.sub === "commit" && git.args.some((a) => a === "--no-verify" || (/^-[a-zA-Z]+$/.test(a) && a.includes("n")))) {
-          deny("LIFECYCLE-GUARD: `git commit --no-verify` skips the commit gate. Run scripts/sprint/gate.sh, fix what fails, and commit normally. If the gate itself is wrong, return BLOCKED with that as the question.");
-        }
       }
     }
   }
@@ -414,7 +438,10 @@ try {
   const tool = input.tool_name;
   if (tool === "Bash" || tool === "run_command") bashGuard(input, projectDir);
   else if (tool === "StructuredOutput" || tool === "finish") doneGate(input, projectDir);
-  else if (["Edit", "Write", "NotebookEdit", "MultiEdit", "edit_file", "write_file"].includes(tool)) claimGuard(input);
+  else if (["Edit", "Write", "NotebookEdit", "MultiEdit", "edit_file", "write_file"].includes(tool)) {
+    qualityEditGuard(input);
+    claimGuard(input);
+  }
 } catch (e) {
   process.stderr.write(`guard.mjs: internal error, allowing the action (${e.message})\n`);
 }
