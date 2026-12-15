@@ -19,8 +19,11 @@ sprint will consume is high-risk **and** `standard`.
 | `critical` | hard **and** unforgiving: a wrong answer loses data, breaks security, or cannot be undone | stronger model, extra-high effort | stronger model, extra-high effort |
 
 The models behind "cheaper" and "stronger" are in `scripts/sprint/routing.json` (full
-tier). In the lite tier nothing is routed automatically — the tier tells you which model
-to run the sprint's session on.
+tier), which maps abstract tiers to Claude models (`sonnet` / `opus`) in Claude Code and to
+their Gemini 4 peers (`gemini-4-hydrogen` / `gemini-4-neon`) in Antigravity, while routing
+reviewers to the alternate provider via `scripts/sprint/cross-review.mjs`. In the lite tier
+nothing is routed automatically for execution — the tier tells you which model to run the
+sprint's session on, and `cross-review.mjs` applies the same table for reviews.
 
 ## Who sets it, and when
 

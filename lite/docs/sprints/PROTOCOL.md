@@ -252,11 +252,12 @@ on the Close checklist's `ADR check` row either way (`— ADR-NNN` or `— none:
 
 Check the sprint's diff against the risk-tier table in `docs/sprints/review-calibration.md`
 (auth/permissions, schema/migrations, public contracts, test deletion/loosening, secrets,
-payment/irreversible mutation, trust-boundary parsing). **High-risk** → dispatch one
-`reviewer` subagent (fresh context) over the diff before closing; fix Critical/Important
-findings and re-run the gate. **Not high-risk** → skip — do not add a review pass to every
-sprint; depth scales with blast radius. Record the outcome under `### Review`: findings by
-severity with disposition (`— fixed <sha>` / `— declined: <why>`), or the literal
+payment/irreversible mutation, trust-boundary parsing). **High-risk** → run a fresh-context
+**cross-provider** `reviewer` pass over the diff before closing (`scripts/sprint/cross-review.mjs`
+— Gemini 4 when running in Claude Code; Claude when running in Antigravity); fix
+Critical/Important findings and re-run the gate. **Not high-risk** → skip — do not add a review
+pass to every sprint; depth scales with blast radius. Record the outcome under `### Review`:
+findings by severity with disposition (`— fixed <sha>` / `— declined: <why>`), or the literal
 `— not run: low risk (Step 3.5)`.
 
 ### Step 3.6: Proposal Stage Check

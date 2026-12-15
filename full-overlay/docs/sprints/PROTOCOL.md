@@ -465,15 +465,16 @@ tick it. Then run the full lint (no `--awaiting-doc-sync`) and fix until exit 0.
 
 Check the sprint's diff against the risk-tier table in `docs/sprints/review-calibration.md`
 (auth/permissions, schema/migrations, public contracts, test deletion/loosening, secrets,
-payment/irreversible mutation, trust-boundary parsing). **High-risk** → dispatch one
-`reviewer` subagent (fresh context, diff base = the sprint branch vs `main`) before
-preparing the merge; fix Critical/Important findings and re-run `gate.sh`. **Not
-high-risk** → skip — review depth scales with blast radius; do not add a pass to every
-sprint. Record the outcome under `### Review`: findings by severity with disposition
+payment/irreversible mutation, trust-boundary parsing). **High-risk** → run a fresh-context
+**cross-provider** `reviewer` pass (diff base = the sprint branch vs `main`, via
+`scripts/sprint/cross-review.mjs` — Gemini 4 when running in Claude Code; Claude when running
+in Antigravity) before preparing the merge; fix Critical/Important findings and re-run
+`gate.sh`. **Not high-risk** → skip — review depth scales with blast radius; do not add a pass
+to every sprint. Record the outcome under `### Review`: findings by severity with disposition
 (`— fixed <sha>` / `— declined: <why>`), or the literal `— not run: low risk (Step 3.5)`.
-(Wave/train sprints skip this step entirely — every one of them is reviewed
-independently by the orchestration layer before it lands, and that review's record is
-written into `### Review` at land; see ORCHESTRATION.md Steps 4–5.)
+(Wave/train sprints skip this step entirely — every one of them is reviewed independently
+by the orchestration layer on the alternate provider before it lands, and that review's record
+is written into `### Review` at land; see ORCHESTRATION.md Steps 4–5.)
 
 ### Step 3.6: Proposal Stage Check (solo sprints only)
 

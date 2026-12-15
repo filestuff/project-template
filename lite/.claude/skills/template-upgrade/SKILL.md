@@ -122,8 +122,16 @@ node scripts/template/upgrade.mjs merge-claude-block --rendered "$STATE/work/new
 node scripts/template/upgrade.mjs merge-settings --new "$STATE/work/new-render/files/.claude/settings.json"
 ```
 
-`merge-claude-block` exit 3 means CLAUDE.md is missing its
-`<!-- BEGIN project-template -->` / `<!-- END project-template -->` markers —
+If the new render also ships Antigravity files (`$STATE/work/new-render/gemini-block.md` and
+`$STATE/work/new-render/files/.agents/hooks.json`, v1.22.0+):
+
+```
+node scripts/template/upgrade.mjs merge-gemini-block --rendered "$STATE/work/new-render/gemini-block.md"
+node scripts/template/upgrade.mjs merge-hooks --new "$STATE/work/new-render/files/.agents/hooks.json"
+```
+
+`merge-claude-block` / `merge-gemini-block` exit 3 means `CLAUDE.md` (or `GEMINI.md`) is
+missing its `<!-- BEGIN project-template -->` / `<!-- END project-template -->` markers —
 show the user the rendered block and where the markers should wrap it, let them
 place the markers (or paste the block manually), then re-run.
 

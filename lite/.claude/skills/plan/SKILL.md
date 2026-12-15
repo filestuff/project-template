@@ -325,7 +325,9 @@ source proposal's Rigor is `standard` or `critical`, or any sprint is `risk: hig
 1–2 sprint low-risk breakdown skips it — say so in one line ("plan panel: skipped —
 2 low-risk sprints").
 
-The panel is four fresh-context `design-reviewer` subagents, one per plan lens —
+The panel is four fresh-context `design-reviewer` subagents — executing cross-provider on
+**Gemini 4** via `scripts/sprint/cross-review.mjs --role design-reviewer --host claude`,
+while `finding-verifier` stays on Claude — one per plan lens —
 **coverage**, **slicing**, **contracts**, **executability** (`docs/proposals/review-lenses.md`)
 — blind to each other and to this conversation. With the Workflow tool:
 `Workflow({ name: "design-review", args: { kind: "plan", artifact: "<abs source path>",

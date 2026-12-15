@@ -23,7 +23,7 @@ set -euo pipefail
 
 SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 MAX_LISTED=20
-LEDGER_PATHS='^(docs/|\.claude/)'
+LEDGER_PATHS='^(docs/|\.claude/|\.agents/)'
 
 # sprint_id_of <subject> — the one sprint id a commit belongs to, or "".
 # Keep in sync with push-main.sh's copy (both self-tests pin the same table).

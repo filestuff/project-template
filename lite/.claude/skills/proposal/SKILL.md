@@ -312,7 +312,10 @@ and the evidence rules; the Rigor tier selects the lenses:
 | standard | feasibility, architecture, scope |
 | critical | feasibility, architecture, scope, operability, tests — plus security (auth, secrets, payments, trust boundary) and data (stored data or schema) when touched |
 
-**Running it.** When the Workflow tool is available, run
+**Running it.** Each `design-reviewer` lens executes cross-provider on **Gemini 4** via
+`scripts/sprint/cross-review.mjs --role design-reviewer --host claude` (while
+`finding-verifier` stays on Claude for adversarial verification). When the Workflow tool is
+available, run
 `Workflow({ name: "design-review", args: { kind: "proposal", artifact:
 "<abs path to the proposal>", repoRoot: "<abs repo root>", lenses: [...] } })` — it runs
 the lenses, verifies the findings and returns the structured result below. Otherwise do

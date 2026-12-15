@@ -1,0 +1,966 @@
+# sprint_flow — Antigravity dynamic workflow for one started sprint, from execution to
+# "ready to land".
+#
+# Phases:
+#   Execute   sprint-executor on Gemini 4 peer for the sprint's tier (flash for routine/standard,
+#             pro for complex/critical); BLOCKED -> arbiter (pro); ESCALATE -> next tier.
+#   Doc-sync  doc-sync (flash) over the branch diff; executor applies edits & ticks Close rows.
+#   Review    cross-provider Claude reviewer(s) via scripts/sprint/cross-review.mjs --host gemini
+#             (1 pass or 3 focused lenses for risk: high; respects reviewer_lens.tests).
+#   Verify    host-provider Gemini finding-verifier (flash) refutes Critical/Important findings.
+#   Fix       bounded fix loop (max 2 rounds) on sprint-executor + finding-verifier re-checks.
+import asyncio
+import json
+import os
+import re
+
+MAX_ARBITER_ROUNDS = 2
+MAX_FIX_ROUNDS = 2
+
+STATUS_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["status", "stage", "sprint", "worktree", "commits", "gate", "close_check", "concerns"],
+    "properties": {
+        "status": {"enum": ["DONE", "BLOCKED", "NEEDS_CLAIM", "PLAN_GAP", "ESCALATE"]},
+        "stage": {"enum": ["execute", "close", "fix"]},
+        "sprint": {"type": "string"},
+        "worktree": {"type": "string"},
+        "commits": {"type": "array", "items": {"type": "string"}},
+        "gate": {"type": "string"},
+        "close_check": {"type": "string"},
+        "concerns": {"type": "string"},
+        "question": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["question", "context", "options", "default"],
+            "properties": {
+                "question": {"type": "string"},
+                "context": {"type": "string"},
+                "options": {"type": "array", "items": {"type": "string"}},
+                "default": {"type": "string"},
+            },
+        },
+        "needs_claim_paths": {"type": "array", "items": {"type": "string"}},
+        "plan_gap": {"type": "string"},
+        "escalation": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["reason", "tried", "state", "next"],
+            "properties": {
+                "reason": {"enum": ["repeated-failure", "beyond-capability", "carve-out-uncertainty"]},
+                "tried": {"type": "string"},
+                "state": {"type": "string"},
+                "next": {"type": "string"},
+            },
+        },
+        "fixes": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["id", "disposition", "detail"],
+                "properties": {
+                    "id": {"type": "string"},
+                    "disposition": {"enum": ["fixed", "disputed"]},
+                    "detail": {"type": "string"},
+                },
+            },
+        },
+    },
+}
+
+ARBITER_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["class", "decision", "principle", "needs", "needs_detail", "record"],
+    "properties": {
+        "class": {"enum": ["mechanical", "taste", "reserved"]},
+        "decision": {"type": "string"},
+        "principle": {"type": "string"},
+        "rejected": {"type": "string"},
+        "undo": {"type": "string"},
+        "needs": {"enum": ["none", "claim", "scope"]},
+        "needs_detail": {"type": "string"},
+        "record": {"type": "string"},
+        "ask_user": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["question", "stake", "options", "recommended"],
+            "properties": {
+                "question": {"type": "string"},
+                "stake": {"type": "string"},
+                "options": {"type": "array", "items": {"type": "string"}},
+                "recommended": {"type": "string"},
+            },
+        },
+    },
+}
+
+DOCSYNC_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["docs_synced", "new_docs_registered", "adr_check", "doc_edits", "adr_needed", "evidence"],
+    "properties": {
+        "docs_synced": {"type": "string"},
+        "new_docs_registered": {"type": "string"},
+        "adr_check": {"type": "string"},
+        "doc_edits": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["path", "change"],
+                "properties": {"path": {"type": "string"}, "change": {"type": "string"}},
+            },
+        },
+        "adr_needed": {"type": "string"},
+        "evidence": {"type": "string"},
+    },
+}
+
+VERDICT_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["verdict", "evidence", "note"],
+    "properties": {
+        "verdict": {"enum": ["confirmed", "refuted", "downgrade-major", "downgrade-minor", "unverified"]},
+        "evidence": {"type": "string"},
+        "note": {"type": "string"},
+    },
+}
+
+RECHECK_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["resolved", "evidence"],
+    "properties": {
+        "resolved": {"type": "boolean"},
+        "evidence": {"type": "string"},
+    },
+}
+
+wave_id = args.get("waveId", "")
+repo_root = args.get("repoRoot")
+ledger_dir = args.get("ledgerDir")
+sprint = args.get("sprint")
+routing = args.get("routing")
+resume = args.get("resume")
+mode = args.get("mode") or "wave"
+autonomy = args.get("autonomy") or "gated"
+
+if not sprint or not re.match(r"^S-\d+$", sprint.get("id") or "") or not sprint.get("worktree"):
+    raise ValueError("args.sprint needs id (S-NNN) and worktree")
+if not repo_root or not routing or not routing.get("roles") or not isinstance(routing.get("escalation"), list):
+    raise ValueError("args.repoRoot and args.routing (scripts/sprint/routing.json) are required")
+
+sprint_id = sprint["id"]
+wt = sprint["worktree"]
+high_risk = sprint.get("risk") == "high"
+escalation = routing["escalation"]
+roles = routing["roles"]
+gemini_models = (routing.get("providers") or {}).get("gemini", {}).get("models") or {}
+DEFAULT_TIERS = {"haiku": "flash_lite", "sonnet": "flash", "opus": "pro", "fable": "pro"}
+
+
+def get_role(path):
+    cur = roles
+    for k in path.split("."):
+        if not isinstance(cur, dict):
+            return None
+        cur = cur.get(k)
+    return cur
+
+
+def agy_tier(role_spec, default="flash"):
+    alias = (role_spec or {}).get("model")
+    if not alias:
+        return default
+    entry = gemini_models.get(alias)
+    if isinstance(entry, dict) and entry.get("tier"):
+        return entry["tier"]
+    return DEFAULT_TIERS.get(alias, default)
+
+
+TIERS = ["routine", "standard", "complex", "critical"]
+
+
+def known_tier(t):
+    return bool(t and get_role(f"executor.{t}") and f"executor.{t}" in escalation)
+
+
+ladder_top = (escalation[-1] if escalation else "executor.standard").split(".")[-1]
+req_tier = sprint.get("tier")
+if known_tier(req_tier):
+    start_tier = req_tier
+elif req_tier in TIERS and TIERS.index(req_tier) > TIERS.index("standard"):
+    start_tier = ladder_top
+else:
+    start_tier = "standard"
+
+assigned_tier = sprint.get("assignedTier") if sprint.get("assignedTier") in TIERS else start_tier
+if req_tier and req_tier != start_tier:
+    log(f'{sprint_id}: tier "{req_tier}" is not in routing.json — running as {start_tier}')
+
+state = {
+    "rung": escalation.index(f"executor.{start_tier}") if f"executor.{start_tier}" in escalation else 0,
+    "last": None,
+    "doc_sync": None,
+    "arbiter_calls": 0,
+}
+
+
+def tier_name():
+    idx = state["rung"]
+    return escalation[idx] if 0 <= idx < len(escalation) else f"executor.{start_tier}"
+
+
+def current_tier():
+    return tier_name().split(".")[-1]
+
+
+def reviewer_role():
+    r = roles.get("reviewer")
+    if isinstance(r, dict) and (r.get("model") or r.get("effort")):
+        return r
+    if isinstance(r, dict):
+        return r.get(current_tier()) or r.get("standard") or {"model": "opus", "effort": "high"}
+    return {"model": "opus", "effort": "high"}
+
+
+def lens_role(lens_key):
+    rl = roles.get("reviewer_lens") or {}
+    o = rl.get(lens_key)
+    if o and (o.get("model") or o.get("effort")) and current_tier() not in (o.get("except") or []):
+        return o
+    return reviewer_role()
+
+
+attempt = sprint.get("attempt") if isinstance(sprint.get("attempt"), int) and sprint["attempt"] > 0 else 1
+decisions = []
+escalations = []
+
+diff_spec = (
+    f'git -C "{wt}" diff {sprint["diffBase"]}..HEAD'
+    if mode == "train" and sprint.get("diffBase")
+    else f'git -C "{wt}" diff main...HEAD'
+)
+
+ledger_path = ledger_dir or f"{repo_root}/.claude/sprint-orchestration/{wave_id}/"
+train_note = (
+    f" (diff-base SHA {sprint['diffBase']} — never rewrite commits before it)"
+    if mode == "train" and sprint.get("diffBase")
+    else ""
+)
+base_block = (
+    f"- Sprint: **{sprint_id}**\n"
+    f"- Worktree (work ONLY here, via git -C / absolute paths): {wt}\n"
+    f"- Repo root: {repo_root}\n"
+    f"- Wave ledger dir (your pointer report goes here): {ledger_path}\n"
+    f"- Mode: {mode}{train_note}"
+)
+
+STAGE_NOTE = {
+    "execute": (
+        'Your stage is **execute**: set `stage: "execute"` in your structured output. '
+        "Fill the Completion Log, but leave the `Docs synced` / `New docs registered` / "
+        "`ADR check` Close rows UNCHECKED — the doc-sync pass runs after you and you will "
+        "be handed their outcomes. Lint with `close-check.mjs <file> --awaiting-doc-sync`."
+    ),
+    "close": (
+        'Your stage is **close**: set `stage: "close"` in your structured output. '
+        "Your record must now pass the full `close-check.mjs <file>` (no flag)."
+    ),
+    "fix": (
+        'Your stage is **fix**: set `stage: "fix"` in your structured output. '
+        "Your record must keep passing the full `close-check.mjs <file>`."
+    ),
+}
+
+
+def executor_prompt(directive, stage="execute"):
+    body = (
+        f'**You are continuing this sprint, not starting it.** Read `git -C "{wt}" log --oneline` '
+        f"and the sprint file's Pre-Sprint Decisions first — committed work persists on the branch; "
+        f"do not redo it.\n\n{directive}"
+        if directive
+        else "Execute the sprint per your instructions."
+    )
+    return (
+        f"You are the sprint-executor subagent for sprint **{sprint_id}** — follow your agent "
+        f"instructions (.agents/agents/sprint-executor.md).\n\n{base_block}\n- {STAGE_NOTE[stage]}\n\n"
+        f"{body}\n\nReturn your status via finish (always include your sprint id and worktree path)."
+    )
+
+
+def make_outcome(review_obj):
+    fix_r = review_obj["rounds"] if review_obj else 0
+    conf = review_obj["counts"]["confirmed"] if review_obj else 0
+    raised = review_obj["counts"]["raised"] if review_obj else 0
+    return (
+        f"assigned={assigned_tier} final={current_tier()} runs={attempt} "
+        f"escalations={len(escalations)} arbiter={state['arbiter_calls']} "
+        f"fix_rounds={fix_r} findings={conf}/{raised}"
+    )
+
+
+def build_result(status, last_status, extra=None):
+    extra = extra or {}
+    out = {
+        "sprint": sprint_id,
+        "status": status,
+        "tier": current_tier(),
+        "tier_assigned": assigned_tier,
+        "outcome": make_outcome(extra.get("review")),
+        "commits": (last_status or {}).get("commits") or [],
+        "gate": (last_status or {}).get("gate") or "",
+        "close_check": (last_status or {}).get("close_check") or "",
+        "doc_sync": state["doc_sync"],
+        "concerns": (last_status or {}).get("concerns") or "",
+        "review": None,
+        "review_record": [],
+        "decisions": decisions,
+        "escalations": escalations,
+    }
+    out.update(extra)
+    return out
+
+
+async def ask_arbiter(question, where):
+    state["arbiter_calls"] += 1
+    prompt = (
+        "You are the arbiter subagent. Follow your agent instructions (.agents/agents/arbiter.md) "
+        f"and docs/DECISION_POLICY.md.\n\n{where}\n"
+        f"- Sprint file: the single file matching {wt}/docs/sprints/in-progress/{sprint_id}-*.md\n"
+        f"- Repo root: {repo_root}\n"
+        f"- Autonomy mode of this run: {autonomy}\n"
+        f"- Mode tag for your RECORD line (one word, exactly): {mode}\n\n"
+        f"{question}\n\n"
+        "Classify and decide per the policy, and return via finish."
+    )
+    try:
+        return await agent(
+            prompt,
+            schema=ARBITER_SCHEMA,
+            role=f"arbiter:{sprint_id}",
+            type_name="arbiter",
+            model=agy_tier(get_role("arbiter"), "pro"),
+        )
+    except Exception:
+        return None
+
+
+async def drive(stage, phase_name, task, first_directive):
+    directive = first_directive
+    arbiter_rounds = 0
+    died = 0
+    label_prefix = "exec" if stage == "execute" else stage
+
+    while True:
+        combined = "\n\n".join(x for x in (task, directive) if x) or None
+        try:
+            r = await agent(
+                executor_prompt(combined, stage),
+                schema=STATUS_SCHEMA,
+                role=f"{label_prefix}:{sprint_id}",
+                type_name="sprint-executor",
+                model=agy_tier(get_role(tier_name()), "flash"),
+            )
+        except Exception:
+            r = None
+
+        if not r:
+            died += 1
+            if died > 1:
+                return {
+                    "ret": build_result(
+                        "DIED",
+                        state["last"],
+                        {"concerns": f"executor died twice in the {stage} stage — committed work persists on the branch"},
+                    )
+                }
+            log(f"{sprint_id}: executor died ({stage}) — one re-dispatch from the branch")
+            directive = "The previous executor for this sprint died mid-run. Continue from the branch."
+            continue
+
+        state["last"] = r
+        st = r.get("status")
+
+        if st == "DONE":
+            if r.get("stage") != stage:
+                return {
+                    "ret": build_result(
+                        "PARKED",
+                        r,
+                        {
+                            "question": {
+                                "question": f'{sprint_id}: executor returned DONE for stage "{r.get("stage")}" when dispatched for "{stage}"',
+                                "from": "executor",
+                                "reason": "protocol error — the record was not linted for this stage",
+                            }
+                        },
+                    )
+                }
+            return {"done": r}
+
+        if st == "NEEDS_CLAIM":
+            return {"ret": build_result("NEEDS_CLAIM", r, {"needs_claim_paths": r.get("needs_claim_paths") or []})}
+
+        if st == "PLAN_GAP":
+            return {"ret": build_result("PLAN_GAP", r, {"plan_gap": r.get("plan_gap") or ""})}
+
+        if st == "BLOCKED":
+            q = r.get("question") or {
+                "question": r.get("concerns") or "executor returned BLOCKED without a question",
+                "context": "",
+                "options": [],
+                "default": "",
+            }
+            if autonomy == "interactive":
+                return {
+                    "ret": build_result(
+                        "PARKED",
+                        r,
+                        {"question": dict(q, **{"from": "executor", "reason": "interactive mode — every non-mechanical decision is the user's"})},
+                    )
+                }
+            arbiter_rounds += 1
+            if arbiter_rounds > MAX_ARBITER_ROUNDS:
+                return {
+                    "ret": build_result(
+                        "PARKED",
+                        r,
+                        {"question": dict(q, **{"from": "executor", "reason": f"still blocked after {MAX_ARBITER_ROUNDS} arbiter decisions"})},
+                    )
+                }
+            opts_str = " | ".join(q.get("options") or []) or "(none given)"
+            a = await ask_arbiter(
+                f"A sprint-executor is BLOCKED on a decision it may not make.\n"
+                f"- Question: {q['question']}\n- Context: {q['context']}\n"
+                f"- Options it sees: {opts_str}\n- What it would do if forced: {q['default']}",
+                "",
+            )
+            if not a:
+                return {"ret": build_result("PARKED", r, {"question": dict(q, **{"from": "executor", "reason": "arbiter did not return"})})}
+            if a.get("class") == "reserved":
+                base_q = a.get("ask_user") or q
+                return {
+                    "ret": build_result(
+                        "PARKED",
+                        r,
+                        {"question": dict(base_q, **{"from": "arbiter", "class": "reserved", "reason": "reserved decision — the user's in every mode"})},
+                    )
+                }
+            if a.get("record"):
+                decisions.append(a["record"])
+            if a.get("needs") == "claim":
+                return {
+                    "ret": build_result(
+                        "NEEDS_CLAIM",
+                        r,
+                        {"needs_claim_paths": [a.get("needs_detail", "")], "concerns": f"arbiter decided: {a['decision']} — needs the claim first"},
+                    )
+                }
+            if a.get("needs") == "scope":
+                return {
+                    "ret": build_result(
+                        "PARKED",
+                        r,
+                        {
+                            "question": {
+                                "question": f"Arbiter's answer changes the sprint's scope: {a.get('needs_detail', '')}",
+                                "stake": a.get("principle", ""),
+                                "options": [x for x in (a.get("decision"), q.get("default")) if x],
+                                "recommended": a.get("decision", ""),
+                                "from": "arbiter",
+                                "class": "reserved",
+                                "reason": "scope change",
+                            }
+                        },
+                    )
+                }
+            log(f"{sprint_id}: arbiter decided ({a['class']}) — continuing")
+            directive = (
+                f"You returned BLOCKED; the arbiter has decided ({a['class']}).\n"
+                f"ANSWER: {a['decision']}\nPrinciple: {a['principle']}\n"
+                "Record this line verbatim in the sprint file's Pre-Sprint Decisions and include it "
+                f"in your next commit:\n{a['record']}"
+            )
+            continue
+
+        if st == "ESCALATE":
+            e = r.get("escalation") or {"reason": "beyond-capability", "tried": r.get("concerns") or "", "state": "", "next": ""}
+            advice = ""
+            if e.get("reason") == "carve-out-uncertainty" and autonomy != "interactive":
+                a = await ask_arbiter(
+                    "A sprint-executor escalated with carve-out uncertainty (a trust boundary, a data-loss path, auth).\n"
+                    f"- What it tried: {e['tried']}\n- Branch state: {e['state']}\n- The question to settle: {e['next']}",
+                    "",
+                )
+                if a and a.get("class") == "reserved":
+                    base_q = a.get("ask_user") or {"question": e["next"]}
+                    return {
+                        "ret": build_result(
+                            "PARKED",
+                            r,
+                            {"question": dict(base_q, **{"from": "arbiter", "class": "reserved", "reason": "carve-out decision"})},
+                        )
+                    }
+                if a and a.get("record"):
+                    decisions.append(a["record"])
+                    advice = (
+                        f"\nThe arbiter has ruled on the open question ({a['class']}): {a['decision']}\n"
+                        f"Record verbatim in Pre-Sprint Decisions: {a['record']}"
+                    )
+            prev_tier = current_tier()
+            if state["rung"] + 1 >= len(escalation):
+                return {
+                    "ret": build_result(
+                        "PARKED",
+                        r,
+                        {
+                            "question": {
+                                "question": f"{sprint_id} escalated past the top of the routing ladder ({prev_tier}): {e['next']}",
+                                "context": f"tried: {e['tried']} — state: {e['state']}",
+                                "options": [],
+                                "default": "",
+                                "from": "executor",
+                                "reason": f"escalation exhausted ({e['reason']})",
+                            }
+                        },
+                    )
+                }
+            state["rung"] += 1
+            escalations.append({"from": prev_tier, "to": current_tier(), "reason": e["reason"]})
+            log(f"{sprint_id}: ESCALATE ({e['reason']}) — {prev_tier} -> {current_tier()}")
+            directive = (
+                f"The previous executor ({prev_tier}) escalated this sprint to you: {e['reason']}.\n"
+                f"TRIED: {e['tried']}\nSTATE: {e['state']}\nNEXT: {e['next']}{advice}\n"
+                "Leave the sprint file's `tier:` as the planner assigned it — the orchestrator records the escalation at land."
+            )
+            continue
+
+        return {
+            "ret": build_result(
+                "PARKED",
+                r,
+                {"question": {"question": f"executor returned an unknown status: {st}", "from": "executor", "reason": "protocol error"}},
+            )
+        }
+
+
+def _finish_early(payload):
+    print(json.dumps(payload))
+    raise SystemExit(0)
+
+
+phase("Execute")
+ran = await drive(
+    "execute",
+    "Execute",
+    None,
+    f"The orchestrator resolved what stopped the previous run:\n{resume}" if resume else None,
+)
+if "ret" in ran:
+    _finish_early(ran["ret"])
+
+phase("Doc-sync")
+try:
+    state["doc_sync"] = await agent(
+        "You are the doc-sync subagent. Follow your agent instructions (.agents/agents/doc-sync.md).\n\n"
+        f"- Worktree (read-only for you; operate via git -C and absolute paths, never edit, never commit): {wt}\n"
+        f"- The sprint's diff: `{diff_spec}`\n"
+        f"- Sprint file: the single file matching {wt}/docs/sprints/in-progress/{sprint_id}-*.md\n"
+        f"- Repo root: {repo_root}\n"
+        f"- Wave ledger dir: {ledger_path}\n\n"
+        "You run inside the sprint's run, after execution and before review. Return via finish.",
+        schema=DOCSYNC_SCHEMA,
+        role=f"doc-sync:{sprint_id}",
+        type_name="doc-sync",
+        model=agy_tier(get_role("doc-sync"), "flash"),
+    )
+except Exception:
+    state["doc_sync"] = None
+
+doc_sync = state["doc_sync"]
+if not doc_sync:
+    _finish_early(
+        build_result(
+            "PARKED",
+            state["last"],
+            {
+                "question": {
+                    "question": f"{sprint_id}: the doc-sync pass did not return — re-launch the run, or settle the Close rows another way?",
+                    "from": "doc-sync",
+                    "reason": "the Close rows cannot carry real outcomes without it",
+                }
+            },
+        )
+    )
+
+doc_edits = doc_sync.get("doc_edits") or []
+edits_text = "\n".join(f"   - {e['path']}: {e['change']}" for e in doc_edits) if doc_edits else "   - none"
+adr_line = (
+    "No ADR is needed."
+    if re.match(r"^no\b", (doc_sync.get("adr_needed") or "").strip(), re.IGNORECASE)
+    else f"An ADR is needed: {doc_sync['adr_needed']} — draft it on your branch per .agents/skills/adr/SKILL.md."
+)
+ev_line = (
+    "Evidence spot-check: ok."
+    if re.match(r"^ok\b", (doc_sync.get("evidence") or "").strip(), re.IGNORECASE)
+    else f"Evidence spot-check found a gap — fix the citation (or uncheck and return BLOCKED): {doc_sync['evidence']}"
+)
+close_task = (
+    "**Close stage — the doc-sync pass over your branch has returned.** Do exactly this, then return DONE:\n"
+    f"1. Apply these doc edits on your branch (a path outside your `touches:` -> return NEEDS_CLAIM; never edit INDEX.md / ROADMAP.md / DOC_HEALTH.md):\n{edits_text}\n"
+    f"2. {adr_line}\n"
+    f"3. {ev_line}\n"
+    "4. Tick the three Close rows with the REAL outcome (never 'pending', never 'awaiting'):\n"
+    f"   - [x] Docs synced — {doc_sync['docs_synced']}\n"
+    f"   - [x] New docs registered — {doc_sync['new_docs_registered']}\n"
+    f"   - [x] ADR check — {doc_sync['adr_check']}\n"
+    f"5. Run scripts/sprint/gate.sh if you changed anything but the sprint file, then `close-check.mjs <file>` with NO flag until exit 0, and commit `{sprint_id}: close checklist — doc-sync outcomes`."
+)
+ran_close = await drive("close", "Doc-sync", close_task, None)
+if "ret" in ran_close:
+    _finish_early(ran_close["ret"])
+
+# ------------------------------------------------------------------ Review (Claude) -> Verify (Gemini) -> Fix
+LENSES = (
+    [{"key": "correctness"}, {"key": "security"}, {"key": "tests"}]
+    if high_risk
+    else [{"key": "review"}]
+)
+
+cross_review_script = os.environ.get(
+    "CROSS_REVIEW_SCRIPT",
+    os.path.join(repo_root, "scripts", "sprint", "cross-review.mjs"),
+)
+
+
+async def run_cross_code_review(lens_obj):
+    lr = lens_role(lens_obj["key"])
+    cmd = [
+        "node",
+        cross_review_script,
+        "--role",
+        "reviewer",
+        "--host",
+        "gemini",
+        "--tier",
+        current_tier(),
+        "--lens",
+        lens_obj["key"],
+        "--model-class",
+        lr.get("model", "opus"),
+        "--effort",
+        lr.get("effort", "high"),
+        "--worktree",
+        wt,
+        "--diff-spec",
+        diff_spec,
+        "--sprint-file",
+        f"{wt}/docs/sprints/in-progress/{sprint_id}-*.md",
+        "--repo-root",
+        repo_root,
+        "--json",
+    ]
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        stdout_b, stderr_b = await proc.communicate()
+        if stderr_b:
+            for line in stderr_b.decode("utf-8", errors="replace").strip().splitlines():
+                if line.strip():
+                    log(line.strip())
+        if proc.returncode != 0:
+            return None
+        return json.loads(stdout_b.decode("utf-8"))
+    except Exception as exc:
+        log(f"{sprint_id}: cross-review ({lens_obj['key']}) failed ({exc})")
+        return None
+
+
+def finding_key(f):
+    raw = f"{f.get('location', '')}::{f.get('description', '')}".lower()
+    return re.sub(r"\s+", " ", raw)[:160]
+
+
+async def verify_code_finding(idx, f):
+    if f.get("severity") == "Minor":
+        out = dict(f)
+        out["verdict"] = "not-verified-minor"
+        return out
+    prompt = (
+        "You are the finding-verifier subagent. Follow your agent instructions "
+        "(.agents/agents/finding-verifier.md).\n\n"
+        f"A cross-provider Claude code reviewer raised this finding on `{diff_spec}`. "
+        "Try to refute it against the code at the branch HEAD.\n\n"
+        f"- Severity claimed: {f['severity']} (Critical = correctness/security/data-loss; Important = will bite; Minor = note only). Map downgrade to downgrade-major (-> Important) or downgrade-minor (-> Minor).\n"
+        f"- Location: {f['location']}\n"
+        f"- Quoted: {f['quote']}\n"
+        f"- Claim: {f['description']}\n"
+        f"- Proposed fix: {f['fix']}\n"
+        f"- Worktree: {wt}\n\n"
+        "Return your verdict via finish."
+    )
+    try:
+        v = await agent(
+            prompt,
+            schema=VERDICT_SCHEMA,
+            role=f"verify:{sprint_id}#{idx + 1}",
+            type_name="finding-verifier",
+            model=agy_tier(get_role("finding-verifier"), "flash"),
+        )
+    except Exception:
+        v = None
+    if not v:
+        out = dict(f)
+        out["verdict"] = "unverified"
+        return out
+    verdict = v.get("verdict")
+    sev = "Important" if verdict == "downgrade-major" else "Minor" if verdict == "downgrade-minor" else f["severity"]
+    out = dict(f)
+    out["severity"] = sev
+    out["raised_as"] = f["severity"]
+    out["verdict"] = verdict
+    out["verifier_note"] = v.get("note", "")
+    return out
+
+
+phase("Review")
+reviews = list(await asyncio.gather(*(run_cross_code_review(l) for l in LENSES)))
+ran_lenses = [
+    {
+        "lens": LENSES[i]["key"],
+        "ok": bool(reviews[i]),
+        "summary": reviews[i].get("summary", "") if reviews[i] else "reviewer did not return",
+    }
+    for i in range(len(LENSES))
+]
+
+seen = set()
+raised = []
+for i, rev in enumerate(reviews):
+    for f in (rev or {}).get("findings") or []:
+        k = finding_key(f)
+        if k in seen:
+            continue
+        seen.add(k)
+        item = dict(f)
+        item["lens"] = LENSES[i]["key"]
+        raised.append(item)
+
+phase("Verify")
+verified_findings = list(await asyncio.gather(*(verify_code_finding(i, f) for i, f in enumerate(raised))))
+
+
+def must_fix(f):
+    return f.get("verdict") != "refuted" and f.get("severity") in ("Critical", "Important")
+
+
+all_findings = []
+for i, f in enumerate(verified_findings):
+    item = dict(f)
+    item["id"] = f"F{i + 1}"
+    if f.get("verdict") == "refuted":
+        item["disposition"] = "refuted"
+    elif must_fix(f):
+        item["disposition"] = "open"
+    else:
+        item["disposition"] = "noted"
+    all_findings.append(item)
+
+rounds = 0
+unreviewed = [r["lens"] for r in ran_lenses if not r["ok"]]
+
+phase("Fix")
+while any(f["disposition"] == "open" for f in all_findings) and rounds < MAX_FIX_ROUNDS:
+    rounds += 1
+    open_items = [f for f in all_findings if f["disposition"] == "open"]
+    log(f"{sprint_id}: fix round {rounds} — {len(open_items)} finding(s)")
+    bullets = "\n".join(
+        f"{f['id']} [{f['severity']}{', unverified' if f.get('verdict') == 'unverified' else ''}] "
+        f"{f['location']} — {f['description']}\n    quoted: {f['quote']}\n    suggested fix: {f['fix']}"
+        for f in open_items
+    )
+    fix_directive = (
+        "An independent cross-provider review of your branch raised these findings, each confirmed "
+        "by a second agent (or left unverified — then check it yourself). Fix every one: change "
+        f"the code, re-run scripts/sprint/gate.sh, commit as `{sprint_id}: address review — <finding>`. "
+        "Do not touch the sprint file's `### Review` section — the orchestrator records the review at land. "
+        "If you are certain a finding is wrong, mark it `disputed` with file:line evidence.\n\n"
+        f"{bullets}\n\n"
+        "Return status DONE with one `fixes` entry per finding id (fixed: commit sha; disputed: evidence)."
+    )
+    try:
+        fix_res = await agent(
+            executor_prompt(fix_directive, "fix"),
+            schema=STATUS_SCHEMA,
+            role=f"fix:{sprint_id} r{rounds}",
+            type_name="sprint-executor",
+            model=agy_tier(get_role(tier_name()), "flash"),
+        )
+    except Exception:
+        fix_res = None
+
+    if not fix_res:
+        log(f"{sprint_id}: fix executor died in round {rounds}")
+        continue
+    if fix_res.get("status") == "NEEDS_CLAIM":
+        _finish_early(
+            build_result(
+                "NEEDS_CLAIM",
+                fix_res,
+                {"needs_claim_paths": fix_res.get("needs_claim_paths") or [], "concerns": "raised while fixing review findings"},
+            )
+        )
+    state["last"] = dict(
+        state["last"] or {},
+        commits=fix_res.get("commits") or (state["last"] or {}).get("commits") or [],
+        gate=fix_res.get("gate") or (state["last"] or {}).get("gate") or "",
+        close_check=fix_res.get("close_check") or (state["last"] or {}).get("close_check") or "",
+    )
+    by_id = {x["id"]: x for x in (fix_res.get("fixes") or []) if "id" in x}
+
+    async def recheck_one(f):
+        claim = by_id.get(f["id"])
+        if claim and claim.get("disposition") == "disputed":
+            a = (
+                None
+                if autonomy == "interactive"
+                else await ask_arbiter(
+                    "An executor disputes a review finding. Decide on the evidence whether the finding stands.\n"
+                    f"- Finding ({f['severity']}) at {f['location']}: {f['description']}\n"
+                    f"- Quoted by the reviewer: {f['quote']}\n"
+                    f"- The executor's rebuttal: {claim['detail']}\n"
+                    "DECISION must begin with the word STANDS or OVERTURNED.",
+                    f"- Review diff: `{diff_spec}`",
+                )
+            )
+            if a and a.get("class") != "reserved" and re.match(r"^\s*OVERTURNED", a.get("decision", ""), re.IGNORECASE):
+                if a.get("record"):
+                    decisions.append(a["record"])
+                return {"id": f["id"], "disposition": "overturned", "detail": a.get("principle", "")}
+            return {
+                "id": f["id"],
+                "disposition": "open",
+                "detail": f"arbiter: finding stands — {a['principle']}" if a else "disputed; not arbitrated",
+            }
+        author_msg = f"fixed in {claim['detail']}" if claim else "nothing — no fix was reported for it"
+        try:
+            rc = await agent(
+                "You are the finding-verifier subagent. Follow your agent instructions "
+                "(.agents/agents/finding-verifier.md).\n\n"
+                f"A review finding was reported fixed. Check the branch HEAD in {wt} (`{diff_spec}`): "
+                "does the finding still hold?\n\n"
+                f"- Finding ({f['severity']}) at {f['location']}: {f['description']}\n"
+                f"- Originally quoted: {f['quote']}\n"
+                f"- The author says: {author_msg}\n\n"
+                "Return resolved=true only if the code at HEAD no longer has the problem; quote the line that decides it.",
+                schema=RECHECK_SCHEMA,
+                role=f"recheck:{sprint_id}:{f['id']}",
+                type_name="finding-verifier",
+                model=agy_tier(get_role("finding-verifier"), "flash"),
+            )
+        except Exception:
+            rc = None
+        if rc and rc.get("resolved"):
+            return {"id": f["id"], "disposition": "fixed", "detail": claim["detail"] if claim else ""}
+        return {"id": f["id"], "disposition": "open", "detail": rc["evidence"] if rc else "re-check did not return"}
+
+    rechecked = await asyncio.gather(*(recheck_one(f) for f in open_items))
+    for upd in rechecked:
+        for f in all_findings:
+            if f["id"] == upd["id"]:
+                f["disposition"] = upd["disposition"]
+                f["detail"] = upd["detail"]
+
+
+def format_record_line(f):
+    head = f"- {f['severity']} ({f['lens']}) {f['location']} — {f['description']}"
+    disp = f["disposition"]
+    if disp == "fixed":
+        return f"{head} — fixed {f.get('detail', '')}".strip()
+    if disp == "refuted":
+        return f"{head} — refuted on verification: {f.get('verifier_note', '')}".strip()
+    if disp == "overturned":
+        return f"{head} — overturned by arbiter: {f.get('detail', '')}"
+    if disp == "noted":
+        why = "minor, noted" if f["severity"] == "Minor" else "downgraded on verification"
+        return f"{head} — declined: {why}"
+    return f"{head} — OPEN: {f.get('detail') or 'not resolved'}"
+
+
+still_open = [f for f in all_findings if f["disposition"] == "open"]
+if all_findings:
+    review_record = [format_record_line(f) for f in all_findings]
+else:
+    lens_names = ", ".join(r["lens"] for r in ran_lenses)
+    pass_label = "high-risk deep pass" if high_risk else "standard pass"
+    review_record = [f"— no material issues found ({lens_names}; cross-provider Claude review, {pass_label})"]
+
+if unreviewed:
+    review_record.append(f"- REVIEW INCOMPLETE — lens(es) that did not run: {', '.join(unreviewed)}")
+
+review_summary = {
+    "lenses": ran_lenses,
+    "rounds": rounds,
+    "counts": {
+        "raised": len(all_findings),
+        "confirmed": sum(1 for f in all_findings if f["disposition"] in ("fixed", "open", "overturned")),
+        "fixed": sum(1 for f in all_findings if f["disposition"] == "fixed"),
+        "refuted": sum(1 for f in all_findings if f["disposition"] == "refuted"),
+        "overturned": sum(1 for f in all_findings if f["disposition"] == "overturned"),
+        "noted": sum(1 for f in all_findings if f["disposition"] == "noted"),
+        "open": len(still_open),
+    },
+    "findings": [
+        {
+            "id": f["id"],
+            "severity": f["severity"],
+            "lens": f["lens"],
+            "location": f["location"],
+            "description": f["description"],
+            "disposition": f["disposition"],
+            "detail": f.get("detail") or "",
+        }
+        for f in all_findings
+    ],
+}
+
+if still_open or unreviewed:
+    q_text = (
+        f"{sprint_id}: the independent review did not complete ({', '.join(unreviewed)}) — land unreviewed, or re-run the review?"
+        if unreviewed and not still_open
+        else f"{sprint_id}: {len(still_open)} review finding(s) still stand after {rounds} fix round(s) — fix further, accept, or spin a follow-up?"
+    )
+    _finish_early(
+        build_result(
+            "PARKED",
+            state["last"],
+            {
+                "review": review_summary,
+                "review_record": review_record,
+                "question": {
+                    "question": q_text,
+                    "context": " | ".join(f"{f['id']} {f['severity']} {f['location']}: {f['description']}" for f in still_open),
+                    "options": [],
+                    "default": "",
+                    "from": "review",
+                    "class": "reserved",
+                    "reason": "landing with open Critical/Important findings, or without a review, weakens a check",
+                },
+            },
+        )
+    )
+
+log(
+    f"{sprint_id}: ready to land — {review_summary['counts']['raised']} finding(s): "
+    f"{review_summary['counts']['fixed']} fixed, {review_summary['counts']['refuted']} refuted, "
+    f"{review_summary['counts']['noted']} noted"
+)
+print(json.dumps(build_result("READY_TO_LAND", state["last"], {"review": review_summary, "review_record": review_record})))

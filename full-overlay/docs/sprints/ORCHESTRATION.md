@@ -35,10 +35,19 @@ file paths.
 | **Finding verifier** (`finding-verifier`) | Tries to refute one Critical/Important review finding before anyone acts on it; re-checks a "fixed" finding against the new HEAD | nothing — verdict only |
 
 Every subagent role — including `doc-sync` — has an agent definition under `.claude/agents/`
-that pins its `model` and `effort` — **never dispatch a definition-less generic subagent in
-a wave**: it would silently inherit the master's (expensive) model. The one sanctioned
-spawn-time `model` override is the executor's, and only with the value
-`scripts/sprint/routing.json` gives for that sprint (see Roles and models).
+(Claude Code) and `.agents/agents/` (Antigravity) that pins its model and effort — **never
+dispatch a definition-less generic subagent in a wave**: it would silently inherit the
+master's (expensive) model. The one sanctioned spawn-time `model` override is the executor's,
+and only with the value `scripts/sprint/routing.json` gives for that sprint (see Roles and
+models). Workflows live in `.claude/workflows/` (`.js` for Claude Code) and
+`.agents/workflows/` (`.py` for Antigravity `run_workflow`).
+
+**Cross-provider review rule:** every `reviewer` pass (per-sprint in `sprint-flow`, post-wave
+in Step 6, post-train in T7, and the conditional outside-voice second reviewer) executes on
+the **alternate provider** via `scripts/sprint/cross-review.mjs` — **Gemini 4** when
+orchestrated in Claude Code (`agy -p`), and **Claude** when orchestrated in Antigravity
+(`claude -p`, with fallback to `agy -p --model claude-...`). `finding-verifier` and
+`brief-auditor` stay on the host provider so verification is an adversarial second opinion.
 
 **What is enforced, not just asked.** `scripts/hooks/guard.mjs` (wired in
 `.claude/settings.json`) runs before every Bash and file-edit call of every agent: an edit
@@ -751,26 +760,29 @@ to fresh subagents; the master only adjudicates their structured returns) — th
 keeps it alive across a whole wave.
 
 Subagents run on the model **and reasoning effort** their work needs.
-`scripts/sprint/routing.json` is the table. Fixed roles are pinned in their agent
-definitions too, so dispatching by name gives the routed setting:
+`scripts/sprint/routing.json` is the single table for both harnesses (`providers.claude` for
+Claude Code; `providers.gemini` for Antigravity, trading `sonnet` → `gemini-4-hydrogen` /
+`flash` and `opus`/`fable` → `gemini-4-neon` / `pro` with the same effort levels). Fixed
+roles are pinned in their agent definitions under `.claude/agents/` and `.agents/agents/`:
 
-| Role | Default | Why |
-|---|---|---|
-| `sprint-planner`, `wave-planner` | opus / high | a gap in the brief is a guess committed to code — and the planner assigns the tier |
-| `arbiter` | opus / xhigh | makes the decisions others may not (set `fable` where available) |
-| `brief-auditor`, `finding-verifier` | sonnet / medium | narrow, checkable tasks |
-| `doc-sync` | sonnet / low | mechanical |
+| Role | Claude Code | Antigravity (Gemini 4 peer) | Why |
+|---|---|---|---|
+| `sprint-planner`, `wave-planner` | opus / high | gemini-4-neon / high (`pro`) | a gap in the brief is a guess committed to code — and the planner assigns the tier |
+| `arbiter` | opus / xhigh | gemini-4-neon / xhigh (`pro`) | makes the decisions others may not (set `fable` where available) |
+| `brief-auditor`, `finding-verifier` | sonnet / medium | gemini-4-hydrogen / medium (`flash`) | narrow, checkable tasks (host provider) |
+| `doc-sync` | sonnet / low | gemini-4-hydrogen / low (`flash`) | mechanical |
 
 The **executor and the reviewer are routed per sprint, by its `tier:`** — how hard the work
 is (`docs/sprints/tier-rubric.md`), assigned by the planner at certification with a
-recorded reason:
+recorded reason. **Reviewers always execute cross-provider** via
+`scripts/sprint/cross-review.mjs` (Gemini 4 in Claude Code; Claude in Antigravity):
 
-| `tier:` | The work is… | Executor | Reviewer |
+| `tier:` | The work is… | Executor (Host) | Reviewer (Cross-provider) |
 |---|---|---|---|
-| `routine` | mechanical — repeats an existing pattern | sonnet / medium | sonnet / high |
-| `standard` | ordinary engineering within one module | sonnet / high | opus / high |
-| `complex` | design under constraints, subtle state, cross-module | opus / high | opus / high |
-| `critical` | hard and unforgiving — data loss, security, irreversible | opus / xhigh | opus / xhigh |
+| `routine` | mechanical — repeats an existing pattern | sonnet / medium (`gemini-4-hydrogen` / `flash`) | `gemini-4-hydrogen-high` (CC) · `claude sonnet / high` (AGY) |
+| `standard` | ordinary engineering within one module | sonnet / high (`gemini-4-hydrogen` / `flash`) | `gemini-4-neon-high` (CC) · `claude opus / high` (AGY) |
+| `complex` | design under constraints, subtle state, cross-module | opus / high (`gemini-4-neon` / `pro`) | `gemini-4-neon-high` (CC) · `claude opus / high` (AGY) |
+| `critical` | hard and unforgiving — data loss, security, irreversible | opus / xhigh (`gemini-4-neon` / `pro`) | `gemini-4-neon-xhigh` (CC) · `claude opus / xhigh` (AGY) |
 
 Three properties of this table are deliberate. **A tier fixes effort as well as model** —
 effort is the cheaper lever, and running everything at the same effort either overpays for

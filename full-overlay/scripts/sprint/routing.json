@@ -23,5 +23,25 @@
     "arbiter": { "model": "opus", "effort": "xhigh" },
     "doc-sync": { "model": "sonnet", "effort": "low" }
   },
-  "escalation": ["executor.routine", "executor.standard", "executor.complex", "executor.critical"]
+  "escalation": ["executor.routine", "executor.standard", "executor.complex", "executor.critical"],
+  "providers": {
+    "claude": {
+      "models": {
+        "haiku": { "cli": "haiku", "agy": "claude-sonnet-5-5" },
+        "sonnet": { "cli": "sonnet", "agy": "claude-sonnet-5-5" },
+        "opus": { "cli": "opus", "agy": "claude-opus-5-5" },
+        "fable": { "cli": "fable", "agy": "claude-opus-5-5" }
+      },
+      "review_provider": "gemini"
+    },
+    "gemini": {
+      "models": {
+        "haiku": { "agy": "gemini-4-hydrogen", "tier": "flash_lite" },
+        "sonnet": { "agy": "gemini-4-hydrogen", "tier": "flash" },
+        "opus": { "agy": "gemini-4-neon", "tier": "pro" },
+        "fable": { "agy": "gemini-4-neon", "tier": "pro" }
+      },
+      "review_provider": "claude"
+    }
+  }
 }

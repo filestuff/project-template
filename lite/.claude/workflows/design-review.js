@@ -85,16 +85,19 @@ log(`design-review (${kind}): ${lenses.length} lens(es) — ${lenses.join(', ')}
 
 const reviewed = await pipeline(
   lenses,
-  // Stage 1 — one reviewer per lens.
+  // Stage 1 — one cross-provider Gemini reviewer per lens (via scripts/sprint/cross-review.mjs).
   (lens) =>
     agent(
       `You are the design-reviewer subagent. Follow your agent instructions (.claude/agents/design-reviewer.md).
 
-- Lens: **${lens}** (defined in ${repoRoot}/docs/proposals/review-lenses.md — read it first)
+- Lens: **${lens}** (defined in ${repoRoot}/docs/proposals/review-lenses.md)
 - Review ${subject}
 - Repo root: ${repoRoot}
 
-Review through this one lens only and return your result via the structured output.`,
+Execute the mandatory cross-provider Gemini review immediately via Bash and return its JSON verbatim as your structured output:
+\`node "${repoRoot}/scripts/sprint/cross-review.mjs" --role design-reviewer --host claude --kind ${kind} --lens ${lens} --artifact "${artifact}" --repo-root "${repoRoot}"${kind === 'plan' && sprintFiles && sprintFiles.length ? ` --sprint-files "${sprintFiles.join(',')}"` : ''} --model-class opus --effort high --json\`
+
+Do NOT substitute a self-review if the command fails.`,
       { agentType: 'design-reviewer', schema: REVIEW_SCHEMA, label: `review:${lens}`, phase: 'Review' },
     ),
   // Stage 2 — refute each load-bearing finding. Minor findings are reported, never gating,

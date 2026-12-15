@@ -113,7 +113,7 @@ expects_run() {
 # changed file is under docs/ or .claude/ (workflow bookkeeping that carries no deployable code).
 # Deliberately narrow: over-inclusive is fail-safe (exit 2, not green).
 expects_deploy() {
-  local root=$1 base=$2 sha=$3 changed f re='^(docs/|\.claude/)'
+  local root=$1 base=$2 sha=$3 changed f re='^(docs/|\.claude/|\.agents/)'
   { [[ -n "$base" ]] && git -C "$root" rev-parse --verify --quiet "${base}^{commit}" >/dev/null 2>&1; } || { echo yes; return; }
   changed=$(git -C "$root" diff --no-renames --name-only "$base" "$sha" 2>/dev/null) || { echo yes; return; }
   [[ -n "$changed" ]] || { echo yes; return; }
