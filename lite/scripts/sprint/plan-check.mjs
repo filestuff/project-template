@@ -34,6 +34,10 @@
 //                           sprint's ### Produces (b is skipped when it is done or rejected)
 //   production-notes-missing  risk: high without ## Production notes carrying Rollback:,
 //                           Observability:, Security: bullets with real (non-bare-n/a) content
+//   safety-fact-missing     WARN only (1.25.0): `risk: high` with a `plan_date` whose ## Production notes has
+//                           no `- Safe because: [read|ran|reproduced|unproven] <the one fact the change is
+//                           safe because of>` bullet with real content. Never a failure — briefs certified
+//                           before 1.25.0 do not carry it; the brief-auditor requires it from now on.
 //   open-question-vague     an unchecked `- [ ]` under ## Open Questions lacks `options:`
 //   citation-unresolved     a `path/file.ext:LINE[-LINE]` citation (an `L` before the number is
 //                           accepted) whose file is missing under --root or too short
@@ -436,6 +440,28 @@ for (const t of targets) {
           fail("production-notes-missing", found.i, `${key}: needs a concrete answer or \`n/a — <why>\``);
         }
       }
+    }
+  }
+
+  // safety-fact-missing — WARN only. A high-risk brief names the one fact its change is safe
+  // because of and how far that fact was proven (the `blast-radius` skill's ladder).
+  if (riskVal === "high" && fm.ok) {
+    const pd = (fm.get("plan_date")?.value ?? "").trim();
+    const pn = doc.sectionOf("Production notes", 2);
+    if (pn && pd !== "" && pd !== "null" && pd !== "~") {
+      const re = /^\s*[-*]\s*(?:\*\*)?Safe because(?:\*\*)?:\s*(.*)$/i;
+      let hit = null;
+      for (let i = pn.start; i < pn.end && !hit; i++) {
+        const m = re.exec(lines[i]);
+        if (!m) continue;
+        let v = m[1];
+        for (let j = i + 1; j < pn.end && /^\s+\S/.test(lines[j]) && !/^\s*[-*]\s/.test(lines[j]); j++) v += ` ${lines[j]}`;
+        hit = { i, v: v.trim() };
+      }
+      const body = hit ? hit.v.replace(/^\[(read|ran|reproduced|unproven)\]\s*/i, "") : "";
+      if (!hit) warn("safety-fact-missing", pn.heading, "risk: high — ## Production notes has no `- Safe because: [read|ran|reproduced|unproven] <the one fact this is safe because of>` bullet (blast-radius skill)");
+      else if (!/^\[(read|ran|reproduced|unproven)\]/i.test(hit.v)) warn("safety-fact-missing", hit.i, "Safe because: names no evidence level — lead with [read], [ran], [reproduced] or [unproven]");
+      else if (body === "" || body.startsWith("{") || /^<.*>$/.test(body) || /^(n\/a|none|tbd)\b/i.test(body)) warn("safety-fact-missing", hit.i, "Safe because: needs the specific fact, not a placeholder or n/a");
     }
   }
 

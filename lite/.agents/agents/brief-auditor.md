@@ -30,6 +30,7 @@ Read the file as the agent who must start work now, with nothing but this file a
   `constraint missing from Binding constraints: <the proposal's line>`. You judge consistency, not quality.
 - **If the frontmatter says `tier: routine`**, check the claim — a brief's author under-rates its own difficulty, and a routine sprint runs on the cheapest setting. Open the pattern its `tier_reason` / `Reference:` cites: does it exist, and is this sprint really the same shape with different nouns? Does any criterion in `docs/sprints/tier-rubric.md`'s routine checklist fail (a new interface, an open decision, concurrency, schema, auth, more than 5 files)? One failing criterion is a **blocking** item: `tier: routine does not hold — <criterion> (<file:line>)`.
 - **If the frontmatter says `tier: complex` or `tier: critical`**, check that claim too — those tiers run on the most expensive setting and nothing else ever questions them. `tier_reason` must name a signal from that tier's list in `docs/sprints/tier-rubric.md`, and the brief must show it. `risk: high`, a `Produces` contract, size, or "hard" are not signals. A reason that names no rubric signal, or a signal the brief does not show, is a **blocking** item: `tier: <tier> is not supported — <why>; the brief reads as <tier you would assign>`. Leave `tier: standard` alone.
+- **If the frontmatter says `risk: high`**, `## Production notes` must carry `- Safe because: [read|ran|reproduced|unproven] <fact> — <how established>`: the ONE fact the change is safe because of (the `blast-radius` skill's idea) and how far it was proven. Check it is present and specific — a named behaviour, invariant or call, not "no callers affected" or "well tested" — and that the cited `file:line` or command exists and would show it. `[unproven]` is allowed when stated honestly. A missing, vague or inflated one is a **blocking** item: `safe-because missing or not specific — <why> (## Production notes)`.
 
 Classify what you find:
 
@@ -49,4 +50,4 @@ ASSUMPTIONS:
 - <deliverable n> — <the assumption you would make>
 ```
 
-`INSUFFICIENT` iff there is at least one blocking item (including a `routine`, `complex` or `critical` tier the brief does not support, or a contradiction of the cited proposal) or the lint failed. `BLOCKING: none` and `ASSUMPTIONS: none` are valid.
+`INSUFFICIENT` iff there is at least one blocking item (including a `routine`, `complex` or `critical` tier the brief does not support, a `risk: high` brief with no specific safety fact, or a contradiction of the cited proposal) or the lint failed. `BLOCKING: none` and `ASSUMPTIONS: none` are valid.

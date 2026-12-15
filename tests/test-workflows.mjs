@@ -538,6 +538,46 @@ for (const rel of scripts) {
     r = await runSF(c, A({ mode: "train" }, { diffBase: "abc123" }), play({ exec: st("DONE"), review: clean }));
     check(r.calls[1].prompt.includes('diff abc123..HEAD') && r.calls[0].prompt.includes("never rewrite commits before it"), "sprint-flow: train mode reviews from the predecessor's boundary");
 
+    // 22. v1.25.0 — reproduce-or-drop: `repro` flows to the verifier, `method` flows into the record and summary
+    {
+      const REPRO = { command: "node -e 'require(\"./src/a.js\").f(null)'", expected: "TypeError: Cannot read properties of null" };
+      const FR = { ...F("Critical"), repro: REPRO };
+      // schemas (JS source): repro is optional on a review finding; method/command/output on a verdict
+      check(/repro: \{\s*type: 'object'/.test(c.src) && /required: \['command', 'expected'\]/.test(c.src), "sprint-flow: REVIEW_SCHEMA findings may carry repro {command, expected}");
+      check(/required: \['severity', 'confidence', 'location', 'quote', 'description', 'fix'\]/.test(c.src), "sprint-flow: repro is not required (old findings stay valid)");
+      check(/method: \{ enum: \['ran', 'read'\]/.test(c.src) && /required: \['verdict', 'evidence', 'note'\]/.test(c.src), "sprint-flow: VERDICT_SCHEMA gains optional method (ran | read); required fields unchanged");
+      // the verifier is handed the repro, and told to run it
+      r = await runSF(c, A(), play({ exec: st("DONE"), review: { findings: [FR], summary: "s" }, verify: { verdict: "confirmed", evidence: "src/a.ts:3", note: "reproduced", method: "ran", command: REPRO.command, output: "TypeError: Cannot read properties of null" }, fix: st("DONE", { fixes: [{ id: "F1", disposition: "fixed", detail: "def" }] }), recheck: { resolved: true, evidence: "src/a.ts:3 guarded" } }));
+      const vcall = r.calls.find((x) => x.label.startsWith("verify:"));
+      check(vcall.prompt.includes(REPRO.command) && /Reviewer's repro/.test(vcall.prompt) && /refutes the finding/.test(vcall.prompt) && /`method` \(ran \| read\)/.test(vcall.prompt), "sprint-flow: the verifier prompt carries the reviewer's repro and asks for method");
+      check(r.calls.find((x) => x.label.startsWith("recheck:")).prompt.includes(REPRO.command), "sprint-flow: the re-check after a fix re-runs the same repro");
+      check(/\[method: ran `node -e [^\]]*→ TypeError: Cannot read properties of null\]/.test(r.result?.review_record[0]) && /— fixed def$/.test(r.result.review_record[0]), `sprint-flow: a run-verified finding's record line shows method, command and output: ${r.result?.review_record[0]}`);
+      eq([r.result?.review.verified, r.result?.review.findings[0].method], [{ ran: 1, read: 0 }, "ran"], "sprint-flow: the review summary counts findings proven by execution");
+      // a repro that does not show the failure → refuted on verification, with the method recorded
+      r = await runSF(c, A(), play({ exec: st("DONE"), review: { findings: [FR], summary: "s" }, verify: { verdict: "refuted", evidence: "ran", note: "the repro printed ok", method: "ran", command: REPRO.command, output: "ok" } }));
+      eq([r.result?.status, labels(r).some((l) => l.startsWith("fix")), /refuted on verification: the repro printed ok/.test(r.result?.review_record[0]), /\[method: ran /.test(r.result?.review_record[0])], ["READY_TO_LAND", false, true, true], "sprint-flow: a refuted repro costs no fix round and is recorded as run");
+      // read-only verification is labelled too
+      r = await runSF(c, A(), play({ exec: st("DONE"), review: { findings: [F("Important")], summary: "s" }, verify: { verdict: "refuted", evidence: "src/a.ts:1", note: "handled", method: "read" } }));
+      check(/\[method: read\] — refuted on verification/.test(r.result?.review_record[0]) && r.result.review.verified.read === 1, `sprint-flow: a read-verified finding says method: read: ${r.result?.review_record[0]}`);
+      // an older verifier return with no method → record line and counts exactly as before
+      r = await runSF(c, A(), play({ exec: st("DONE"), review: { findings: [F("Important")], summary: "s" }, verify: { verdict: "refuted", evidence: "e", note: "n" } }));
+      check(r.result?.review_record[0] === "- Important (review) src/a.ts:3 — null path — refuted on verification: n" && !("method" in r.result.review.findings[0]) && r.result.review.verified.ran === 0, `sprint-flow: no method → no tag: ${r.result?.review_record[0]}`);
+      // lens focus: sharper lenses, kept short
+      const hi = await runSF(c, A({}, { risk: "high" }), play({ exec: st("DONE"), review: clean }));
+      const [corr, , tst] = hi.calls.slice(1).map((x) => x.prompt);
+      check(/bug-hider/.test(corr) && corr.includes("docs/principles/fix-root-causes.md") && corr.includes("docs/principles/migrate-callers-then-delete-legacy-apis.md") && /parallel old\+new API/.test(corr), "sprint-flow: the correctness lens names bug-hiders and leftover old+new APIs");
+      check(/two-edit test/.test(tst) && tst.includes("docs/principles/test-behavior-not-implementation.md") && /computed by the code under test/.test(tst) && /data the test built itself/.test(tst), "sprint-flow: the tests lens applies the two-edit test");
+      // the workflow's lens focus text and cross-review.mjs's CODE_LENS_FOCUS must not drift apart
+      const xr = readFileSync(join(REPO, "lite/scripts/sprint/cross-review.mjs"), "utf8");
+      for (const lens of ["correctness", "tests", "review"]) {
+        const inJs = new RegExp(`key: '${lens}', focus: '([^']*)'`).exec(c.src)?.[1];
+        const inXr = new RegExp(`\\n  ${lens}:\\s*\\n?\\s*"([^"]*)"`).exec(xr)?.[1];
+        check(inJs && inJs === inXr, `sprint-flow: lens focus '${lens}' is identical in sprint-flow.js and cross-review.mjs`);
+      }
+      const lo = await runSF(c, A(), play({ exec: st("DONE"), review: clean }));
+      check(["test-behavior-not-implementation.md", "fix-root-causes.md", "migrate-callers-then-delete-legacy-apis.md"].every((p) => lo.calls[1].prompt.includes(p)), "sprint-flow: the single-pass review lens carries both additions in brief");
+    }
+
     // 21. bad arguments
     for (const bad of [{ ...A(), sprint: { id: "nope", worktree: "/w" } }, { ...A(), routing: undefined }, { ...A(), sprint: { id: "S-001" } }]) {
       r = await runSF(c, bad, () => null);

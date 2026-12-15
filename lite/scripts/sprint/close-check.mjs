@@ -17,9 +17,25 @@
 // (failures listed) · 1 = usage / unreadable / no frontmatter.
 //
 // Human output: one `FAIL <rule> L<n>: <excerpt>` per failure, then a SUMMARY line.
-// --json: {sprint, status, ok, legacy, failures:[{rule,line,text}], counts,
+// --json: {sprint, status, ok, legacy, failures:[{rule,line,text}], warnings, counts,
+//          evidence_levels, evidence_levels_by_region, unproven:[{line,criterion,text}],
+//          failing_first:{shown,waived,items:[{line,kind,text}]},
 //          review:[], deviations:[], deferred:[], learnings:[]} — the wave master
 // consumes this instead of reading the sprint body.
+//
+// Evidence levels and failing-first (1.25.0 — OPTIONAL, report-only; an old-shape line without
+// them is fine and nothing below can fail a record). An Evidence line may open with one level
+// token saying how far the claim was proven:
+//   - Evidence: [read] file:line | [ran] `cmd` → output tail | [reproduced] drove the real
+//     artifact/surface | [unproven] what is NOT proven and why
+// Ladder: read < ran < reproduced; `unproven` is a permitted, explicit label (the criterion is
+// still `[x]`; the item is listed so the orchestrator and user see it at land). A bracketed
+// lowercase word that is not a level draws a WARNING (probably a typo); no token = unlevelled.
+// A deliverable that fixes a bug or adds a tested behaviour adds, right after its Evidence line:
+//   - Failing-first: <failing output tail | failing-test commit sha>
+//   - Failing-first: none — <why no cheap honest test path exists>   (prefer no test over a bad one)
+// Both are counted; an empty or reasonless `Failing-first:` is a WARNING. No bug-fix marker
+// exists in the sprint format, so a MISSING Failing-first is never reported.
 //
 // Rules (criteria are scanned ONLY under `### Deliverables` (to the next `### `) and under
 // `## Verification` (the sprint-level end-to-end criteria, to the next `## `), so Out of
@@ -155,15 +171,36 @@ const criterionFinding = (rule, i) =>
 
 // --- acceptance criteria ------------------------------------------------------
 const counts = { automated: 0, automated_evidenced: 0, descoped: 0, manual: 0, manual_confirmed: 0, checklist: 0, checklist_annotated: 0, checklist_awaiting: 0 };
+// Evidence levels (1.25.0) — see the header. `unlevelled` = an Evidence line with no level token.
+const LEVELS = ["read", "ran", "reproduced", "unproven"];
+const blankLevels = () => ({ read: 0, ran: 0, reproduced: 0, unproven: 0, unlevelled: 0 });
+const evidenceLevels = blankLevels();
+const evidenceByRegion = { deliverables: blankLevels(), verification: blankLevels() };
+const unproven = [];
+const failingFirst = { shown: 0, waived: 0, items: [] };
+const FAILING_FIRST = /^\s*-?\s*Failing-first:\s*(.*)$/i;
 // The rows only the doc-sync pass can answer (PROTOCOL Phase 3 Steps 2–3).
 const DOC_SYNC_ROW = /^(Docs synced|New docs registered|ADR check)\b/i;
 // One grammar for both criterion regions: a numbered deliverable (or a section start) resets
 // the mode; `- Automated` / `- Manual` set it; an unclassified box counts as Automated.
-const scanCriteria = ([a, b]) => {
+const scanCriteria = ([a, b], region) => {
   let mode = null; // null = unclassified (treated as Automated), "automated", "manual"
   for (let i = a; i < b; i++) {
     if (inComment[i]) continue;
     const l = lines[i];
+    const ff = FAILING_FIRST.exec(l);
+    if (ff) {
+      const v = ff[1].trim();
+      const waiver = /^none\b/i.exec(v);
+      const reason = waiver ? v.slice(waiver[0].length).replace(/^[\s—–:.-]+/, "").trim() : "";
+      if (v === "" || /^(<.*>|\{.*\}|_\(.*)$/.test(v)) warnings.push(`failing-first-empty L${L(i)}: ${l.trim().slice(0, 120)} — name the failing output or sha, or \`none — <why no cheap honest test path>\``);
+      else if (waiver && reason === "") warnings.push(`failing-first-vacuous L${L(i)}: ${l.trim().slice(0, 120)} — \`none\` needs its reason`);
+      else {
+        failingFirst[waiver ? "waived" : "shown"]++;
+        failingFirst.items.push({ line: L(i), kind: waiver ? "none" : "shown", text: v.slice(0, 160) });
+      }
+      continue;
+    }
     if (/^\d+\.\s+\*\*/.test(l)) { mode = null; continue; } // new deliverable resets the mode
     if (/^\s*-\s*Automated\b/i.test(l)) { mode = "automated"; continue; }
     if (/^\s*-\s*Manual\b/i.test(l)) { mode = "manual"; continue; }
@@ -181,9 +218,18 @@ const scanCriteria = ([a, b]) => {
     } else {
       counts.automated++;
       if (checked) {
-        const j = nextContent(i);
-        if (j !== -1 && /^\s*-?\s*Evidence:/.test(lines[j])) counts.automated_evidenced++;
-        else criterionFinding("criterion-unevidenced", i);
+        let j = nextContent(i);
+        while (j !== -1 && FAILING_FIRST.test(lines[j])) j = nextContent(j); // tolerate Failing-first written before Evidence
+        const ev = j === -1 ? null : /^\s*-?\s*Evidence:\s*(\[([a-z][a-z-]*)\])?/.exec(lines[j]);
+        if (ev) {
+          counts.automated_evidenced++;
+          let level = "unlevelled";
+          if (ev[2] && LEVELS.includes(ev[2])) level = ev[2];
+          else if (ev[2]) warnings.push(`evidence-level-unknown L${L(j)}: [${ev[2]}] is not a level (${LEVELS.join(" | ")}) — counted as unlevelled`);
+          evidenceLevels[level]++;
+          evidenceByRegion[region][level]++;
+          if (level === "unproven") unproven.push({ line: L(j), criterion: body.trim().slice(0, 120), text: lines[j].trim().replace(/^-\s*/, "").slice(0, 200) });
+        } else criterionFinding("criterion-unevidenced", i);
       } else if (descoped) counts.descoped++;
       else criterionFinding("criterion-unchecked", i);
     }
@@ -202,9 +248,9 @@ if (delivStart === -1) {
   // Without the heading every criterion is invisible and the lint would pass 0/0.
   if (legacy) warnings.push("deliverables-missing: no `### Deliverables` heading (legacy file — not enforced)");
   else fail("deliverables-missing", 0, "no `### Deliverables` heading — criteria cannot be checked; restore the heading from docs/sprints/SPRINT_TEMPLATE.md");
-} else scanCriteria(sectionRange(delivStart, delivLevel));
+} else scanCriteria(sectionRange(delivStart, delivLevel), "deliverables");
 const verifStart = findHeading(2, "Verification");
-if (verifStart !== -1) scanCriteria(sectionRange(verifStart, 2));
+if (verifStart !== -1) scanCriteria(sectionRange(verifStart, 2), "verification");
 
 // --- completion log -----------------------------------------------------------
 const REQUIRED = ["Outcome", "Commits", "Review", "Deviations from brief", "Deferred", "Learnings", "Close checklist"];
@@ -279,16 +325,27 @@ const summary =
   (awaitingDocSync ? `awaiting-doc-sync=${counts.checklist_awaiting} ` : "") +
   `sections=${legacy ? "legacy" : REQUIRED.every((t) => sections[t]) ? "ok" : `missing:${REQUIRED.filter((t) => !sections[t]).join(",")}`}`;
 const ok = failures.length === 0;
+// One line for the land output / orchestrator: printed only when the record uses the 1.25.0 grammar,
+// so an old-shape record's output is byte-identical to before.
+const usesEvidenceGrammar = LEVELS.some((k) => evidenceLevels[k] > 0) || failingFirst.items.length > 0;
+const evidenceLine =
+  `EVIDENCE ${sprint} ` + LEVELS.map((k) => `${k}=${evidenceLevels[k]}`).join(" ") + ` unlevelled=${evidenceLevels.unlevelled} ` +
+  `failing-first=${failingFirst.shown}(waived=${failingFirst.waived})`;
 
 if (json) {
   console.log(JSON.stringify({
     sprint, status, ok, legacy, awaiting_doc_sync: awaitingDocSync, failures, warnings, counts, summary,
+    evidence_levels: evidenceLevels, evidence_levels_by_region: evidenceByRegion, unproven, failing_first: failingFirst,
     review: pick("Review"), deviations: pick("Deviations from brief"), deferred: pick("Deferred"), learnings: pick("Learnings"),
   }, null, 2));
 } else {
   for (const w of warnings) console.log(`WARNING ${w}`);
   for (const f of failures) console.log(`FAIL ${f.rule} L${f.line}: ${f.text}`);
   console.log(summary);
+  if (usesEvidenceGrammar) {
+    console.log(evidenceLine);
+    for (const u of unproven) console.log(`UNPROVEN L${u.line}: ${u.criterion} — ${u.text}`);
+  }
   if (!ok) console.log(`close-check: ${failures.length} failure(s) — fix the sprint file's Completion Log, then re-run`);
 }
 process.exit(ok ? 0 : 5);

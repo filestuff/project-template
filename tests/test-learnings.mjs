@@ -35,6 +35,10 @@ try {
   check(!out.includes("moved file"), "class filter must exclude plan lines");
   check(/RECURRING ×3 \(.*S-001.*\): /.test(out), `rule seen in 3 sprints should be flagged RECURRING:\n${out}`);
   check(/SUMMARY learnings: 3 of 3 shown \(review\), 1 recurring rule\(s\)/.test(out), `summary line wrong:\n${out}`);
+  // v1.25.0: a recurring rule names the next step — enforce it with /correct, not one more prose rule
+  check(/^RECURRING ×3 .*\n  NEXT: \/correct — .*highest level that works.*prove the check fails on the past mistake.*gate$/m.test(out), `a RECURRING line is followed by a /correct pointer:\n${out}`);
+  check((out.match(/NEXT: \/correct/g) ?? []).length === 1, "one pointer per recurring rule, none for the others");
+  check(!/NEXT:/.test(run("--class", "test")), "no recurring rule → no pointer");
 
   out = run("--class", "review,test", "--limit", "2");
   check(out.split("\n").filter((l) => l.startsWith("- ")).length === 2, "limit caps the listing");
@@ -46,6 +50,9 @@ try {
 
   const j = JSON.parse(run("--json", "--class", "test"));
   check(j.total === 1 && j.entries[0].sprint === "S-002" && j.entries[0].rule === "mock at the boundary" && Array.isArray(j.recurring), "--json shape");
+
+  const jr = JSON.parse(run("--json", "--class", "review"));
+  check(jr.recurring.length === 1 && /^\/correct — /.test(jr.recurring[0].next) && jr.recurring[0].count === 3 && jr.recurring[0].rule && jr.recurring[0].sprints.length === 3, "--json: a recurring entry keeps its old fields and gains `next`");
 
   for (const bad of [["--class", "nonsense"], ["--limit", "0"], ["--limit", "abc"]]) {
     const r = spawnSync("node", [SCRIPT, "--root", tmp, ...bad], { encoding: "utf8" });

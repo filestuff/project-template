@@ -63,12 +63,33 @@ uses the diff-base (duty 6).
    deliverable as `S-NNN: <description>`. Apply `docs/ENGINEERING_PRINCIPLES.md`
    (YAGNI/KISS/DRY/SOLID). Hit an unexpected failure → follow
    `.claude/skills/debug/SKILL.md` (root-cause before fixing).
+   - **Principles and structure before logic.** Read `docs/principles/README.md` once at
+     the start; open `docs/principles/<name>.md` for each principle that applies to the
+     deliverable. Choose the data shape before writing logic: a state machine over
+     scattered booleans, a table or registry over branching, one owner per piece of
+     state. In `### Outcome` name each principle that changed a decision, with the
+     decision (`Principle: <name> → <what you did differently>`). A citation with no
+     decision means it was not applied — leave it out.
+   - **Failing first.** A deliverable that fixes a bug or adds a tested behaviour: run
+     the test before the change and see it fail for the intended reason, then record it
+     (duty 5). If no cheap honest test path exists (broad harness, brittle mocks,
+     production-only state), say so there instead — prefer no new test over a bad one;
+     never fake one.
+   - **The bar in the brief is the whole bar.** Add no gate, sign-off or review round
+     above the brief's criteria and `gate.sh`.
 4. **Stay within your `touches:`.** If you must edit a file outside it, STOP and
    return **NEEDS_CLAIM** with the path — do not edit it.
 5. **Record acceptance-criteria evidence in the sprint file.** As you check each
-   Automated criterion, write its indented `- Evidence: <test name | file:line | \`cmd\`
-   → output tail | docs/sprints/evidence/S-NNN/…>` line directly beneath it (sprint-file-guide
-   grammar) — the observable difference, not just "it ran". A criterion you cannot
+   Automated criterion, write its indented `- Evidence: [level] <test name | file:line |
+   \`cmd\` → output tail | docs/sprints/evidence/S-NNN/…>` line directly beneath it
+   (sprint-file-guide grammar) — the observable difference, not just "it ran". `[level]`
+   says how far the claim was proven: `[read]` you pointed at a line, `[ran]` you executed
+   a check and saw it pass, `[reproduced]` you drove the real artifact or surface,
+   `[unproven]` you could not prove it (say what and why — a permitted, honest label that
+   close-check lists at land). Take each claim as high as is cheap. A bug fix or tested
+   behaviour adds `- Failing-first: <failing output tail | failing-test commit sha>`
+   under its Evidence line, or `- Failing-first: none — <why no cheap honest test path>`.
+   A criterion you cannot
    evidence stays unchecked and, if the orchestrator agrees to drop it, ends
    `— descoped: <why> (TODOS #N)`. Manual criteria are never yours to check: report what
    to verify and leave their boxes unchecked — the user confirms them at close. Do NOT

@@ -192,6 +192,13 @@ const REVIEW_SCHEMA = {
           quote: { type: 'string', description: 'the verbatim line(s) that motivate the finding' },
           description: { type: 'string' },
           fix: { type: 'string' },
+          repro: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['command', 'expected'],
+            description: 'optional — a cheap command that would demonstrate the claimed failure, and the output expected; the finding-verifier runs it',
+            properties: { command: { type: 'string' }, expected: { type: 'string' } },
+          },
         },
       },
     },
@@ -224,6 +231,9 @@ const VERDICT_SCHEMA = {
     verdict: { enum: ['confirmed', 'refuted', 'downgrade-major', 'downgrade-minor', 'unverified'] },
     evidence: { type: 'string' },
     note: { type: 'string' },
+    method: { enum: ['ran', 'read'], description: 'ran = the verifier executed a command in the worktree and the output decided it; read = decided by reading (no command could demonstrate it)' },
+    command: { type: 'string', description: 'when method is ran: the command executed' },
+    output: { type: 'string', description: 'when method is ran: the decisive output line' },
   },
 }
 
@@ -469,11 +479,11 @@ ${docSync.doc_edits.length ? docSync.doc_edits.map((e) => `   - ${e.path}: ${e.c
 // ------------------------------------------------------------------ Review → Verify → Fix
 const LENSES = highRisk
   ? [
-      { key: 'correctness', focus: 'correctness and logic — high-risk: deep pass. Trace the callers of changed shared code; run the failure-modes check per new codepath.' },
+      { key: 'correctness', focus: 'correctness and logic — high-risk: deep pass. Trace the callers of changed shared code; run the failure-modes check per new codepath. Name any bug-hider the diff adds — a guard for a state that should never exist, a retry, a swallowed error, a clamp, discarded state (docs/principles/fix-root-causes.md) — and any leftover compatibility shim or parallel old+new API with no external users (docs/principles/migrate-callers-then-delete-legacy-apis.md).' },
       { key: 'security', focus: 'security and data — auth and permissions, input crossing a trust boundary, secrets, irreversible data mutation, migrations, and any cross-sprint or public contract this diff changes. High-risk: deep pass.' },
-      { key: 'tests', focus: 'tests — do they assert the observable behaviour the change introduces; was any test loosened, skipped or deleted to make the diff pass; is each acceptance criterion actually demonstrated.' },
+      { key: 'tests', focus: 'tests — do they assert the observable behaviour the change introduces; was any test loosened, skipped or deleted to make the diff pass; is each acceptance criterion actually demonstrated. Apply the two-edit test (docs/principles/test-behavior-not-implementation.md): break the behaviour and the test must fail; change only internals and it must keep passing. Flag a test whose expected value is computed by the code under test, or that asserts on data the test built itself.' },
     ]
-  : [{ key: 'review', focus: 'the standard pass across correctness, security, tests and quality.' }]
+  : [{ key: 'review', focus: 'the standard pass across correctness, security, tests and quality. Two things in brief: tests must fail when the behaviour breaks and survive an internals-only change (docs/principles/test-behavior-not-implementation.md); and flag bug-hiders the diff adds (guards for impossible states, retries, swallowed errors, clamps — docs/principles/fix-root-causes.md) and compatibility shims or parallel old+new APIs with no external users (docs/principles/migrate-callers-then-delete-legacy-apis.md).' }]
 
 const reviewPrompt = (lens) => {
   const lr = lensRole(lens) || { model: 'opus', effort: 'high' }
@@ -522,14 +532,14 @@ A code reviewer raised this finding on \`${diffSpec}\`. Try to refute it against
 - Quoted: ${f.quote}
 - Claim: ${f.description}
 - Proposed fix: ${f.fix}
-- Worktree: ${wt}
+${f.repro ? `- Reviewer's repro (run it in the worktree — see your agent instructions; a repro that does not show the claimed failure refutes the finding): \`${f.repro.command}\` → expected: ${f.repro.expected}\n` : ''}- Worktree: ${wt}
 
-Return your verdict via the structured output.`,
+Return your verdict via the structured output, with \`method\` (ran | read) — and \`command\` and the decisive \`output\` line when you ran something.`,
         { agentType: 'finding-verifier', schema: VERDICT_SCHEMA, label: `verify:${id}#${i + 1}`, phase: 'Verify', ...pick(role('finding-verifier')) },
       )
       if (!v) return { ...f, verdict: 'unverified' }
       const severity = v.verdict === 'downgrade-major' ? 'Important' : v.verdict === 'downgrade-minor' ? 'Minor' : f.severity
-      return { ...f, severity, raised_as: f.severity, verdict: v.verdict, verifier_note: v.note }
+      return { ...f, severity, raised_as: f.severity, verdict: v.verdict, verifier_note: v.note, ...(v.method ? { method: v.method, ...(v.method === 'ran' ? { verified_command: v.command || '', verified_output: v.output || '' } : {}) } : {}) }
     }),
   )
   const findings = verified.map((f, i) => f || { ...raised[i], verdict: 'unverified' })
@@ -588,7 +598,7 @@ A review finding was reported fixed. Check the branch HEAD in ${wt} (\`${diffSpe
 
 - Finding (${f.severity}) at ${f.location}: ${f.description}
 - Originally quoted: ${f.quote}
-- The author says: ${claim ? `fixed in ${claim.detail}` : 'nothing — no fix was reported for it'}
+${f.repro ? `- Re-run the reviewer's repro at HEAD: \`${f.repro.command}\` (it showed: ${f.repro.expected})\n` : ''}- The author says: ${claim ? `fixed in ${claim.detail}` : 'nothing — no fix was reported for it'}
 
 Return resolved=true only if the code at HEAD no longer has the problem; quote the line that decides it.`,
         { agentType: 'finding-verifier', schema: RECHECK_SCHEMA, label: `recheck:${id}:${f.id}`, phase: 'Fix', ...pick(role('finding-verifier')) },
@@ -604,8 +614,10 @@ Return resolved=true only if the code at HEAD no longer has the problem; quote t
 }
 
 // ------------------------------------------------------------------ result
+// How a finding was verified (omitted when the verifier did not say): executed, or read.
+const methodTag = (f) => (f.method === 'ran' ? ` [method: ran${f.verified_command ? ` \`${f.verified_command.slice(0, 100)}\`` : ''}${f.verified_output ? ` → ${f.verified_output.slice(0, 100)}` : ''}]` : f.method === 'read' ? ' [method: read]' : '')
 const line = (f) => {
-  const head = `- ${f.severity} (${f.lens}) ${f.location} — ${f.description}`
+  const head = `- ${f.severity} (${f.lens}) ${f.location} — ${f.description}${methodTag(f)}`
   if (f.disposition === 'fixed') return `${head} — fixed ${f.detail}`.trim()
   if (f.disposition === 'refuted') return `${head} — refuted on verification: ${f.verifier_note || ''}`.trim()
   if (f.disposition === 'overturned') return `${head} — overturned by arbiter: ${f.detail}`
@@ -634,7 +646,9 @@ const review = {
     noted: all.filter((f) => f.disposition === 'noted').length,
     open: stillOpen.length,
   },
-  findings: all.map((f) => ({ id: f.id, severity: f.severity, lens: f.lens, location: f.location, description: f.description, disposition: f.disposition, detail: f.detail || '' })),
+  // how the verified findings were settled: by executing a command (ran) or by reading (read)
+  verified: { ran: all.filter((f) => f.method === 'ran').length, read: all.filter((f) => f.method === 'read').length },
+  findings: all.map((f) => ({ id: f.id, severity: f.severity, lens: f.lens, location: f.location, description: f.description, disposition: f.disposition, detail: f.detail || '', ...(f.method ? { method: f.method } : {}) })),
 }
 
 if (stillOpen.length || unreviewed.length) {

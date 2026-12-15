@@ -326,6 +326,13 @@ drift.
   cannot evaluate) → do not code around it: a solo session asks via AskUserQuestion with
   concrete alternatives; an execution subagent stops and returns **PLAN_GAP** per
   `ORCHESTRATION.md`.
+- **Principles and structure before logic.** Read `docs/principles/README.md` once, and open
+  `docs/principles/<name>.md` for each principle that applies to a deliverable. Choose the data
+  shape before writing logic: a state machine over scattered booleans, a table or registry over
+  branching, one owner per piece of state. In `### Outcome` name each principle that changed a
+  decision, with the decision (`Principle: <name> → <what you did differently>`) — a citation
+  with no decision means it was not applied. The bar in the brief is the whole bar: add no
+  gate, sign-off or review round above its criteria and `scripts/sprint/gate.sh`.
 - Read deliverables sequentially (1, 2, 3 …). The sprint file is the source of truth for what
   to build.
 - For each deliverable:
@@ -334,6 +341,10 @@ drift.
      for the right reason. (Skip only when test-first genuinely doesn't fit — exploratory spike,
      pure config, visual/UI — and say so + state how you'll verify instead. Traps:
      `docs/sprints/testing-anti-patterns.md`.)
+     For a bug fix or a tested behaviour keep the failing run: its output tail (or the
+     failing-test commit sha) becomes the criterion's `- Failing-first:` line. No cheap honest
+     test path (broad harness, brittle mocks, production-only state)? Write
+     `- Failing-first: none — <why>` — prefer no new test over a bad one; never fake one.
   3. **Implement (GREEN), then refactor** — the simplest change that passes (run the decision
      ladder first — reuse > stdlib > platform > installed dep > one line > new code; YAGNI/KISS,
      `docs/ENGINEERING_PRINCIPLES.md`); clean up only once the test is green.
@@ -342,7 +353,9 @@ drift.
      NOT commit broken code and defer.
   5. Check off acceptance criteria only when you can point to the file/test/output that
      proves each — and write that proof into the sprint file as the criterion's
-     `- Evidence:` line (sprint-file-guide grammar) in the same edit as the `[x]`; the
+     `- Evidence: [read|ran|reproduced|unproven] …` line (sprint-file-guide grammar — the level
+     says how far the claim was proven; `[unproven]` is a permitted, honest label) in the same
+     edit as the `[x]`; the
      branch may edit its own sprint file in place (invariant 3). Automated criteria only —
      Manual criteria stay unchecked: report what to verify and leave the box for the user
      at close (Phase 3 Step 1).
@@ -523,8 +536,11 @@ brief — is also prepended to `docs/sprints/PLANNING_LEARNINGS.md` (a doc-sync 
 file and are read back by `node scripts/sprint/learnings.mjs` (newest first, any class):
 the `reviewer` agent and `/review` start from the `review`/`test` lines, and a rule it
 flags `RECURRING` (three or more sprints) is promoted into `/review`'s Project-Specific
-Checks. Write the `rule:` half as a reusable instruction — it is what the next reviewer
-acts on.
+Checks — or better, enforced: run `/correct` and pick the highest level that works
+(architecture, then types, then a lint or gate check, then a test; docs last), prove the new
+check fails on the past mistake, and propose adding it to the project's gate (the gate is the
+user's call; no sprint executor edits it). A rule only written down is the weakest fix. Write the `rule:` half as a reusable instruction — it is what the
+next reviewer acts on.
 
 ### Step 3.8: End-to-End Suite Check (projects with an e2e suite)
 

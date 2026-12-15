@@ -4,7 +4,9 @@ The default design values for this project. They are the shared vocabulary for `
 (sizing deliverables), sprint execution (PROTOCOL Phase 2), and review (`/review`,
 `.claude/agents/reviewer.md`). They are heuristics, not laws — name the principle when you
 invoke it so a reviewer can weigh the tradeoff. The doc opens with the operating procedure
-(the decision ladder); the principles it leans on follow.
+(the decision ladder); the principles it leans on follow. Seven further short principles live
+in `docs/principles/` — read its `README.md` index first and open only the file whose trigger
+fits.
 
 ## Before you code: understand, then climb the ladder
 
@@ -84,7 +86,8 @@ caller of the function you touch; if the fault lives in shared code, fix the sha
 once — one guard there is a smaller diff than one per caller, and patching only the path the
 ticket names leaves a sibling caller still broken. The smallest change in the wrong place
 isn't lazy, it's a second bug. (`/debug` — `.claude/skills/debug/SKILL.md` — is the
-procedure; this is the principle.)
+procedure; this is the principle.) A guard is a fix only when the state it handles is
+legitimate — see `docs/principles/fix-root-causes.md`.
 
 ## Hard carve-outs — never simplified away
 
@@ -112,7 +115,14 @@ code*, not the flimsier algorithm.
 | Clever code needing a decoder comment | KISS | Rewrite the boring way |
 | Reimplements what the codebase/stdlib/an installed dep already provides | Ladder (rungs 2–5) | Delete it; call the existing thing |
 | Guard/fix added at one caller of a shared function | Root cause | Grep all callers; fix the shared function once |
+| A guard, retry or catch that only hides a bad state | [Fix root causes](principles/fix-root-causes.md) | Find what produced the state; fix it there |
 | New file where an existing module had room | Ladder tie-breakers | Fold it into the existing file |
+| Test still passes when the behavior breaks, or fails on a pure refactor | [Test behavior, not implementation](principles/test-behavior-not-implementation.md) | Assert what callers observe |
+| Hard to trace: one-caller wrappers, state mutated from many places | [Minimize reader load](principles/minimize-reader-load.md) | Inline forwarding layers; narrow state scope |
+| Another `if`/boolean that must stay in sync with an existing one | [Model the domain](principles/model-the-domain.md) | Encode the states in a data structure |
+| Validation repeated inside, or business logic tangled with framework code | [Boundary discipline](principles/boundary-discipline.md) | Validate at the edge; keep logic pure |
+| Old and new internal API both alive, callers split between them | [Migrate callers, delete legacy](principles/migrate-callers-then-delete-legacy-apis.md) | Move every caller; delete the old API in the same change |
+| A step that breaks when re-run or resumed after a crash | [Make operations idempotent](principles/make-operations-idempotent.md) | Derive each step from current state |
 
 Related: the review lenses in `.claude/skills/review/SKILL.md`, the test discipline in
 `docs/sprints/testing-anti-patterns.md`, the debugging procedure in

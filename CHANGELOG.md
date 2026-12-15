@@ -4,6 +4,65 @@ All notable changes to the project-template payload. Downstream repos read these
 entries during `/template-upgrade` — write every bullet for the person running a
 repo that installed this template, not for template maintainers.
 
+## [1.25.0] - 2026-12-15
+
+**Engineering principles and three quality skills from pstack, added unmodified.** Agents
+and reviewers get seven short design principles to open when a situation fits, and you get
+three user-invoked skills for repeated agent mistakes, change impact and benchmark claims.
+The content is copied byte-for-byte from the MIT-licensed [pstack](https://github.com/cursor/plugins/tree/f99500f/pstack)
+collection (commit `f99500f`); nothing in it is adapted, so it may refer to a few upstream
+skills this template does not ship.
+
+Changes:
+
+- **`docs/principles/`** — seven one-page principles: test behavior not implementation,
+  minimize reader load, model the domain, fix root causes, boundary discipline, migrate
+  callers then delete legacy APIs, make operations idempotent. `docs/principles/README.md`
+  is the cheap index (one line each, with "open it when"); read it first and open only the
+  file whose trigger fits. `docs/ENGINEERING_PRINCIPLES.md` now links to them from its
+  smell table and from the root-cause section, and `CLAUDE.md` / `GEMINI.md` list the index.
+- **`/correct`, `/blast-radius`, `/benchmark-checklist`** — three skills for Claude Code
+  (`.claude/skills/`) and Antigravity (`.agents/skills/`). They are user-invoked only
+  (`disable-model-invocation: true`): they run when you type the command, never on their
+  own. `/correct` hunts the mistakes agents keep repeating and makes each one impossible
+  (architecture, then types, then a lint, then a test, docs last); `/blast-radius` finds
+  what a change could break beyond the diff and proves the one safety fact by running
+  code; `/benchmark-checklist` vets a performance number before you report it. They ship
+  with `Skill(...)` entries in `.claude/settings.json` (your existing file keeps its other
+  entries; the new ones are merged in).
+- **Attribution.** `docs/principles/NOTICE.md` carries the MIT licence, the upstream
+  commit and a sha256 per copied file. Do not edit the copies; a template test fails if
+  one drifts, and the NOTICE says how to refresh from upstream.
+- **Evidence levels.** An `Evidence:` line may now open with `[read]`, `[ran]`, `[reproduced]`
+  or `[unproven]` to say how far a claim was proven. `close-check.mjs` counts them, prints an
+  `EVIDENCE` summary line and lists every `[unproven]` item at land (`--json`:
+  `evidence_levels`, `unproven`). Existing lines without a level stay valid.
+- **Failing-first evidence.** Bug fixes and tested behaviours add
+  `- Failing-first: <failing output or sha>` under their Evidence line, or `none — <why>` when
+  no cheap honest test exists (prefer no test over a bad one). `close-check.mjs` counts both;
+  empty ones draw a warning, and nothing becomes a new failure.
+- **Reproduce-or-drop review findings.** Reviewers may attach `repro {command, expected}` to a
+  code finding. `finding-verifier` now runs it in the sprint worktree (scratch files in a temp
+  dir) and reports `method: ran|read`; a repro that doesn't show the failure refutes the
+  finding. `review_record` lines and the run's review summary show how each finding was
+  verified. On Antigravity the verifier's `commandExecutionPolicy` moves from `sandbox` to
+  `auto` so it can run tests, matching the Claude Code verifier.
+- **Sharper review lenses.** The tests lens applies the two-edit test, the correctness lens
+  hunts bug-hiders and leftover old+new APIs, and the single-pass lens carries both in brief.
+- **Executor discipline.** Executors read `docs/principles/`, choose the data structure before
+  writing logic, name any principle that changed a decision in `### Outcome`, and add no gates
+  above the brief's bar.
+- **High-risk safety fact.** `risk: high` briefs state the one fact the change is safe because
+  of, and its evidence level, in `## Production notes` (`- Safe because:`). The brief-auditor
+  requires it for sprints it certifies from now on; `plan-check.mjs` only warns for existing
+  briefs.
+- **Learnings to enforcement.** A `RECURRING` learning now points to `/correct`: enforce it at
+  the highest level that works and prove it fails on the past mistake, instead of adding
+  another prose rule.
+
+Upgrading: these are ordinary managed files, so `/template-upgrade` adds them like any
+other new file; no migration, no seeded-file change, nothing to re-run.
+
 ## [1.24.0] - 2026-12-15
 
 **An optional Orca + Linear layer: mirror the board to Linear, get questions pushed to you,

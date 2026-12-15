@@ -321,6 +321,46 @@ for (const rel of SCRIPTS) {
   check(by.includes("security — opus (claude via claude; budget)") && by.includes("correctness — claude-opus-5-5-high"), `sprint_flow.py: the review record names who reviewed each lens: ${by}`);
 }
 
+// ---------------------------------------------------------------- sprint_flow.py: reproduce-or-drop (v1.25.0)
+{
+  const ROUTING = JSON.parse(readFileSync(join(REPO, "full-overlay/scripts/sprint/routing.json"), "utf8"));
+  const args = { waveId: "W-1", repoRoot: "/r", ledgerDir: "/r/l/", mode: "wave", autonomy: "gated", routing: ROUTING, sprint: { id: "S-001", worktree: "/r/wt/S-001-x", risk: "low", tier: "standard" } };
+  const doneSt = (stage, extra = {}) => ({ status: "DONE", stage, sprint: "S-001", worktree: "/r/wt/S-001-x", commits: ["abc S-001: ok"], gate: "gate ok", close_check: "SUMMARY ok", concerns: "", ...extra });
+  const syncOk = { docs_synced: "none: clean", new_docs_registered: "none: no new docs", adr_check: "none: no decision", doc_edits: [], adr_needed: "no", evidence: "ok" };
+  const REPRO = { command: "node -e 'f(null)'", expected: "TypeError" };
+  const finding = (extra = {}) => ({ severity: "Critical", confidence: 9, location: "a.ts:3", quote: "bad()", description: "null crash", fix: "guard", ...extra });
+  const play = (verdict, review) => [
+    { role_exact: "exec:S-001", returns: doneSt("execute") },
+    { type_name: "doc-sync", returns: syncOk },
+    { role_exact: "close:S-001", returns: doneSt("close") },
+    { role_prefix: "verify:", returns: verdict },
+    { role_prefix: "fix:", returns: doneSt("fix", { fixes: [{ id: "F1", disposition: "fixed", detail: "def" }] }) },
+    { role_prefix: "recheck:", returns: { resolved: true, evidence: "a.ts:3 guarded" } },
+  ];
+
+  let r = runPyWorkflow("full-overlay/.agents/workflows/sprint_flow.py", { args, agents: play({ verdict: "confirmed", evidence: "a.ts:3", note: "reproduced", method: "ran", command: REPRO.command, output: "TypeError: x is null" }) }, { review: { findings: [finding({ repro: REPRO })], summary: "1 issue" } });
+  eq(r.result?.status, "READY_TO_LAND", "sprint_flow.py: a run-verified finding lands once fixed");
+  const v = r.calls.find((c) => (c.role ?? "").startsWith("verify:"));
+  check(v.prompt.includes(REPRO.command) && /Reviewer's repro/.test(v.prompt) && /refutes the finding/.test(v.prompt) && /`method` \(ran \| read\)/.test(v.prompt), "sprint_flow.py: the verifier prompt carries the reviewer's repro and asks for method");
+  check(r.calls.find((c) => (c.role ?? "").startsWith("recheck:")).prompt.includes(REPRO.command), "sprint_flow.py: the re-check re-runs the same repro");
+  check(/\[method: ran `node -e 'f\(null\)'` → TypeError: x is null\]/.test(r.result?.review_record[0] ?? "") && /— fixed def$/.test(r.result.review_record[0]), `sprint_flow.py: record line shows method, command and output: ${r.result?.review_record?.[0]}`);
+  eq([r.result?.review.verified, r.result?.review.findings[0].method], [{ ran: 1, read: 0 }, "ran"], "sprint_flow.py: the review summary counts findings proven by execution");
+
+  r = runPyWorkflow("full-overlay/.agents/workflows/sprint_flow.py", { args, agents: play({ verdict: "refuted", evidence: "ran", note: "repro printed ok", method: "ran", command: REPRO.command, output: "ok" }) }, { review: { findings: [finding({ repro: REPRO })], summary: "1 issue" } });
+  eq([r.result?.status, /refuted on verification: repro printed ok/.test(r.result?.review_record[0] ?? ""), r.calls.some((c) => (c.role ?? "").startsWith("fix:"))], ["READY_TO_LAND", true, false], "sprint_flow.py: a repro that does not show the failure refutes the finding — no fix round");
+
+  r = runPyWorkflow("full-overlay/.agents/workflows/sprint_flow.py", { args, agents: play({ verdict: "refuted", evidence: "a.ts:1", note: "handled", method: "read" }) }, { review: { findings: [finding()], summary: "1 issue" } });
+  check(/\[method: read\] — refuted on verification/.test(r.result?.review_record[0] ?? "") && r.result.review.verified.read === 1, `sprint_flow.py: read-only verification is labelled: ${r.result?.review_record?.[0]}`);
+
+  // a verifier that says nothing about method → byte-identical to the old record line
+  r = runPyWorkflow("full-overlay/.agents/workflows/sprint_flow.py", { args, agents: play({ verdict: "refuted", evidence: "e", note: "n" }) }, { review: { findings: [finding()], summary: "1 issue" } });
+  check(r.result?.review_record[0] === "- Critical (review) a.ts:3 — null crash — refuted on verification: n" && !("method" in r.result.review.findings[0]), `sprint_flow.py: no method → no tag: ${r.result?.review_record?.[0]}`);
+
+  // the VERDICT_SCHEMA grew optional method/command/output only
+  const src = readFileSync(join(REPO, "full-overlay/.agents/workflows/sprint_flow.py"), "utf8");
+  check(/"required": \["verdict", "evidence", "note"\]/.test(src) && /"method": \{"enum": \["ran", "read"\]\}/.test(src), "sprint_flow.py: VERDICT_SCHEMA gains optional method; required fields unchanged");
+}
+
 if (failed) {
   console.error(`test-agy-workflows: ${failed} check(s) failed`);
   process.exit(1);

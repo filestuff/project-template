@@ -293,6 +293,32 @@ rejects("contract: no source sprint", twoSprints({ consumes: "- `Widget` — `sr
   void bad;
 }
 
+// 9b. safety fact for risk: high (1.25.0) — a WARNING only, never a failure
+{
+  const planned = (body) => body.replace("plan_date: null", "plan_date: 2026-12-01");
+  const withFact = (line) => NOTES + "- Safe because: " + line + "\n\n";
+  const only = (label, body, expect, args = ["--json"]) => {
+    const r = run(mkRoot({ [`${BL}/S-001-x.md`]: body }), args);
+    let j = null; try { j = JSON.parse(r.out); } catch { /* text mode */ }
+    const warns = j ? j.sprints[0].warnings.filter((w) => w.rule === "safety-fact-missing") : [];
+    check(`${label}: exits 0 (a warning, never a failure)`, r.code === 0, r.out + r.err);
+    check(`${label}: ${expect ? "warns safety-fact-missing" : "no safety-fact warning"}`, expect ? warns.length === 1 : warns.length === 0, r.out);
+    return { r, warns };
+  };
+  // pre-1.25.0 shape: planned, high risk, three Production-notes bullets and no Safe because
+  const old = only("planned high-risk brief without Safe because (old shape)", planned(sprint({ risk: "high", notes: NOTES })), true);
+  check("the old-shape high-risk brief has no FAIL at all", old.r.code === 0 && JSON.parse(old.r.out).sprints[0].failures.length === 0, old.r.out);
+  only("unplanned (plan_date null) high-risk brief is not warned", sprint({ risk: "high", notes: NOTES }), false);
+  only("risk: low is not warned", planned(sprint({ risk: "low" })), false);
+  only("planned high-risk brief with a leveled, specific Safe because", planned(sprint({ risk: "high", notes: withFact("[ran] the new guard only drops already-expired cache entries — `node scripts/check-ttl.mjs` → 12/12 expired, 0 live dropped") })), false);
+  only("an [unproven] level is accepted when stated", planned(sprint({ risk: "high", notes: withFact("[unproven] no staging data of this shape — reasoned from src/a.js:4 only") })), false);
+  only("Safe because with no level warns", planned(sprint({ risk: "high", notes: withFact("the guard only drops expired entries (src/a.js:4)") })), true);
+  only("Safe because left as the template placeholder warns", planned(sprint({ risk: "high", notes: withFact("[read] <the single fact> ") })), true);
+  only("Safe because with a bare n/a warns", planned(sprint({ risk: "high", notes: withFact("[read] n/a") })), true);
+  const t = run(mkRoot({ [`${BL}/S-001-x.md`]: planned(sprint({ risk: "high", notes: NOTES })) }));
+  check("text mode prints the WARN line and the SUMMARY counts it", t.code === 0 && /WARN safety-fact-missing S-001/.test(t.out) && /1 warning\(s\)/.test(t.out), t.out);
+}
+
 // 10. open-question-vague
 rejects("open-question-vague", { [`${BL}/S-001-x.md`]: sprint({ oq: "- [ ] How should errors be handled?" }) }, "open-question-vague");
 {
