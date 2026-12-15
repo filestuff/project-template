@@ -14,7 +14,9 @@
         "docs/sprints/PROTOCOL.md",
         "docs/sprints/INDEX.md",
         "docs/sprints/ROADMAP.md",
-        "docs/sprints/ORCHESTRATION.md"
+        "docs/sprints/ORCHESTRATION.md",
+        "docs/sprints/ORCA.md",
+        "scripts/orca/config.json"
       ]
     },
     "{{PROJECT_DESCRIPTION}}": {
@@ -44,7 +46,8 @@
   },
   "tiers": {
     "lite": { "copy": ["lite/"] },
-    "full": { "copy": ["lite/", "full-overlay/"] }
+    "full": { "copy": ["lite/", "full-overlay/"] },
+    "orca": { "copy": ["lite/", "full-overlay/", "orca-overlay/"] }
   },
   "specialFiles": {
     "CLAUDE.project-block.md": "NOT copied verbatim — merged into the target's CLAUDE.md (see bootstrap step 6), then deleted from the copy set.",
@@ -56,6 +59,7 @@
       "scripts/sprint/claims-tokens.json",
       "scripts/sprint/ci-gates.json",
       "scripts/sprint/worktree-links.json",
+      "scripts/orca/config.json",
       "docs/sprints/INDEX.md",
       "docs/sprints/ROADMAP.md",
       "docs/TODOS.md"
@@ -73,6 +77,7 @@
       "scripts/sprint/claims-tokens.json (full tier — from stack answers)",
       "scripts/sprint/ci-gates.json (full tier — required CI workflows {name,file} + optional deployEnvironment, from stack answers)",
       "scripts/sprint/worktree-links.json (full tier — envFiles always; link mode adds links/keepIfReal/scanExclude)",
+      "scripts/orca/config.json (orca tier — linear.team from the bootstrap answer; blank = Linear sync off)",
       ".claude/settings.json env.SPRINT_MAIN_BRANCH (only if default branch != main)"
     ]
   }

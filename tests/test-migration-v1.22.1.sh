@@ -65,6 +65,12 @@ setup unlisted ''
 run "$R"
 [ -f "$R/GEMINI.project-block.md" ] || fail "unlisted: file was removed"
 
+# 4b. The orca tier (full plus the add-on) is handled like any other known tier.
+setup orca '{"class": "managed"}'
+run "$R" orca
+[ -f "$R/GEMINI.project-block.md" ] && fail "orca: stray file still present"
+[ -f "$R/GEMINI.md" ] || fail "orca: GEMINI.md not created"
+
 # 5. Unknown tier → no-op.
 setup badtier '{"class": "managed"}'
 run "$R" weird

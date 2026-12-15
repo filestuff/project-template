@@ -17,6 +17,7 @@
     "includes": [
       "lite/**",
       "full-overlay/**",
+      "orca-overlay/**",
       // Workflow scripts run inside the Workflow runtime, not Node: they use top-level
       // `return`/`await` and injected globals (agent, parallel, phase, …), so they do
       // not parse as ES modules. Downstreams exclude them from Biome too.

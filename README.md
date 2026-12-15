@@ -20,7 +20,7 @@ cross-provider reviews), git, bash, and Node ≥ 18 (and Python ≥ 3.8 for Anti
 Run `/bootstrap-project` in a Claude Code session inside (or pointed at) the target repo. It
 asks the questions, copies the right tier, fills placeholders, merges CLAUDE.md/settings.json
 safely, and validates the result. Manual install: copy `lite/` into the repo root, then (for
-full) copy `full-overlay/` over it, replace every `{{PLACEHOLDER}}` (see
+full) copy `full-overlay/` over it, then (for the optional orca tier) `orca-overlay/`, replace every `{{PLACEHOLDER}}` (see
 `template.config.json`), and `chmod +x scripts/sprint/*.sh scripts/hooks/*.mjs`.
 
 ## Workflow at a glance
@@ -159,6 +159,25 @@ Start lite. Upgrade later with `/bootstrap-project --upgrade` (requires an empty
 `in-progress/`); the tiers share frontmatter shape, so the full tooling picks up existing
 sprint files as-is.
 
+### Orca + Linear add-on (the `orca` tier)
+
+An opt-in layer on top of full, for repos that run their board from Orca (the agent-orchestration
+desktop app) — anywhere its `orca` CLI is on PATH. Choose it at bootstrap, or add it later with
+`/bootstrap-project --upgrade` on a full repo; a repo that does not opt in is unaffected —
+nothing in lite or full changes behaviour (the one shared edit is two conditional sentences in
+`ORCHESTRATION.md`: "when `scripts/orca/escalate.mjs` exists, run it first").
+
+| | orca add-on |
+|---|---|
+| One-way Linear mirror of **open** work (`linear-sync.mjs`: backlog + in-progress sprints, one parent issue per unfinished proposal; landed/rejected sprints just close; identity by title `[<project>] S-NNN: <name>`, so nothing is written back into a sprint file) | ✅ |
+| Escalation (`escalate.mjs`: a `PARKED` or reserved question becomes a Linear comment + `needs-you` + assignment + an Orca unread dot) | ✅ |
+| Scheduled unattended waves (`ready-check.mjs` as an Orca automation precheck: skips at zero cost unless there is certified, unblocked work, a clean primary checkout on main, and a free lock) | ✅ |
+| `PostToolUse` hook that syncs in the background after the sprint lifecycle scripts (Claude Code and Antigravity) | ✅ |
+| Free-tier guard: `linear-sync.mjs count` warns past a configurable issue count (default 200 of the plan's 250) | ✅ |
+| Best-effort by contract: no `orca`, Linear not connected, or a failed call → one line, exit 0 | ✅ |
+
+Operator guide: `docs/sprints/ORCA.md` (installed with the tier).
+
 ## Layout
 
 - `lite/` — the complete base payload **shared by both tiers** (a lite install is exactly
@@ -168,11 +187,17 @@ sprint files as-is.
   Overwrites exactly three files
   (`docs/sprints/PROTOCOL.md`, `.claude/skills/sprint/SKILL.md`, `docs/sprints/INDEX.md`)
   and adds the agents, scripts, `ORCHESTRATION.md` + `ROADMAP.md`.
+- `orca-overlay/` — the **optional orca tier**, copied on top of `lite/` + `full-overlay/`:
+  `scripts/orca/` (Linear mirror, escalation, automation precheck, per-repo `config.json`),
+  `scripts/hooks/orca-sync.mjs`, `docs/sprints/ORCA.md`, and its own copies of
+  `.claude/settings.json` and `.agents/hooks.json` (lite's, plus the one Orca hook; a test
+  keeps them from drifting). Never installed unless the user picks the tier.
 - `bootstrap/SKILL.md` — the installer skill. Symlink it for Claude Code and/or Antigravity:
   - Claude Code: `ln -s "$(pwd)/bootstrap" ~/.claude/skills/bootstrap-project`
   - Antigravity: `ln -s "$(pwd)/bootstrap" ~/.gemini/config/skills/bootstrap-project`
 - `template.config.json` — the install manifest the bootstrap and upgrade skills read:
-  placeholders, tier copy-sets, and file classes (seeded vs merged vs managed).
+  placeholders, tier copy-sets (`lite`, `full`, `orca`), and file classes (seeded vs merged
+  vs managed).
 - `VERSION` + `CHANGELOG.md` + `migrations/` — the release surface downstream repos
   upgrade against (see **Releasing**).
 - `tests/` — the template's own suite: `bash tests/run.sh`. Run `npm ci` once first.
@@ -187,7 +212,7 @@ Downstream repos pin what they installed in `.claude/template-manifest.json` and
 upgrade via `/template-upgrade`, which diffs template versions by commit SHA. That
 imposes four hard rules on this repo:
 
-1. **Every change to `lite/`, `full-overlay/`, `template.config.json`, or
+1. **Every change to `lite/`, `full-overlay/`, `orca-overlay/`, `template.config.json`, or
    `migrations/` must bump `VERSION` and add a `CHANGELOG.md` entry in the same
    commit.** The update checker compares `VERSION` on `main` against downstream
    manifests; an unbumped change is invisible to every installed repo, and the

@@ -9,6 +9,10 @@
 //   3. Tier parity of the three files full-overlay shadows: a rule added to the lite copy
 //      and forgotten in the overlay never reaches a full install.
 //   4. Exec bits: every shell script in the payload is committed executable.
+//   5. The orca tier (lite + full-overlay + orca-overlay): its copy-set is full's plus the
+//      overlay, the overlay collides with an earlier layer in exactly the two files it is
+//      allowed to carry its own copy of, and those two copies are lite's plus the Orca hook
+//      and nothing else — so a lite settings/hooks change can never silently skip the tier.
 import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
 import { join, dirname, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,7 +28,7 @@ const walk = (dir) =>
     const p = join(dir, n);
     return statSync(p).isDirectory() ? walk(p) : [p];
   });
-const TIERS = ["lite", "full-overlay"];
+const TIERS = ["lite", "full-overlay", "orca-overlay"];
 const files = TIERS.flatMap((t) => walk(join(REPO, t)));
 const isText = (p) => !/\.(png|jpg|jpeg|gif|ico|pdf|zip|gz|woff2?)$/i.test(p);
 const config = JSON.parse(readFileSync(join(REPO, "template.config.json"), "utf8"));
@@ -47,7 +51,7 @@ const docs = files.filter((f) => /\.(md|mjs|sh|json)$/.test(f));
 for (const f of docs) {
   const text = readFileSync(f, "utf8");
   const rel = relative(REPO, f);
-  for (const m of text.matchAll(/(?<![\w/.-])(scripts\/(?:sprint|template|hooks)\/[\w./-]+\.(?:mjs|sh|json))/g)) {
+  for (const m of text.matchAll(/(?<![\w/.-])(scripts\/(?:sprint|template|hooks|orca)\/[\w./-]+\.(?:mjs|sh|json))/g)) {
     // `scripts/sprint/*.sh` style globs and <placeholder> paths are not references.
     if (/[*<>]/.test(m[1])) continue;
     check(shipped(m[1]), `${rel}: references ${m[1]}, which neither tier ships`);
@@ -80,7 +84,7 @@ const SHADOWED = {
   "docs/sprints/PROTOCOL.md": ["learnings.mjs", "close-check.mjs", "PLANNING_LEARNINGS.md", "`## Status` table (State column)", "cross-review.mjs"],
 };
 for (const [rel, needles] of Object.entries(SHADOWED)) {
-  for (const t of TIERS) {
+  for (const t of ["lite", "full-overlay"]) {
     const p = join(REPO, t, rel);
     check(existsSync(p), `${t}/${rel} is missing (expected in both tiers)`);
     if (!existsSync(p)) continue;
@@ -189,6 +193,44 @@ const modes = execFileSync("git", ["-C", REPO, "ls-files", "-s", "--", ...TIERS]
 for (const l of modes) {
   const [mode, , , path] = l.split(/\s+/);
   if (path.endsWith(".sh") || /scripts\/hooks\/[^/]+\.mjs$/.test(path)) check(mode === "100755", `${path}: committed with mode ${mode}, expected 100755`);
+}
+
+// 5. the orca tier
+{
+  const fullCopy = config.tiers?.full?.copy ?? [];
+  eqList(config.tiers?.orca?.copy, [...fullCopy, "orca-overlay/"], "template.config.json: tiers.orca.copy must be full's copy-set plus orca-overlay/");
+  check((config.fileClasses?.seeded ?? []).includes("scripts/orca/config.json"), "template.config.json: scripts/orca/config.json (per-repo settings) must be a seeded file");
+  check(config.placeholders["{{PROJECT_NAME}}"].files.includes("scripts/orca/config.json"), "template.config.json: {{PROJECT_NAME}} must list scripts/orca/config.json");
+  // The only files orca-overlay may ship that an earlier layer also ships.
+  const MAY_OVERRIDE = new Set([".claude/settings.json", ".agents/hooks.json"]);
+  const under = (t) => new Set(walk(join(REPO, t)).map((f) => relative(join(REPO, t), f)));
+  const earlier = new Set([...under("lite"), ...under("full-overlay")]);
+  for (const rel of under("orca-overlay")) {
+    check(!earlier.has(rel) || MAY_OVERRIDE.has(rel), `orca-overlay/${rel} shadows a lite/full file it is not allowed to override`);
+  }
+  const json = (rel) => JSON.parse(readFileSync(join(REPO, rel), "utf8"));
+  // settings.json = lite's, plus the PostToolUse group and the permission for scripts/orca/*.
+  const lite = json("lite/.claude/settings.json");
+  const orca = json("orca-overlay/.claude/settings.json");
+  const post = orca.hooks?.PostToolUse ?? [];
+  check(post.length === 1 && post[0].matcher === "^Bash$" && post[0].hooks?.length === 1 && /scripts\/hooks\/orca-sync\.mjs/.test(post[0].hooks[0].command ?? ""), "orca-overlay settings.json: expected exactly one PostToolUse group running scripts/hooks/orca-sync.mjs");
+  const stripped = structuredClone(orca);
+  delete stripped.hooks.PostToolUse;
+  stripped.permissions.allow = stripped.permissions.allow.filter((a) => a !== "Bash(node scripts/orca/*)");
+  check(orca.permissions.allow.includes("Bash(node scripts/orca/*)"), "orca-overlay settings.json: must allow Bash(node scripts/orca/*)");
+  for (const k of [stripped, lite]) k.$comment = "";
+  check(JSON.stringify(stripped) === JSON.stringify(lite), "orca-overlay/.claude/settings.json has drifted from lite/.claude/settings.json (it must equal lite's plus the Orca hook group and its permission) — re-copy lite's file and re-apply the two additions");
+  // .agents/hooks.json = lite's, plus the project-template-orca-sync entry.
+  const liteHooks = json("lite/.agents/hooks.json");
+  const orcaHooks = json("orca-overlay/.agents/hooks.json");
+  const extra = orcaHooks["project-template-orca-sync"];
+  check(extra?.PostToolUse?.[0]?.matcher === "run_command" && /scripts\/hooks\/orca-sync\.mjs/.test(extra.PostToolUse[0].hooks?.[0]?.command ?? ""), "orca-overlay hooks.json: project-template-orca-sync must run scripts/hooks/orca-sync.mjs on run_command");
+  const hooksStripped = { ...orcaHooks };
+  delete hooksStripped["project-template-orca-sync"];
+  check(JSON.stringify(hooksStripped) === JSON.stringify(liteHooks), "orca-overlay/.agents/hooks.json has drifted from lite/.agents/hooks.json (it must equal lite's plus project-template-orca-sync)");
+  // The shipped default config leaves the mirror off and names no team.
+  const cfg = json("orca-overlay/scripts/orca/config.json");
+  check(cfg.linear?.team === "" && cfg.linear?.project === "{{PROJECT_NAME}}", "orca-overlay config.json: linear.team must ship blank and linear.project must be {{PROJECT_NAME}}");
 }
 
 if (failed) { console.error(`test-payload-integrity: ${failed} check(s) failed`); process.exit(1); }

@@ -2,10 +2,11 @@
 name: bootstrap-project
 description: >
   Install the reusable project workflow (sprint kanban, /sprint /plan /adr skills,
-  DOC_HEALTH, ADRs, commit gate; full tier adds parallel-sprint machinery) from
-  ~/Documents/code_base_master/project-template into a target repo. Use when asked to
-  "bootstrap a project", "set up the sprint workflow", "install the project template",
-  or "upgrade to the full sprint tier" (--upgrade).
+  DOC_HEALTH, ADRs, commit gate; full tier adds parallel-sprint machinery; the optional
+  orca tier adds an Orca + Linear layer) from ~/Documents/code_base_master/project-template
+  into a target repo. Use when asked to "bootstrap a project", "set up the sprint
+  workflow", "install the project template", or "upgrade to the full sprint tier" /
+  "add the Orca add-on" (--upgrade).
 argument-hint: "[target-path] [--upgrade]"
 allowed-tools: "Read Edit Write Glob Grep Bash AskUserQuestion"
 ---
@@ -16,7 +17,14 @@ Installs the project-template workflow into a target repo. The template lives at
 `~/Documents/code_base_master/project-template` (TEMPLATE below); read its
 `template.config.json` first — it is the placeholder manifest this skill executes.
 
-If invoked with `--upgrade`, skip to **Upgrade (lite → full)** at the bottom.
+If invoked with `--upgrade`, skip to **Upgrade (lite → full)** at the bottom — or, for a repo
+whose manifest says `full`, to **Upgrade (full → orca)** right after it.
+
+Tiers: **lite** (one sprint at a time) ⊂ **full** (parallel agents) ⊂ **orca** (full + the
+optional Orca + Linear add-on, `orca-overlay/`: a one-way Linear mirror of the board,
+escalations pushed to you, scheduled unattended waves). `template.config.json` `tiers`
+lists each tier's copy-set. **Everywhere below, "full tier" also means the orca tier**
+unless a step says otherwise — orca is full plus extra files.
 
 ## Step 1: Interrogate (detection first, then one grouped AskUserQuestion)
 
@@ -31,8 +39,14 @@ Detect before asking:
 - Default branch: `git symbolic-ref --short refs/remotes/origin/HEAD` (fallback: current
   branch). Only surface it if ≠ `main`.
 
+Also detect `command -v orca` (the Orca CLI on PATH): offer the orca tier only when it is
+there; otherwise mention that it exists and needs Orca installed.
+
 Then ask (grouped): project name; one-line description; tier (lite = one sprint at a time,
-no extra machinery; full = parallel agents, file claims, lock, worktrees); confirm gate
+no extra machinery; full = parallel agents, file claims, lock, worktrees; orca = full plus
+the Orca + Linear add-on — and then the **Linear team key** the board should mirror into,
+e.g. `ENG`; blank turns the Linear mirror off, which is a fine way to install it before
+Linear is connected); confirm gate
 commands; the cheap **pre-push** checks (the fast subset of CI to run on every push — propose
 the project's quickest structural/lint checks, mirroring the CI steps that most often go red,
 e.g. lint/typecheck/unit; catching a failure locally is the top CI-cost lever, since a red push
@@ -52,7 +66,7 @@ direct binary). Also ask which untracked env files a worktree needs copied (e.g.
 
 - New directory → `git init`.
 - **Refuse** if `docs/sprints/` or `.claude/skills/sprint/` already exists — offer
-  `--upgrade` (lite→full) or manual cleanup instead. Never overwrite an installed workflow.
+  `--upgrade` (lite→full, full→orca) or manual cleanup instead. Never overwrite an installed workflow.
 - Note whether `CLAUDE.md`, `GEMINI.md`, `AGENTS.md`, `.claude/settings.json`,
   `.agents/hooks.json` exist (steps 6/8 handle merging).
 
@@ -68,6 +82,11 @@ direct binary). Also ask which untracked env files a worktree needs copied (e.g.
    `docs/sprints/PROTOCOL.md`, `docs/sprints/INDEX.md`, `.claude/skills/sprint/SKILL.md`,
    `.agents/skills/sprint/SKILL.md` and adds the agents, workflows, scripts, `ROADMAP.md`,
    and `docs/sprints/ORCHESTRATION.md`).
+2.5. Orca tier: copy `TEMPLATE/orca-overlay/` contents on top of that. It adds
+   `scripts/orca/*`, `scripts/hooks/orca-sync.mjs` and `docs/sprints/ORCA.md`, and ships its own
+   copies of `.claude/settings.json` and `.agents/hooks.json` (lite's plus the Orca hook). The
+   rule from item 1 still holds: where the repo already had either file, the overlay's copy
+   goes to the same scratch path (replacing lite's scratch copy) and is merged ONCE in step 8.
 3. `chmod +x scripts/sprint/*.sh scripts/template/*.sh scripts/hooks/*.mjs` (the
    `postCopy.chmod+x` globs in `template.config.json`).
 
@@ -96,6 +115,9 @@ placeholder is a bootstrap bug, not a cosmetic issue.
     it, or drop a thin executable `.git/hooks/pre-push` wrapper
     (`exec "$(git rev-parse --show-toplevel)/scripts/sprint/pre-push-gate.sh" "$@"`).
   Offer to do the wiring based on the detected stack; otherwise print the one-liner for the user.
+- Orca tier: set `linear.team` in `scripts/orca/config.json` to the team-key answer (leave it
+  `""` for none). `linear.project` already holds the project name from step 4. Do not run a
+  sync here — the first one is the user's, by hand, after Linear is connected (`docs/sprints/ORCA.md`).
 - Full tier: write `scripts/sprint/claims-tokens.json` from the schema answer — always a
   `deps` token (manifest + lockfile); a `schema` token if applicable; drop the REPLACE
   placeholders entirely if a token doesn't apply.
@@ -136,7 +158,7 @@ upgrade's three-way merges preserve.
    {
      "configVersion": 2,
      "template": { "version": "<VERSION>", "commit": "<40-hex HEAD sha>", "repo": "<templateRepo from template.config.json>" },
-     "tier": "<lite|full>",
+     "tier": "<lite|full|orca>",
      "updateCheck": true,
      "placeholders": { "{{PROJECT_NAME}}": "...", "{{PROJECT_DESCRIPTION}}": "...", "{{GATE_COMMANDS}}": "...", "{{PREPUSH_GATE_COMMANDS}}": "...", "{{WORKTREE_GATE_COMMANDS}}": "", "{{WORKTREE_PREPUSH_GATE_COMMANDS}}": "", "{{PACKAGE_MANAGER}}": "..." },
      "files": { "<destPath>": { "source": "lite/<destPath> | full-overlay/<destPath>", "class": "managed", "renderHash": "<sha256>" } }
@@ -148,7 +170,9 @@ upgrade's three-way merges preserve.
    - `files`: one entry per file copied in step 3 (excluding `CLAUDE.project-block.md` and
      `GEMINI.project-block.md`),
      keyed by dest path relative to the repo root; `source` is its template-relative
-     origin (full tier: `full-overlay/...` for files the overlay provided/overwrote).
+     origin (full tier: `full-overlay/...` for files the overlay provided/overwrote; orca tier:
+     `orca-overlay/...` for what that overlay provided/overwrote, `.claude/settings.json` and
+     `.agents/hooks.json` included).
      `source` is informational only (nothing reads it back): entries added later by
      `/template-upgrade` legitimately omit it, and may carry an explicit
      `"ignored": false` — both are normal, not corruption.
@@ -212,8 +236,12 @@ Scan `README.md` and `docs/*.md` (top level only) for pre-existing documentation
   force-push or deletion of the main branch (both tiers); in the full tier it also refuses
   edits outside a sprint's `touches:` inside its worktree, lifecycle scripts and pushes run
   by subagents, and a `sprint-executor`'s DONE while its completion record fails the lint.
-  `scripts/hooks/agent-log.mjs` records subagent start/stop times (full tier). Off-switch
-  for an emergency: `SPRINT_GUARD=off` in the environment.
+  `scripts/hooks/agent-log.mjs` records subagent start/stop times (full tier). Orca tier:
+  `scripts/hooks/orca-sync.mjs` runs after each Bash call and acts only after a sprint
+  lifecycle script (`start`, `unstart`, `merge-sprint`, `reserve-wave`, `push-main`): it
+  starts a background Linear sync and returns at once — and does nothing at all while
+  `scripts/orca/config.json` has no `linear.team`. Off-switch for an emergency:
+  `SPRINT_GUARD=off` in the environment (the guard) — or blank `linear.team` (the sync).
 - Unattended wave/train runs need auto mode, and Claude Code ignores
   `permissions.defaultMode: "auto"` in a project settings file — tell the user to set it in
   `~/.claude/settings.json` if they want it.
@@ -240,6 +268,17 @@ Scan `README.md` and `docs/*.md` (top level only) for pre-existing documentation
   - `bash -n scripts/template/update-check.sh`
   - `bash scripts/template/update-check.sh` prints **nothing** (a fresh install is
     current; any output here means the manifest version/repo is wrong).
+- Orca tier, additionally (on top of the Full checks below):
+  - `scripts/orca/config.json` parses and its `linear.project` equals the project name
+  - `echo '{"tool_name":"Bash","tool_input":{"command":"ls"}}' | node scripts/hooks/orca-sync.mjs`
+    prints nothing and exits 0; `.claude/settings.json` has a `PostToolUse` group running
+    `scripts/hooks/orca-sync.mjs`, and `.agents/hooks.json` has `project-template-orca-sync`
+  - `node scripts/orca/linear-sync.mjs status` exits 0 (it reports `orca` / `linear` as
+    unreachable when they are — that is information, not a failure) and
+    `node scripts/orca/ready-check.mjs` prints one `ready-check: no — …` line (empty board)
+  - with the `orca` CLI absent — `PATH=/nonexistent "$(command -v node)"
+    scripts/orca/linear-sync.mjs sync --dry-run`, run with a non-blank `linear.team` — it
+    prints one line and exits 0 (restore `linear.team` afterwards)
 - Full, additionally:
   - `bash -n` on `unstart.sh`, `reserve-wave.sh`, `push-main.sh`, `ledger-push.sh`,
     `verify-ci.sh`, `worktree-guard.sh`, `worktree-link.sh` (all under `scripts/sprint/`)
@@ -356,6 +395,41 @@ sprints out to subagents.
 
 ---
 
+## Upgrade (full → orca)
+
+Adds the optional Orca + Linear layer to a repo already on the full tier. Nothing about the
+sprint workflow changes; a repo that never runs this is untouched.
+
+1. Require `docs/sprints/in-progress/` empty (a sprint must not be mid-flight while hooks and
+   settings change) and the installed template version to be current (Upgrade lite → full,
+   step 1.5, applies verbatim: stop and run `/template-upgrade` first if behind). The manifest's
+   `tier` must be `full`; a lite repo goes lite → full first. Check `command -v orca` — without
+   the CLI the layer installs but does nothing until Orca is.
+2. Ask (one grouped question): the Linear team key to mirror into (blank = install with the
+   mirror off).
+3. Copy `TEMPLATE/orca-overlay/` contents over the repo, then re-apply the `{{PROJECT_NAME}}`
+   (and `{{PACKAGE_MANAGER}}`, which `.claude/settings.json` carries) placeholders to exactly
+   the copied files, and re-run the step-4 grep check. The overlay's `.claude/settings.json`
+   and `.agents/hooks.json` replace the repo's own copies if copied blindly — don't. Render
+   them to scratch paths and merge with the engine instead
+   (`upgrade.mjs merge-settings --new …`, `upgrade.mjs merge-hooks --new …`, step 8), which
+   keeps the repo's own hooks and permissions and adds the Orca hook group; show the diff.
+   `chmod +x scripts/hooks/*.mjs`.
+4. Set `linear.team` in `scripts/orca/config.json` (seeded file — it is never auto-merged
+   afterwards; edit it freely).
+5. **Update the manifest**: set `"tier": "orca"`; add a `files` entry for every file the
+   overlay provided (`source: "orca-overlay/..."`, `class: "seeded"` for
+   `scripts/orca/config.json`, `merged` classes for the two merged files), with a fresh
+   `renderHash` (`upgrade.mjs hash <destPath>`) computed now — after the placeholder re-apply,
+   before the user edits `config.json`. For `.claude/settings.json` and `.agents/hooks.json`
+   keep their existing entries (their renderHash is not used — they are merged, not planned).
+6. Run the Step 9 orca-tier validation.
+7. Offer commit: `chore: upgrade project-template full → orca`. Then walk the user through
+   `docs/sprints/ORCA.md` → Setup (register the checkout with `orca repo add`, connect Linear,
+   `linear-sync.mjs sync --dry-run`, the first manual `sync`, and the scheduled automation).
+
+---
+
 ## Adopt (existing installs — retrofit a manifest)
 
 For repos bootstrapped **before** manifests existed: they have the workflow
@@ -363,7 +437,8 @@ For repos bootstrapped **before** manifests existed: they have the workflow
 update checks and `/template-upgrade` can't run. Retrofit one:
 
 1. **Preflight**: workflow present, manifest absent, `git status` clean. Detect the tier
-   (`scripts/sprint/lock.sh` present → full, else lite).
+   (`scripts/orca/linear-sync.mjs` present → orca; else `scripts/sprint/lock.sh` present →
+   full; else lite).
 2. **Ask** (grouped): confirm tier; the five placeholder values (detect where possible —
    project name from CLAUDE.md, gate commands from `scripts/sprint/gate.sh`, pre-push from
    `scripts/sprint/pre-push-gate.sh`, package manager from the lockfile); and which template

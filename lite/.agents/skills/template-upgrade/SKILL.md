@@ -90,7 +90,8 @@ Write OLD_VERSION into `STATE/just-upgraded-from`; delete `STATE/last-check`, `S
 ## Step 11: Validate
 
 - `bash -n` every `scripts/sprint/*.sh` and `scripts/template/*.sh`.
-- Full tier additionally: `scripts/sprint/lock.sh status` prints `FREE`; `node scripts/sprint/regen.mjs --check` exits 0; `node scripts/sprint/claims.mjs waves` runs clean.
+- Full tier (the orca tier too) additionally: `scripts/sprint/lock.sh status` prints `FREE`; `node scripts/sprint/regen.mjs --check` exits 0; `node scripts/sprint/claims.mjs waves` runs clean.
+- Orca tier additionally: `node scripts/orca/linear-sync.mjs status` exits 0 and `.claude/settings.json` still carries the `scripts/hooks/orca-sync.mjs` `PostToolUse` group (`scripts/orca/config.json` is seeded: the upgrade never rewrites it).
 - No leftover placeholder tokens across MANIFEST `files`.
 - Run `bash scripts/sprint/gate.sh` (and the worktree gate in link mode).
 
