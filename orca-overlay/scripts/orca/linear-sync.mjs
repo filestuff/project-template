@@ -475,7 +475,7 @@ function countIssues(root) {
   const threshold = Number(cfg.linear.issueWarnThreshold) || 200;
   if (!enabled) return { skipped: "linear.team is blank in scripts/orca/config.json", threshold };
   // Whole workspace on purpose (no --team): the free plan's 250-issue cap is shared by every repo and team in it.
-  const r = orca(["linear", "list-issues", "--limit", "1000", ...wsArgs(cfg)], { timeoutMs: 120_000 });
+  const r = orca(["linear", "list-issues", ...wsArgs(cfg)], { timeoutMs: 120_000 });
   if (!r.ok) return { failure: r, threshold };
   const rows = issuesOf(r.result);
   const truncated = Boolean(r.result?.truncated ?? r.result?.meta?.hasMore);

@@ -87,6 +87,7 @@ switch (cmd) {
     let rows = state.issues.filter((i) => has("include-archived") || !i.archived);
     if (flag("state") === "open") rows = rows.filter((i) => !["completed", "canceled"].includes(i.state.type));
     if (has("query")) rows = state.searchBroken ? [] : rows.filter((i) => i.title.toLowerCase().includes(flag("query").toLowerCase()));
+    if (has("limit") && Number(flag("limit")) > 250) fail("invalid_argument", "Too big: expected number to be <=250");
     if (has("limit")) rows = rows.slice(0, Number(flag("limit")));
     out({ issues: rows.map(row), truncated: false, meta: { hasMore: false, limit: has("limit") ? Number(flag("limit")) : null } });
     break;

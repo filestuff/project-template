@@ -147,8 +147,8 @@ placeholder is a bootstrap bug, not a cosmetic issue.
   `""` for none). `linear.project` already holds the project name from step 4. Do not run a
   sync here — the first one is the user's, by hand, after Linear is connected (`docs/sprints/ORCA.md`).
   `orca.yaml` got `{{PACKAGE_MANAGER}}` in step 4 (`<pm> install`); for a non-JavaScript stack
-  replace that install with the stack's real command (`pip install -r requirements.txt`,
-  `cargo fetch`, …). It runs only in install mode — `worktree-links.json` with `links` makes
+  replace that install with the stack's real command (`uv sync` — `uv install` is not a uv
+  command — `pip install -r requirements.txt`, `cargo fetch`, …). It runs only in install mode — `worktree-links.json` with `links` makes
   `scripts/orca/worktree-setup.sh` link instead of install.
 - Full tier: write `scripts/sprint/claims-tokens.json` from the schema answer — always a
   `deps` token (manifest + lockfile); a `schema` token if applicable; drop the REPLACE
@@ -500,7 +500,8 @@ sprint workflow changes; a repo that never runs this is untouched.
    mirror off).
 3. Copy `TEMPLATE/orca-overlay/` contents over the repo — except `orca.yaml` when the repo
    already has one: it is seeded and never overwritten, so print the `scripts.setup` line to
-   add instead (Step 3, item 2.5). Then re-apply the `{{PROJECT_NAME}}` (and
+   add instead (Step 3, item 2.5). For a non-JavaScript stack fix the rendered
+   `<pm> install` in `orca.yaml` as in Step 5 (uv: `uv sync`). Then re-apply the `{{PROJECT_NAME}}` (and
    `{{PACKAGE_MANAGER}}`, which `.claude/settings.json` and `orca.yaml` carry) placeholders to
    exactly the copied files, and re-run the step-4 grep check. The overlay's
    `.claude/settings.json` and `.agents/hooks.json` replace the repo's own copies if copied
