@@ -259,6 +259,7 @@ const readCache = (r) => readFileSync(join(r.root, ".claude/orca/linear-map.json
   const j = JSON.parse(r.script("scripts/orca/linear-sync.mjs", ["count", "--json"]).out);
   check(j.count === 4 && j.threshold === 3 && j.over === true, "count --json");
   check(!r.calls().some((c) => c.argv.includes("--team")), "count looks at the whole workspace (no --team filter)");
+  check(!r.calls().some((c) => c.argv.includes("list-issues") && c.argv.includes("--limit")), "count sends no --limit (Orca rejects one above 250; omitting it returns every match)");
   check(!r.calls().some((c) => c.argv.includes("--include-archived")), "count excludes archived issues");
 }
 

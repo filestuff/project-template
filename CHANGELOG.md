@@ -4,6 +4,17 @@ All notable changes to the project-template payload. Downstream repos read these
 entries during `/template-upgrade` — write every bullet for the person running a
 repo that installed this template, not for template maintainers.
 
+## [1.29.1] - 2026-12-15
+
+**Orca add-on fixes found on the first real install.**
+
+- `node scripts/orca/linear-sync.mjs count` failed against real Orca with `Too big: expected
+  number to be <=250`: it asked for 1000 issues and Orca caps the page at 250. It now sends no
+  limit, which Orca documents as "return every match". Syncing was not affected.
+- Bootstrap now says to write `uv sync` into `orca.yaml` for a uv repo (the rendered
+  `uv install` is not a uv command). `orca.yaml` is seeded, so an existing install is not
+  rewritten: if yours says `worktree-setup.sh uv install`, change it to `uv sync` by hand.
+
 ## [1.29.0] - 2026-12-15
 
 **The decider: taste questions mid-run get the strongest model and an independent second
