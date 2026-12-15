@@ -33,7 +33,7 @@
 set -euo pipefail
 
 SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-LEDGER_PATHS='^(docs/|\.claude/)'
+LEDGER_PATHS='^(docs/|\.claude/|\.agents/)'
 
 # --- pure: sprint_id_of ------------------------------------------------------
 # sprint_id_of <subject> — the one sprint id a commit belongs to, or "".

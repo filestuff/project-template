@@ -159,6 +159,7 @@ function parseArgs(argv) {
 const CLAUDE_BLOCK_BEGIN = "<!-- BEGIN project-template -->";
 const CLAUDE_BLOCK_END = "<!-- END project-template -->";
 const SPECIAL_CLAUDE_BLOCK_SRC_SUFFIX = "CLAUDE.project-block.md";
+const SPECIAL_GEMINI_BLOCK_SRC_SUFFIX = "GEMINI.project-block.md";
 
 // --- manifest helpers ---------------------------------------------------------
 
@@ -259,18 +260,18 @@ function resolveTierFileSet(templateDir, templateConfig, tier) {
     const abs = join(templateDir, prefix);
     if (!existsSync(abs)) continue;
     for (const { abs: fileAbs, rel } of walkFiles(abs)) {
-      if (rel.endsWith(SPECIAL_CLAUDE_BLOCK_SRC_SUFFIX)) continue; // never a normal dest file
+      if (rel.endsWith(SPECIAL_CLAUDE_BLOCK_SRC_SUFFIX) || rel.endsWith(SPECIAL_GEMINI_BLOCK_SRC_SUFFIX)) continue; // never a normal dest file
       map.set(rel, { abs: fileAbs });
     }
   }
   return map;
 }
 
-// Find CLAUDE.project-block.md within the tier's copy dirs (searched in order).
-function findClaudeBlockSource(templateDir, templateConfig, tier) {
+// Find a special block file (CLAUDE.project-block.md / GEMINI.project-block.md) within the tier's copy dirs.
+function findBlockSource(templateDir, templateConfig, tier, suffix) {
   const dirs = tierCopyDirs(templateConfig, tier);
   for (const prefix of dirs) {
-    const candidate = join(templateDir, prefix, SPECIAL_CLAUDE_BLOCK_SRC_SUFFIX);
+    const candidate = join(templateDir, prefix, suffix);
     if (existsSync(candidate)) return candidate;
   }
   return null;
@@ -339,13 +340,18 @@ function cmdRender(argv) {
   const versionSrc = join(templateDir, "VERSION");
   if (existsSync(versionSrc)) copyFileSync(versionSrc, join(parentDir, "VERSION"));
 
-  const blockSrc = findClaudeBlockSource(templateDir, templateConfig, tier);
-  if (blockSrc) {
-    const blockText = readFileSync(blockSrc, "utf8");
-    const renderedBlock = substitutePlaceholders(blockText, placeholders);
-    const remaining = findLeftoverTokens(renderedBlock, placeholders);
-    if (remaining.length > 0) leftovers.push({ file: SPECIAL_CLAUDE_BLOCK_SRC_SUFFIX, tokens: remaining });
-    writeFileSync(join(parentDir, "claude-block.md"), renderedBlock);
+  for (const [suffix, sidecar] of [
+    [SPECIAL_CLAUDE_BLOCK_SRC_SUFFIX, "claude-block.md"],
+    [SPECIAL_GEMINI_BLOCK_SRC_SUFFIX, "gemini-block.md"],
+  ]) {
+    const blockSrc = findBlockSource(templateDir, templateConfig, tier, suffix);
+    if (blockSrc) {
+      const blockText = readFileSync(blockSrc, "utf8");
+      const renderedBlock = substitutePlaceholders(blockText, placeholders);
+      const remaining = findLeftoverTokens(renderedBlock, placeholders);
+      if (remaining.length > 0) leftovers.push({ file: suffix, tokens: remaining });
+      writeFileSync(join(parentDir, sidecar), renderedBlock);
+    }
   }
 
   if (leftovers.length > 0) {
@@ -648,34 +654,49 @@ function cmdApply(argv) {
   if (result.conflicts.length > 0) process.exit(2);
 }
 
-// --- merge-claude-block ---------------------------------------------------------
+// --- merge-claude-block / merge-gemini-block ---------------------------------
 
-function cmdMergeClaudeBlock(argv) {
+function mergeProjectBlock(argv, targetFilename, createIfMissing) {
   const args = parseArgs(argv);
   const renderedPath = args.flags.rendered;
   const repoRoot = args.flags["repo-root"] || process.cwd();
-  if (!renderedPath) die("usage: upgrade.mjs merge-claude-block --rendered <claude-block.md> [--repo-root <path>]", 1);
+  const cmdName = targetFilename === "GEMINI.md" ? "merge-gemini-block" : "merge-claude-block";
+  if (!renderedPath) die(`usage: upgrade.mjs ${cmdName} --rendered <block.md> [--repo-root <path>]`, 1);
   if (!existsSync(renderedPath)) die(`rendered block not found: ${renderedPath}`, 1);
 
-  const claudeMdPath = join(repoRoot, "CLAUDE.md");
-  if (!existsSync(claudeMdPath)) die(`no CLAUDE.md found at ${claudeMdPath}`, 3);
+  const targetPath = join(repoRoot, targetFilename);
+  const rendered = readFileSync(renderedPath, "utf8").replace(/\n+$/, "");
 
-  const claudeMd = readFileSync(claudeMdPath, "utf8");
-  const beginIdx = claudeMd.indexOf(CLAUDE_BLOCK_BEGIN);
-  const endIdx = claudeMd.indexOf(CLAUDE_BLOCK_END);
+  if (!existsSync(targetPath)) {
+    if (!createIfMissing) die(`no ${targetFilename} found at ${targetPath}`, 3);
+    writeFileSync(targetPath, `${CLAUDE_BLOCK_BEGIN}\n${rendered}\n${CLAUDE_BLOCK_END}\n`);
+    console.log(`created ${targetPath}`);
+    return;
+  }
+
+  const current = readFileSync(targetPath, "utf8");
+  const beginIdx = current.indexOf(CLAUDE_BLOCK_BEGIN);
+  const endIdx = current.indexOf(CLAUDE_BLOCK_END);
   if (beginIdx === -1 || endIdx === -1 || endIdx < beginIdx) {
     die(
-      `CLAUDE.md is missing the "${CLAUDE_BLOCK_BEGIN}" / "${CLAUDE_BLOCK_END}" markers — resolve manually`,
+      `${targetFilename} is missing the "${CLAUDE_BLOCK_BEGIN}" / "${CLAUDE_BLOCK_END}" markers — resolve manually`,
       3,
     );
   }
 
-  const rendered = readFileSync(renderedPath, "utf8").replace(/\n+$/, "");
-  const before = claudeMd.slice(0, beginIdx + CLAUDE_BLOCK_BEGIN.length);
-  const after = claudeMd.slice(endIdx);
+  const before = current.slice(0, beginIdx + CLAUDE_BLOCK_BEGIN.length);
+  const after = current.slice(endIdx);
   const updated = `${before}\n${rendered}\n${after}`;
-  writeFileSync(claudeMdPath, updated);
-  console.log(`updated project block in ${claudeMdPath}`);
+  writeFileSync(targetPath, updated);
+  console.log(`updated project block in ${targetPath}`);
+}
+
+function cmdMergeClaudeBlock(argv) {
+  mergeProjectBlock(argv, "CLAUDE.md", false);
+}
+
+function cmdMergeGeminiBlock(argv) {
+  mergeProjectBlock(argv, "GEMINI.md", true);
 }
 
 // --- merge-settings ---------------------------------------------------------
@@ -769,6 +790,62 @@ function cmdMergeSettings(argv) {
   console.log(`merged settings -> ${settingsPath}`);
 }
 
+// --- merge-hooks (Antigravity .agents/hooks.json) ----------------------------
+
+function isTemplateAgyHookEntry(entry) {
+  if (!isPlainObject(entry)) return false;
+  const eventKeys = ["SessionStart", "PreToolUse", "PostToolUse", "PreInvocation", "PostInvocation", "Stop"];
+  let sawHandler = false;
+  for (const ev of eventKeys) {
+    const val = entry[ev];
+    if (!Array.isArray(val)) continue;
+    for (const item of val) {
+      const handlers = isPlainObject(item) && Array.isArray(item.hooks) ? item.hooks : [item];
+      for (const h of handlers) {
+        sawHandler = true;
+        if (
+          !isPlainObject(h) ||
+          typeof h.command !== "string" ||
+          !/(^|[\s"'/])scripts\/hooks\//.test(h.command)
+        ) {
+          return false;
+        }
+      }
+    }
+  }
+  return sawHandler;
+}
+
+function cmdMergeHooks(argv) {
+  const args = parseArgs(argv);
+  const newPath = args.flags.new;
+  const repoRoot = args.flags["repo-root"] || process.cwd();
+  if (!newPath) die("usage: upgrade.mjs merge-hooks --new <rendered-hooks.json> [--repo-root <path>]", 1);
+  if (!existsSync(newPath)) die(`rendered hooks not found: ${newPath}`, 1);
+
+  const hooksPath = join(repoRoot, ".agents", "hooks.json");
+  const incoming = readJSON(newPath);
+
+  if (!existsSync(hooksPath)) {
+    writeJSON(hooksPath, incoming);
+    console.log(`created ${hooksPath}`);
+    return;
+  }
+
+  const existing = readJSON(hooksPath);
+  const merged = {};
+  // Preserve every downstream custom named hook entry; replace template-owned ones cleanly.
+  for (const [name, spec] of Object.entries(existing)) {
+    if (!isTemplateAgyHookEntry(spec)) merged[name] = spec;
+  }
+  for (const [name, spec] of Object.entries(incoming)) {
+    if (!Object.hasOwn(merged, name)) merged[name] = spec;
+  }
+
+  writeJSON(hooksPath, merged);
+  console.log(`merged hooks -> ${hooksPath}`);
+}
+
 // --- hash ---------------------------------------------------------------
 
 function cmdHash(argv) {
@@ -798,15 +875,21 @@ switch (cmd) {
   case "merge-claude-block":
     cmdMergeClaudeBlock(rest);
     break;
+  case "merge-gemini-block":
+    cmdMergeGeminiBlock(rest);
+    break;
   case "merge-settings":
     cmdMergeSettings(rest);
+    break;
+  case "merge-hooks":
+    cmdMergeHooks(rest);
     break;
   case "hash":
     cmdHash(rest);
     break;
   default:
     console.error(
-      "usage: upgrade.mjs fetch|render|plan|apply|merge-claude-block|merge-settings|hash ...",
+      "usage: upgrade.mjs fetch|render|plan|apply|merge-claude-block|merge-gemini-block|merge-settings|merge-hooks|hash ...",
     );
     process.exit(1);
 }

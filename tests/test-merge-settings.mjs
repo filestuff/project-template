@@ -6,7 +6,7 @@
 // merge-settings reads existing settings from <repo-root>/.claude/settings.json
 // and the incoming (rendered) settings from --new; see upgrade.mjs's
 // `merge-settings --new <rendered-settings.json> [--repo-root <path>]` usage.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -105,6 +105,55 @@ try {
   // other top-level keys keep copy-if-absent semantics
   m = merge({ model: "mine" }, { model: "tmpl", outputStyle: "x" });
   eq([m.model, m.outputStyle], ["mine", "x"], "other keys: keep the repo's, add missing ones");
+
+  // --- Antigravity merge-hooks (.agents/hooks.json) -------------------------
+  const hooksDir = join(tmp, "hooks-test");
+  mkdirSync(join(hooksDir, ".agents"), { recursive: true });
+  const incomingHooks = {
+    "project-template-guard": {
+      PreToolUse: [{ matcher: "run_command|edit_file|write_file|finish", hooks: [{ type: "command", command: "node ../scripts/hooks/guard.mjs", timeout: 30 }] }],
+    },
+  };
+  const incomingHooksPath = join(tmp, "incoming-hooks.json");
+  writeFileSync(incomingHooksPath, JSON.stringify(incomingHooks));
+  // Missing .agents/hooks.json -> creates it
+  const h1 = spawnSync(process.execPath, [upgradeScript, "merge-hooks", "--new", incomingHooksPath, "--repo-root", hooksDir], { encoding: "utf8" });
+  if (h1.status !== 0) fail(`merge-hooks create failed: ${h1.stderr}`);
+  eq(JSON.parse(readFileSync(join(hooksDir, ".agents/hooks.json"), "utf8")), incomingHooks, "merge-hooks creates file when absent");
+  // Existing custom hook + stale template hook -> keeps custom, replaces stale template hook
+  writeFileSync(
+    join(hooksDir, ".agents/hooks.json"),
+    JSON.stringify({
+      "my-custom-hook": { PreToolUse: [{ matcher: "run_command", hooks: [{ type: "command", command: "./local-lint.sh" }] }] },
+      "old-template-guard": { PreToolUse: [{ matcher: "run_command", hooks: [{ type: "command", command: "node ../scripts/hooks/old-guard.mjs" }] }] },
+    }),
+  );
+  const h2 = spawnSync(process.execPath, [upgradeScript, "merge-hooks", "--new", incomingHooksPath, "--repo-root", hooksDir], { encoding: "utf8" });
+  if (h2.status !== 0) fail(`merge-hooks merge failed: ${h2.stderr}`);
+  const mergedHooks = JSON.parse(readFileSync(join(hooksDir, ".agents/hooks.json"), "utf8"));
+  eq(Object.keys(mergedHooks).sort(), ["my-custom-hook", "project-template-guard"], "merge-hooks keeps custom hooks and replaces stale template hooks");
+
+  // --- Antigravity merge-gemini-block (GEMINI.md) ---------------------------
+  const geminiDir = join(tmp, "gemini-test");
+  mkdirSync(geminiDir, { recursive: true });
+  const renderedGemini = join(tmp, "gemini-block.md");
+  writeFileSync(renderedGemini, "# acme — Antigravity Instructions\n\nBody v1\n");
+  // Missing GEMINI.md -> creates it with markers
+  const g1 = spawnSync(process.execPath, [upgradeScript, "merge-gemini-block", "--rendered", renderedGemini, "--repo-root", geminiDir], { encoding: "utf8" });
+  if (g1.status !== 0) fail(`merge-gemini-block create failed: ${g1.stderr}`);
+  const createdGemini = readFileSync(join(geminiDir, "GEMINI.md"), "utf8");
+  if (!createdGemini.includes("<!-- BEGIN project-template -->") || !createdGemini.includes("Body v1")) {
+    fail(`merge-gemini-block should create marked block: ${createdGemini}`);
+  }
+  // Updating existing marked GEMINI.md preserves user notes outside markers
+  writeFileSync(join(geminiDir, "GEMINI.md"), `User header\n${createdGemini}User footer\n`);
+  writeFileSync(renderedGemini, "# acme — Antigravity Instructions\n\nBody v2\n");
+  const g2 = spawnSync(process.execPath, [upgradeScript, "merge-gemini-block", "--rendered", renderedGemini, "--repo-root", geminiDir], { encoding: "utf8" });
+  if (g2.status !== 0) fail(`merge-gemini-block update failed: ${g2.stderr}`);
+  const updatedGemini = readFileSync(join(geminiDir, "GEMINI.md"), "utf8");
+  if (!updatedGemini.includes("User header") || !updatedGemini.includes("Body v2") || updatedGemini.includes("Body v1") || !updatedGemini.includes("User footer")) {
+    fail(`merge-gemini-block should swap only inside markers: ${updatedGemini}`);
+  }
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }

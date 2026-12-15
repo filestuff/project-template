@@ -53,14 +53,16 @@ for (const f of docs) {
     check(shipped(m[1]), `${rel}: references ${m[1]}, which neither tier ships`);
   }
   for (const m of text.matchAll(/\.claude\/agents\/([\w-]+)\.md/g)) check(shipped(`.claude/agents/${m[1]}.md`), `${rel}: references .claude/agents/${m[1]}.md, which neither tier ships`);
+  for (const m of text.matchAll(/\.agents\/agents\/([\w-]+)\.md/g)) check(shipped(`.agents/agents/${m[1]}.md`), `${rel}: references .agents/agents/${m[1]}.md, which neither tier ships`);
   for (const m of text.matchAll(/\.claude\/workflows\/([\w-]+)\.(m?js)/g)) check(shipped(`.claude/workflows/${m[1]}.${m[2]}`), `${rel}: references .claude/workflows/${m[1]}.${m[2]}, which neither tier ships`);
+  for (const m of text.matchAll(/\.agents\/workflows\/([\w-]+)\.py/g)) check(shipped(`.agents/workflows/${m[1]}.py`), `${rel}: references .agents/workflows/${m[1]}.py, which neither tier ships`);
   // Saved workflows are found by name only as `.js` (a `.mjs` there is invisible).
   for (const m of text.matchAll(/Workflow\(\{\s*name:\s*"([\w-]+)"/g)) check(shipped(`.claude/workflows/${m[1]}.js`), `${rel}: invokes saved workflow "${m[1]}", but neither tier ships .claude/workflows/${m[1]}.js`);
   for (const m of text.matchAll(/"Workflow\(([\w-]+)\)"/g)) check(shipped(`.claude/workflows/${m[1]}.js`), `${rel}: allows Workflow(${m[1]}), but neither tier ships .claude/workflows/${m[1]}.js`);
 }
 // A lite-only install must not be told to run something only the overlay ships, unless
 // the sentence is explicitly full-tier. Checked for the lite skills and agents.
-for (const f of files.filter((f) => f.includes(`${join("lite", ".claude")}`) && f.endsWith(".md"))) {
+for (const f of files.filter((f) => (f.includes(`${join("lite", ".claude")}`) || f.includes(`${join("lite", ".agents")}`)) && f.endsWith(".md"))) {
   const lines = readFileSync(f, "utf8").split("\n");
   lines.forEach((line, i) => {
     for (const m of line.matchAll(/`[^`]*?(scripts\/sprint\/[\w.-]+\.(?:mjs|sh))[^`]*`/g)) {
@@ -72,7 +74,11 @@ for (const f of files.filter((f) => f.includes(`${join("lite", ".claude")}`) && 
 }
 
 // 3. tier parity for shadowed files — each must mention the same mechanisms.
-const SHADOWED = { ".claude/skills/sprint/SKILL.md": ["plan-check.mjs", "brief-auditor", "close-check.mjs"], "docs/sprints/PROTOCOL.md": ["learnings.mjs", "close-check.mjs", "PLANNING_LEARNINGS.md", "`## Status` table (State column)"] };
+const SHADOWED = {
+  ".claude/skills/sprint/SKILL.md": ["plan-check.mjs", "brief-auditor", "close-check.mjs"],
+  ".agents/skills/sprint/SKILL.md": ["plan-check.mjs", "brief-auditor", "close-check.mjs", "cross-review.mjs"],
+  "docs/sprints/PROTOCOL.md": ["learnings.mjs", "close-check.mjs", "PLANNING_LEARNINGS.md", "`## Status` table (State column)", "cross-review.mjs"],
+};
 for (const [rel, needles] of Object.entries(SHADOWED)) {
   for (const t of TIERS) {
     const p = join(REPO, t, rel);
@@ -146,6 +152,35 @@ for (const [rel, needles] of Object.entries(SHADOWED)) {
     const got = front(name);
     check(got.model && got.effort && got.maxTurns, `${relative(REPO, f)}: must set model, effort and maxTurns (has ${JSON.stringify(got)})`);
     check(!/^(claude-|.*-\d{8})/.test(got.model ?? ""), `${relative(REPO, f)}: use a tier alias (sonnet/opus/fable/haiku), not a dated model id`);
+    // Every Claude agent must have a matching Antigravity agent peer.
+    check(shipped(`.agents/agents/${name}.md`), `.claude/agents/${name}.md has no Antigravity peer at .agents/agents/${name}.md`);
+  }
+
+  // 3c. Antigravity custom agent validation: valid native tool names & model tiers only
+  // (unknown tool names cause Antigravity subagents to hang).
+  const VALID_AGY_TOOLS = new Set(["read_file", "edit_file", "write_file", "run_command", "manage_task", "search_web", "invoke_subagent", "send_message"]);
+  const VALID_AGY_MODELS = new Set(["inherit", "flash_lite", "flash", "pro"]);
+  for (const f of files.filter((f) => /\.agents\/agents\/[\w-]+\.md$/.test(f))) {
+    const head = readFileSync(f, "utf8").split("\n---")[0];
+    const agyModel = (head.match(/^model:\s*(\S+)/m) ?? [])[1];
+    check(VALID_AGY_MODELS.has(agyModel), `${relative(REPO, f)}: model must be a valid Antigravity tier (${[...VALID_AGY_MODELS].join("|")}), got ${agyModel}`);
+    check(/^subagent:\s*true$/m.test(head), `${relative(REPO, f)}: must set subagent: true`);
+    const toolsBlock = head.match(/^tools:\n((?:\s+-\s+\S+\n?)+)/m);
+    check(Boolean(toolsBlock), `${relative(REPO, f)}: must declare explicit tools list`);
+    if (toolsBlock) {
+      for (const line of toolsBlock[1].trim().split("\n")) {
+        const tool = line.replace(/^\s*-\s+/, "").trim();
+        check(VALID_AGY_TOOLS.has(tool), `${relative(REPO, f)}: unknown Antigravity tool "${tool}"`);
+      }
+    }
+  }
+
+  // 3d. routing.json providers table covers every Claude model alias and maps cross-provider reviews.
+  check(routing.providers?.claude?.review_provider === "gemini", "routing.json: providers.claude.review_provider must be gemini");
+  check(routing.providers?.gemini?.review_provider === "claude", "routing.json: providers.gemini.review_provider must be claude");
+  for (const alias of Object.keys(MODEL_RANK)) {
+    check(Boolean(routing.providers?.claude?.models?.[alias]?.cli), `routing.json: providers.claude.models.${alias} missing cli mapping`);
+    check(Boolean(routing.providers?.gemini?.models?.[alias]?.agy && routing.providers?.gemini?.models?.[alias]?.tier), `routing.json: providers.gemini.models.${alias} missing agy/tier mapping`);
   }
 }
 

@@ -13,6 +13,35 @@ proposal file, or for a plan the source plus the sprint files it produced), the 
 and exactly one **lens**. Read `docs/proposals/review-lenses.md` first: it defines your
 lens, the scoring scale, the severities and the evidence rules. They bind you.
 
+## Cross-provider execution (mandatory in Claude Code)
+
+When running in **Claude Code**, proposal and plan reviews MUST execute on a **Gemini 4**
+model (`gemini-4-neon-high`) via the shared runner so the reviewer is from a different
+provider than the author. Do NOT read the codebase or review the artifact yourself first —
+on your first turn run:
+
+```bash
+node <repo-root>/scripts/sprint/cross-review.mjs \
+  --role design-reviewer \
+  --host claude \
+  --kind <proposal|plan> \
+  --lens <lens> \
+  --artifact "<abs-artifact-path>" \
+  --repo-root "<abs-repo-root>" \
+  [--sprint-files "<comma-separated-sprint-paths>"] \
+  --model-class opus \
+  --effort high \
+  [--json]
+```
+
+Pass `--json` when structured output was requested and emit the returned JSON verbatim as
+your structured output (without editing, adding, or filtering Gemini's findings). When
+dispatched without a schema, return the runner's text output verbatim. **Fail closed**: if
+`cross-review.mjs` exits non-zero (other than `CROSS_REVIEW=off` set explicitly by the
+user), do NOT substitute a Claude self-review — return the error so the panel marks this
+lens unreviewed. Only follow the in-agent procedure below if the user explicitly set
+`CROSS_REVIEW=off`.
+
 ## How to work
 
 1. Read the artifact in full, then read the code it implicates. Its claims about the

@@ -53,20 +53,21 @@ direct binary). Also ask which untracked env files a worktree needs copied (e.g.
 - New directory → `git init`.
 - **Refuse** if `docs/sprints/` or `.claude/skills/sprint/` already exists — offer
   `--upgrade` (lite→full) or manual cleanup instead. Never overwrite an installed workflow.
-- Note whether `CLAUDE.md`, `AGENTS.md`, `.claude/settings.json` exist (steps 6/8 handle
-  merging).
+- Note whether `CLAUDE.md`, `GEMINI.md`, `AGENTS.md`, `.claude/settings.json`,
+  `.agents/hooks.json` exist (steps 6/8 handle merging).
 
 ## Step 3: Copy
 
 1. Copy `TEMPLATE/lite/` contents into the repo root — **except** `CLAUDE.project-block.md`
-   (handled in step 6), and **except `.claude/settings.json` when the repo already has
-   one**: never overwrite it. Copy the template's file to a scratch path instead (e.g.
-   `"$TMPDIR/template-settings.json"`), apply the step-4 placeholders to that copy, and
-   merge it in step 8.
+   and `GEMINI.project-block.md` (handled in step 6), and **except `.claude/settings.json`
+   or `.agents/hooks.json` when the repo already has them**: never overwrite them. Copy the
+   template's files to scratch paths instead (e.g. `"$TMPDIR/template-settings.json"` and
+   `"$TMPDIR/template-hooks.json"`), apply the step-4 placeholders to those copies, and
+   merge them in step 8.
 2. Full tier: copy `TEMPLATE/full-overlay/` contents on top (it overwrites
-   `docs/sprints/PROTOCOL.md`, `docs/sprints/INDEX.md`, `.claude/skills/sprint/SKILL.md`
-   and adds the scripts, `ROADMAP.md` (with its Parallel Waves block), and
-   `docs/sprints/ORCHESTRATION.md`).
+   `docs/sprints/PROTOCOL.md`, `docs/sprints/INDEX.md`, `.claude/skills/sprint/SKILL.md`,
+   `.agents/skills/sprint/SKILL.md` and adds the agents, workflows, scripts, `ROADMAP.md`,
+   and `docs/sprints/ORCHESTRATION.md`).
 3. `chmod +x scripts/sprint/*.sh scripts/template/*.sh scripts/hooks/*.mjs` (the
    `postCopy.chmod+x` globs in `template.config.json`).
 
@@ -76,7 +77,7 @@ For each placeholder in `template.config.json`, literal find/replace in exactly 
 files (skip files not present in the chosen tier). Then the hard check:
 
 ```
-grep -rn '{{' docs/ .claude/ scripts/ CLAUDE.md 2>/dev/null
+grep -rn '{{' docs/ .claude/ .agents/ scripts/ CLAUDE.md GEMINI.md 2>/dev/null
 ```
 
 must return **nothing**. If it returns anything, fix before proceeding — a leftover
@@ -144,7 +145,8 @@ upgrade's three-way merges preserve.
 
    - `placeholders`: the **actual substituted values** (e.g. `:` if the user said "none"
      for pre-push checks) — upgrades re-render both template versions with exactly these.
-   - `files`: one entry per file copied in step 3 (excluding `CLAUDE.project-block.md`),
+   - `files`: one entry per file copied in step 3 (excluding `CLAUDE.project-block.md` and
+     `GEMINI.project-block.md`),
      keyed by dest path relative to the repo root; `source` is its template-relative
      origin (full tier: `full-overlay/...` for files the overlay provided/overwrote).
      `source` is informational only (nothing reads it back): entries added later by
@@ -155,16 +157,20 @@ upgrade's three-way merges preserve.
    - `renderHash` = `node scripts/template/upgrade.mjs hash <destPath>` for every entry,
      computed at this point.
 
-## Step 6: CLAUDE.md merge
+## Step 6: CLAUDE.md & GEMINI.md merge
 
 The `<!-- BEGIN project-template -->` / `<!-- END project-template -->` markers are
-load-bearing: `/template-upgrade` (`upgrade.mjs merge-claude-block`) greps for exactly
-those two literals to swap the block on upgrades. **Both paths below must emit them.**
+load-bearing: `/template-upgrade` (`upgrade.mjs merge-claude-block` / `merge-gemini-block`)
+greps for exactly those two literals to swap the block on upgrades. **Both paths below must
+emit them.**
 
-- **Absent**: create `CLAUDE.md` containing the block from
-  `TEMPLATE/lite/CLAUDE.project-block.md` (placeholders already known — apply them),
-  wrapped in the same markers as below. If `AGENTS.md` exists, prepend `@AGENTS.md` as
-  the first line (above the BEGIN marker).
+Apply this to **both** `CLAUDE.md` (from `TEMPLATE/lite/CLAUDE.project-block.md`) and
+`GEMINI.md` (from `TEMPLATE/lite/GEMINI.project-block.md`):
+
+- **Absent**: create `CLAUDE.md` (and `GEMINI.md`) containing the rendered block wrapped in
+  the markers below. For `CLAUDE.md`, if `AGENTS.md` exists, prepend `@AGENTS.md` as the
+  first line above the BEGIN marker (Antigravity loads `AGENTS.md` automatically, so
+  `GEMINI.md` needs no include).
 - **Present**: append the block wrapped in markers, never modifying existing content:
 
   ```
@@ -187,17 +193,20 @@ Scan `README.md` and `docs/*.md` (top level only) for pre-existing documentation
   checkable rules; otherwise leave its `_(none yet)_` stub.
 - Show the user the tables for confirmation.
 
-## Step 8: settings.json merge
+## Step 8: settings.json & .agents/hooks.json merge
 
-- Absent → the copied skeleton stands.
-- Pre-existing → merge the template's rendered copy (set aside in step 3) with the engine,
-  never by hand:
-  `node scripts/template/upgrade.mjs merge-settings --new "$TMPDIR/template-settings.json"`.
-  It unions `permissions.allow` / `deny` / `ask`, adds the template's hook groups after
-  the repo's own (hooks the repo already had are kept untouched), merges `env` per variable
-  with the repo's values winning, and adds other keys only where absent. Show the user
-  `git diff .claude/settings.json` (or the before/after for an untracked file) and ask
-  before keeping it.
+- `.claude/settings.json`:
+  - Absent → the copied skeleton stands.
+  - Pre-existing → merge the template's rendered copy (set aside in step 3) with the engine,
+    never by hand:
+    `node scripts/template/upgrade.mjs merge-settings --new "$TMPDIR/template-settings.json"`.
+    Show the user `git diff .claude/settings.json` and ask before keeping it.
+- `.agents/hooks.json` (Antigravity):
+  - Absent → the copied skeleton stands.
+  - Pre-existing → merge with:
+    `node scripts/template/upgrade.mjs merge-hooks --new "$TMPDIR/template-hooks.json"`.
+    It preserves the repo's own named hook entries and installs/updates the template-owned
+    `scripts/hooks/` entries. Show the diff and confirm.
 - Either way, tell the user what the hooks do — they change how every session behaves:
   `scripts/hooks/guard.mjs` runs before each Bash and file-edit call and refuses a
   force-push or deletion of the main branch (both tiers); in the full tier it also refuses
@@ -215,12 +224,15 @@ Scan `README.md` and `docs/*.md` (top level only) for pre-existing documentation
   four sprint dirs + `docs/sprints/evidence/` + their `.gitkeep`s exist;
   `node scripts/sprint/close-check.mjs docs/sprints/SPRINT_TEMPLATE.md` exits 5 (the lint
   reads the shipped grammar — it must reject the unfilled template).
-- Hooks (all tiers): `.claude/settings.json` parses and its `hooks.PreToolUse` contains the
-  `scripts/hooks/guard.mjs` group;
+- Hooks & cross-review (all tiers): `.claude/settings.json` and `.agents/hooks.json` parse;
   `echo '{"tool_name":"Bash","tool_input":{"command":"git push --force origin main"}}' | SPRINT_MAIN_BRANCH=main node scripts/hooks/guard.mjs`
-  prints a `"permissionDecision":"deny"` JSON (the guard is live), and
+  prints a `"permissionDecision":"deny"` JSON (Claude Code guard live);
+  `echo '{"hookEventName":"PreToolUse","toolCall":{"name":"run_command","args":{"CommandLine":"git push --force origin main"}}}' | SPRINT_MAIN_BRANCH=main node scripts/hooks/guard.mjs`
+  prints a `"decision":"deny"` JSON (Antigravity guard live);
   `echo '{"tool_name":"Bash","tool_input":{"command":"git status"}}' | node scripts/hooks/guard.mjs`
-  prints nothing and exits 0.
+  prints nothing and exits 0; and
+  `node scripts/sprint/cross-review.mjs --role design-reviewer --host claude --lens feasibility --dry-run`
+  and `--host gemini --dry-run` both exit 0 showing the alternate-provider transports.
 - Manifest (all tiers):
   - `.claude/template-manifest.json` parses
     (`node -e 'JSON.parse(require("fs").readFileSync(".claude/template-manifest.json","utf8"))'`)
@@ -265,6 +277,7 @@ Any failure: fix before offering the commit.
        - "**/*.md"
        - "**/*.mdx"
        - ".claude/**"
+       - ".agents/**"
      ```
      NEVER add `paths-ignore` to a trigger that already has `paths:` — they are mutually
      exclusive; leave those workflows alone (their allowlist already filters).

@@ -103,8 +103,8 @@ if command -v node >/dev/null 2>&1 && [ -f scripts/sprint/plan-check.mjs ] && [ 
   done
 fi
 
-# --- Fast static gate (skips doc-only / .claude-only pushes) ----------------
-code_changed=$(printf '%s\n' "$changed" | grep -Ev '^(docs/|\.claude/)|\.mdx?$' | grep -v '^$' || true)
+# --- Fast static gate (skips doc-only / .claude-only / .agents-only pushes) --
+code_changed=$(printf '%s\n' "$changed" | grep -Ev '^(docs/|\.claude/|\.agents/)|\.mdx?$' | grep -v '^$' || true)
 
 if [ -n "$code_changed" ]; then
   echo "pre-push: running fast static gate…"

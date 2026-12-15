@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // PreToolUse guard — the rules that used to be prose in agent definitions, enforced by the
-// harness. Wired in .claude/settings.json for Bash, the file-editing tools and
-// StructuredOutput; it fires for the main session AND for every subagent (including agents
-// spawned by workflow scripts). Zero-dependency.
+// harness. Wired in .claude/settings.json (Claude Code) and .agents/hooks.json
+// (Antigravity) for shell commands, file-editing tools, and structured completion
+// (StructuredOutput / finish); it fires for the main session AND for every subagent
+// (including agents spawned by workflow scripts). Zero-dependency.
 //
 //   main-guard       (both tiers)  Bash: force-pushing or deleting the main branch.
 //   claim-guard      (full tier)   Edit/Write/NotebookEdit/MultiEdit inside a sprint
@@ -45,8 +46,14 @@ const DONE_GATE_FIX_REFUSALS = 3; // refusals that say "fix the record"; later o
 // close-check failures an executor cannot clear itself (the user confirms Manual criteria at close).
 const DONE_GATE_NOT_HELD = new Set(["manual-unconfirmed"]);
 
+let isAntigravity = false;
+
 function deny(reason) {
-  process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } }));
+  if (isAntigravity) {
+    process.stdout.write(JSON.stringify({ decision: "deny", reason }));
+  } else {
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } }));
+  }
   process.exit(0);
 }
 const norm = (p) => String(p).replace(/\\/g, "/");
@@ -93,7 +100,7 @@ function covered(rel, claims, tokens) {
 
 // ---------------------------------------------------------------- claim-guard
 function claimGuard(input) {
-  const target = input.tool_input?.file_path ?? input.tool_input?.notebook_path;
+  const target = input.tool_input?.file_path ?? input.tool_input?.notebook_path ?? input.tool_input?.Path ?? input.tool_input?.path;
   if (typeof target !== "string") return;
   const m = norm(target).match(/^(.*)\/\.claude\/worktrees\/([^/]+)\/(.+)$/);
   if (!m) return; // not inside a worktree — no opinion
@@ -252,9 +259,9 @@ function currentBranch(dir) {
 const LIFECYCLE = /(^|\/)scripts\/sprint\/(start|unstart|merge-sprint|lock|reserve-wave|push-main|assemble-train|ledger-push)\.sh$/;
 
 function bashGuard(input, projectDir) {
-  const command = input.tool_input?.command;
+  const command = input.tool_input?.command ?? input.tool_input?.CommandLine;
   if (typeof command !== "string" || !command.trim()) return;
-  const isSubagent = Boolean(input.agent_id);
+  const isSubagent = Boolean(input.agent_id) || process.env.SPRINT_SUBAGENT === "1";
   const fullTier = existsSync(join(projectDir, "scripts/sprint/claims.mjs"));
 
   for (const simple of simpleCommands(command)) {
@@ -311,7 +318,7 @@ function refuseDone(id, why, input, projectDir) {
   // The count only chooses the wording; it never lets a failing DONE through. If it cannot
   // be kept, the refusal still stands.
   const stateDir = join(projectDir, ".claude/sprint-orchestration/.done-gate");
-  const stateFile = join(stateDir, String(input.agent_id ?? "main").replace(/[^\w-]/g, "_"));
+  const stateFile = join(stateDir, String(input.agent_id ?? input.conversationId ?? "main").replace(/[^\w-]/g, "_"));
   let refusals = 0;
   try {
     refusals = Number(readFileSync(stateFile, "utf8")) || 0;
@@ -332,13 +339,20 @@ function refuseDone(id, why, input, projectDir) {
       ? "then return DONE again. If a row or criterion genuinely cannot be settled by you, do not return DONE: return BLOCKED with that as the question."
       : `You have been refused ${refusals} times. Do NOT return DONE again — it will be refused every time while the record fails. ` +
         "Return BLOCKED now, with the failing rules above as the question (or ESCALATE if the fix is beyond you); the run's arbiter or the orchestrator takes it from there.";
-  process.stderr.write(`DONE-GATE (refusal ${refusals}): ${id} is not DONE — ${why}\n${next}\n`);
+  const message = `DONE-GATE (refusal ${refusals}): ${id} is not DONE — ${why}\n${next}`;
+  if (isAntigravity) {
+    process.stdout.write(JSON.stringify({ decision: "deny", reason: message }));
+    process.exit(0);
+  }
+  process.stderr.write(`${message}\n`);
   process.exit(2);
 }
 
 function doneGate(input, projectDir) {
-  if (input.agent_type !== "sprint-executor") return;
-  const out = input.tool_input ?? {};
+  const rawOut = input.tool_input ?? {};
+  const out = rawOut.status ? rawOut : rawOut.result && typeof rawOut.result === "object" ? rawOut.result : rawOut;
+  if (!isAntigravity && input.agent_type !== "sprint-executor") return;
+  if (isAntigravity && !("worktree" in out) && !("sprint" in out) && input.agent_type !== "sprint-executor") return;
   if (out.status !== "DONE") return;
   if (!existsSync(join(projectDir, "scripts/sprint/claims.mjs"))) return;
   if (typeof out.worktree !== "string" || !out.worktree) refuseDone(out.sprint ?? "this sprint", "the structured output has no `worktree` path.", input, projectDir);
@@ -387,12 +401,20 @@ function doneGate(input, projectDir) {
 // ---------------------------------------------------------------- main
 if (process.env.SPRINT_GUARD === "off") process.exit(0);
 try {
-  const input = JSON.parse(readFileSync(0, "utf8"));
-  const projectDir = process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd();
+  const raw = JSON.parse(readFileSync(0, "utf8"));
+  isAntigravity = Boolean(raw.toolCall);
+  const input = isAntigravity
+    ? {
+        ...raw,
+        tool_name: raw.toolCall.name,
+        tool_input: raw.toolCall.args ?? {},
+      }
+    : raw;
+  const projectDir = process.env.CLAUDE_PROJECT_DIR || (Array.isArray(raw.workspacePaths) && raw.workspacePaths[0]) || input.cwd || process.cwd();
   const tool = input.tool_name;
-  if (tool === "Bash") bashGuard(input, projectDir);
-  else if (tool === "StructuredOutput") doneGate(input, projectDir);
-  else if (["Edit", "Write", "NotebookEdit", "MultiEdit"].includes(tool)) claimGuard(input);
+  if (tool === "Bash" || tool === "run_command") bashGuard(input, projectDir);
+  else if (tool === "StructuredOutput" || tool === "finish") doneGate(input, projectDir);
+  else if (["Edit", "Write", "NotebookEdit", "MultiEdit", "edit_file", "write_file"].includes(tool)) claimGuard(input);
 } catch (e) {
   process.stderr.write(`guard.mjs: internal error, allowing the action (${e.message})\n`);
 }

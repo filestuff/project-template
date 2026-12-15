@@ -1,0 +1,30 @@
+{
+  "project-template-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command|edit_file|write_file|finish",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ../scripts/hooks/guard.mjs",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  },
+  "project-template-agent-log": {
+    "PostToolUse": [
+      {
+        "matcher": "invoke_subagent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ../scripts/hooks/agent-log.mjs",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -9,10 +9,11 @@ per-sprint git worktrees, planner/executor subagents, generated kanban/roadmap b
 for **driving serial sprint chains autonomously** (`/sprint train`: one worktree for the
 whole chain, front-loaded decisions, landings batched into one CI push per few sprints).
 
-**Requirements:** [Claude Code](https://claude.com/claude-code) (the skills and agents are
-Claude Code skills), git, bash, and Node ≥ 18 (the lints, the guard hooks and
-`/template-upgrade` are zero-dependency `.mjs` scripts; the full tier's orchestration
-scripts need it too).
+**Requirements:** [Claude Code](https://claude.com/claude-code) and/or
+[Google Antigravity](https://antigravity.google) (`agy` CLI / Antigravity App — both
+`.claude/` and `.agents/` ship side by side; having both CLIs installed enables automatic
+cross-provider reviews), git, bash, and Node ≥ 18 (and Python ≥ 3.8 for Antigravity
+`run_workflow` scripts).
 
 ## Install
 
@@ -86,10 +87,19 @@ unless you tell it not to. An agent that meets a decision it may not make return
 the `arbiter` (a stronger model); one that meets work beyond it returns `ESCALATE` and a
 stronger executor continues from its branch.
 
-**Which model does the work.** Each sprint carries a `tier:` — `routine`, `standard`,
+**Which model does the work — and cross-provider reviews.** Each sprint carries a `tier:` — `routine`, `standard`,
 `complex` or `critical` — that says how *hard* it is (not how big, and not how risky), and
 the tier fixes both the model and the reasoning effort of the executor and of its
-reviewers. The planner assigns it when it certifies the brief, having just read the code,
+reviewers. `scripts/sprint/routing.json` is the single routing table for both harnesses:
+Claude Code runs Claude models (`sonnet` / `opus`), while Antigravity trades each Claude
+class for its Gemini 4 peer (`sonnet` → `gemini-4-hydrogen` / `flash`; `opus` →
+`gemini-4-neon` / `pro`, preserving `low` / `medium` / `high` / `xhigh` effort). During
+proposal, plan, and sprint review steps (`design-reviewer` and `reviewer`),
+`scripts/sprint/cross-review.mjs` automatically routes the review to a model from the
+**opposite provider** — Gemini 4 (via `agy -p`) when running in Claude Code, and Claude
+(via `claude -p`, with fallback to `agy -p --model claude-...`) when running in
+Antigravity — while `finding-verifier` and `brief-auditor` stay on the host provider for
+adversarial second-opinion verification. The planner assigns `tier:` when it certifies the brief, having just read the code,
 and records why. `standard` is the default and both ends are earned: a sprint is `routine` only if it
 meets every item on a checklist, and `complex` or `critical` only on a named signal the
 brief shows — a lint and an independent cold reader verify both. Risk does not set the
@@ -151,8 +161,9 @@ sprint files as-is.
   Overwrites exactly three files
   (`docs/sprints/PROTOCOL.md`, `.claude/skills/sprint/SKILL.md`, `docs/sprints/INDEX.md`)
   and adds the agents, scripts, `ORCHESTRATION.md` + `ROADMAP.md`.
-- `bootstrap/SKILL.md` — the installer skill. Symlink it:
-  `ln -s "$(pwd)/bootstrap" ~/.claude/skills/bootstrap-project`
+- `bootstrap/SKILL.md` — the installer skill. Symlink it for Claude Code and/or Antigravity:
+  - Claude Code: `ln -s "$(pwd)/bootstrap" ~/.claude/skills/bootstrap-project`
+  - Antigravity: `ln -s "$(pwd)/bootstrap" ~/.gemini/config/skills/bootstrap-project`
 - `template.config.json` — the install manifest the bootstrap and upgrade skills read:
   placeholders, tier copy-sets, and file classes (seeded vs merged vs managed).
 - `VERSION` + `CHANGELOG.md` + `migrations/` — the release surface downstream repos

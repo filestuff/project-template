@@ -4,6 +4,38 @@ All notable changes to the project-template payload. Downstream repos read these
 entries during `/template-upgrade` — write every bullet for the person running a
 repo that installed this template, not for template maintainers.
 
+## [1.22.0] - 2026-12-15
+
+**Dual-harness support (Claude Code + Google Antigravity) and cross-provider reviews.**
+Every bootstrapped or upgraded repo now carries a complete Antigravity setup under
+`.agents/` and `GEMINI.md` alongside the existing `.claude/` setup, and proposal, plan,
+and sprint reviews automatically execute on a model from the opposite provider.
+
+Changes:
+
+- **Full Antigravity setup (`.agents/` + `GEMINI.md`), non-destructive.** Both `lite/` and
+  `full-overlay/` now ship `.agents/agents/` (all 10 custom subagents), `.agents/skills/`
+  (all 9 skills + full-tier `/sprint`), `.agents/workflows/` (Python `run_workflow` ports
+  of `design_review.py`, `plan_flow.py`, and `sprint_flow.py`), `.agents/hooks.json`, and
+  `GEMINI.project-block.md` (merged into `GEMINI.md`). Existing `.claude/` files stay
+  intact.
+- **Gemini 4 model peer routing.** `scripts/sprint/routing.json` adds a `providers` table
+  mapping Claude classes to their Gemini 4 peers in Antigravity (`sonnet` →
+  `gemini-4-hydrogen` / `flash`; `opus` / `fable` → `gemini-4-neon` / `pro`), preserving
+  `low` / `medium` / `high` / `xhigh` effort levels from one shared table.
+- **Cross-provider reviews (`scripts/sprint/cross-review.mjs`).** Proposal/plan
+  `design-reviewer` panels and sprint/wave/train `reviewer` passes now run on **Gemini 4**
+  (via `agy -p`) when invoked from Claude Code, and on **Claude** (via `claude -p`, with
+  automatic fallback to `agy -p --model claude-...`) when invoked from Antigravity.
+  `finding-verifier` and `brief-auditor` remain on the host provider for adversarial
+  second-opinion verification. Fails closed (never silently self-reviews) if the alternate
+  provider is unavailable; `CROSS_REVIEW=off` opts out explicitly.
+- **Dual-harness guards, ledger paths, and upgrades.** `scripts/hooks/guard.mjs` and
+  `agent-log.mjs` now accept both Claude Code and Antigravity hook payloads;
+  `ledger-push.sh`, `push-main.sh`, `verify-ci.sh`, and `pre-push-gate.sh` treat
+  `.agents/` as workflow bookkeeping alongside `.claude/`; `upgrade.mjs` adds
+  `merge-gemini-block` and `merge-hooks`.
+
 ## [1.21.0] - 2026-12-11
 
 **Sprints stay anchored to the proposal they serve.** Sprints that `/plan NNN` cuts stay

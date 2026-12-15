@@ -281,5 +281,55 @@ ev(lite, "SubagentStart", { agent_id: "a1", agent_type: "reviewer" });
 check(!existsSync(join(lite, ".claude/sprint-orchestration/events.jsonl")), "lite tier: nothing is logged");
 check(spawnSync("node", [LOG], { input: "garbage", encoding: "utf8" }).status === 0, "agent-log never fails the session");
 
+// ---------------------------------------------------------------- Antigravity payloads
+function agyHook(script, root_, payload, env = {}) {
+  const r = spawnSync("node", [script], {
+    input: JSON.stringify({ conversationId: "conv-1", workspacePaths: [root_], cwd: root_, hookEventName: "PreToolUse", ...payload }),
+    encoding: "utf8",
+    cwd: root_,
+    env: { ...process.env, CLAUDE_PROJECT_DIR: "", SPRINT_MAIN_BRANCH: "", SPRINT_GUARD: "", SPRINT_SUBAGENT: "", ...env },
+  });
+  let decision = null;
+  let reason = "";
+  try {
+    const j = JSON.parse(r.stdout);
+    decision = j.decision ?? null;
+    reason = j.reason ?? "";
+  } catch {
+    /* no opinion */
+  }
+  return { code: r.status, decision, reason, stderr: r.stderr, stdout: r.stdout };
+}
+
+// main-guard in Antigravity
+r = agyHook(GUARD, gr, { toolCall: { id: "t1", name: "run_command", args: { CommandLine: "git push --force origin main" } } });
+check(r.code === 0 && r.decision === "deny" && /MAIN-GUARD/.test(r.reason), `Antigravity main-guard should deny force-push: ${JSON.stringify(r)}`);
+
+// main session in Antigravity MUST NOT be blocked by lifecycle-guard (conversationId != subagent)
+r = agyHook(GUARD, gr, { toolCall: { id: "t2", name: "run_command", args: { CommandLine: "bash scripts/sprint/start.sh S-001 --no-push" } } });
+check(r.code === 0 && r.decision === null, `Antigravity main session must be allowed to run lifecycle scripts: ${JSON.stringify(r)}`);
+
+// claim-guard in Antigravity (edit_file / write_file with Path)
+r = agyHook(GUARD, root, { toolCall: { id: "t3", name: "edit_file", args: { Path: join(WT, "src/b.ts") } } });
+check(r.code === 0 && r.decision === "deny" && /CLAIM-GUARD/.test(r.reason), `Antigravity edit_file outside touches must be denied: ${JSON.stringify(r)}`);
+r = agyHook(GUARD, root, { toolCall: { id: "t4", name: "write_file", args: { Path: join(WT, "src/a.ts") } } });
+check(r.code === 0 && r.decision === null, `Antigravity write_file inside touches must be allowed: ${JSON.stringify(r)}`);
+
+// done-gate in Antigravity (finish tool emits decision: "deny", exit 0 — never non-zero)
+writeFileSync(REC, sprint("S-020", { touches: ["src/a.ts"], complete: false }));
+git(DWT, "commit", "-qam", "S-020: incomplete for agy done-gate");
+r = agyHook(GUARD, dg, { toolCall: { id: "t5", name: "finish", args: { status: "DONE", stage: "close", sprint: "S-020", worktree: DWT } } });
+check(r.code === 0 && r.decision === "deny" && /DONE-GATE/.test(r.reason), `Antigravity finish with incomplete record must emit decision=deny exit 0: ${JSON.stringify(r)}`);
+writeFileSync(REC, sprint("S-020", { touches: ["src/a.ts"], complete: true }));
+git(DWT, "commit", "-qam", "S-020: complete for agy done-gate");
+r = agyHook(GUARD, dg, { toolCall: { id: "t6", name: "finish", args: { status: "DONE", stage: "close", sprint: "S-020", worktree: DWT } } });
+check(r.code === 0 && r.decision === null, `Antigravity finish with complete record must pass: ${JSON.stringify(r)}`);
+
+// agent-log PostToolUse on invoke_subagent in Antigravity
+const agyLogRes = agyHook(LOG, lg, { hookEventName: "PostToolUse", toolCall: { id: "t7", name: "invoke_subagent", args: { TypeName: "brief-auditor", Role: "Brief Auditor" } } });
+check(agyLogRes.code === 0, "agent-log exits 0 on Antigravity PostToolUse");
+const agyEvents = readFileSync(join(lg, ".claude/sprint-orchestration/events.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+check(agyEvents.some((e) => e.agent_type === "brief-auditor" && e.agent_id === "t7" && e.session_id === "conv-1"), `agent-log should record Antigravity invoke_subagent: ${JSON.stringify(agyEvents)}`);
+
 if (failed) { console.error(`test-hooks: ${failed} check(s) failed`); process.exit(1); }
 console.log("test-hooks: all checks passed");

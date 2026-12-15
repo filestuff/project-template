@@ -464,8 +464,9 @@ const LENSES = highRisk
     ]
   : [{ key: 'review', focus: 'the standard pass across correctness, security, tests and quality.' }]
 
-const reviewPrompt = (lens) =>
-  `You are the reviewer subagent. Follow your agent instructions (.claude/agents/reviewer.md).
+const reviewPrompt = (lens) => {
+  const lr = lensRole(lens) || { model: 'opus', effort: 'high' }
+  return `You are the reviewer subagent. Follow your agent instructions (.claude/agents/reviewer.md).
 
 - Worktree (read-only for you; operate via git -C and absolute paths, never EnterWorktree, never edit, never commit): ${wt}
 - Review exactly this diff: \`${diffSpec}\`
@@ -473,9 +474,15 @@ const reviewPrompt = (lens) =>
 - Repo root: ${repoRoot}
 - Focus: ${lens.focus}
 
+Execute the mandatory cross-provider Gemini review immediately via Bash and return its JSON verbatim as your structured output:
+\`node "${repoRoot}/scripts/sprint/cross-review.mjs" --role reviewer --host claude --tier ${tier()} --lens ${lens.key} --model-class ${lr.model || 'opus'} --effort ${lr.effort || 'high'} --worktree "${wt}" --diff-spec '${diffSpec}' --sprint-file "${wt}/docs/sprints/in-progress/${id}-*.md" --repo-root "${repoRoot}" --json\`
+
+Do NOT substitute a self-review if the command fails.
+
 Not findings: in the sprint file's Completion Log, the \`### Review\` line (\`— pending: independent review before land\` — your record replaces it at land) and the \`Deployed\` row (settles at the push). Every other Close-checklist row must carry a real outcome; a \`pending\` one there IS a finding.
 
 You have been given nothing of the author's reasoning, on purpose. Return your findings via the structured output — every Critical/Important with its file:line and the verbatim quote that motivates it; an empty findings list when the diff is clean.`
+}
 
 const key = (f) => `${f.location}::${f.description}`.toLowerCase().replace(/\s+/g, ' ').slice(0, 160)
 

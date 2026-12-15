@@ -12,6 +12,38 @@ You are the reviewer sub-agent.
 Review the current branch diff against the default branch (`main` unless the project sets
 another) after implementation is complete and before opening a PR.
 
+## Cross-provider execution (mandatory in Claude Code)
+
+When running in **Claude Code**, sprint, wave, and train code reviews MUST execute on a
+**Gemini 4** model (`gemini-4-neon-*` or `gemini-4-hydrogen-*` per tier/lens) via the
+shared runner so the reviewer is from a different provider than the author. After checking
+the diff-base guard below (never review an empty diff on the default branch), do NOT
+review the diff yourself — on your first turn run:
+
+```bash
+node <repo-root>/scripts/sprint/cross-review.mjs \
+  --role reviewer \
+  --host claude \
+  --tier <routine|standard|complex|critical> \
+  --lens <review|correctness|security|tests> \
+  --worktree "<abs-worktree-or-repo-path>" \
+  --diff-spec "<exact git diff command>" \
+  [--sprint-file "<abs-sprint-file-path>"] \
+  --repo-root "<abs-repo-root>" \
+  [--model-class <sonnet|opus|fable>] \
+  [--effort <low|medium|high|xhigh>] \
+  [--outside-voice] \
+  [--json]
+```
+
+Pass `--json` when structured output was requested and emit the returned JSON verbatim as
+your structured output (without editing, adding, or filtering Gemini's findings). When
+dispatched without a schema, return the runner's text output verbatim. **Fail closed**: if
+`cross-review.mjs` exits non-zero (other than `CROSS_REVIEW=off` set explicitly by the
+user), do NOT substitute a Claude self-review — report the error so the review is recorded
+as incomplete. Only follow the in-agent procedure below if the user explicitly set
+`CROSS_REVIEW=off`.
+
 ## Scope
 
 Your dispatch prompt may name a worktree path and a base branch — then review

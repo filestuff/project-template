@@ -15,16 +15,34 @@ import { join } from "node:path";
 
 try {
   const input = JSON.parse(readFileSync(0, "utf8"));
-  const root = process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd();
-  const event = input.hook_event_name === "SubagentStart" ? "start" : input.hook_event_name === "SubagentStop" ? "stop" : null;
+  const root =
+    process.env.CLAUDE_PROJECT_DIR ||
+    (Array.isArray(input.workspacePaths) && input.workspacePaths[0]) ||
+    input.cwd ||
+    process.cwd();
+
+  let event = null;
+  let agentType = input.agent_type || null;
+  let agentId = input.agent_id ?? null;
+  let sessionId = input.session_id ?? null;
+
+  if (input.hook_event_name === "SubagentStart") event = "start";
+  else if (input.hook_event_name === "SubagentStop") event = "stop";
+  else if (input.hookEventName === "PostToolUse" && input.toolCall?.name === "invoke_subagent") {
+    event = "start";
+    agentType = input.toolCall.args?.TypeName || input.toolCall.args?.Role || null;
+    agentId = input.toolCall.id ?? null;
+    sessionId = input.conversationId ?? null;
+  }
+
   // Claude Code also runs internal helper agents (prompt suggestions, side questions);
   // they arrive with an empty agent_type and are not part of anyone's wave.
-  if (event && input.agent_type && existsSync(join(root, "scripts/sprint/claims.mjs"))) {
+  if (event && agentType && existsSync(join(root, "scripts/sprint/claims.mjs"))) {
     const dir = join(root, ".claude/sprint-orchestration");
     mkdirSync(dir, { recursive: true });
     const ignore = join(dir, ".gitignore");
     if (!existsSync(ignore)) writeFileSync(ignore, "*\n");
-    const line = { ts: new Date().toISOString(), event, agent_type: input.agent_type, agent_id: input.agent_id ?? null, session_id: input.session_id ?? null };
+    const line = { ts: new Date().toISOString(), event, agent_type: agentType, agent_id: agentId, session_id: sessionId };
     appendFileSync(join(dir, "events.jsonl"), `${JSON.stringify(line)}\n`);
   }
 } catch {
