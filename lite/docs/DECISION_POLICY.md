@@ -34,7 +34,9 @@ Ask. Never auto-decide, whatever the autonomy mode, however obvious the answer l
 - **Superseding an accepted ADR.**
 - **Weakening a check** — deleting, skipping or loosening a test; changing the commit
   gate or CI; raising a shape limit or adding an exclusion in `scripts/sprint/quality.json`,
-  or removing the git pre-commit hook; landing with an incomplete record or outside claims. The one standing,
+  or removing the git pre-commit hook; setting or widening the scoped gate in
+  `scripts/sprint/gate.json` (a `command`, narrowing `alwaysFull` — emptying it included —
+  or `ignore`), since each lets a sprint skip checks the full gate would run; landing with an incomplete record or outside claims. The one standing,
   recorded exception is the budgeted, quota-aware cross-provider review
   (`scripts/sprint/cross-review.mjs`): some lenses run on the host provider and a quota
   limit may step down a model or fall back to the host (on the orca tier, a provider

@@ -565,19 +565,31 @@ For the batch (up to 6 sprints; one ready sprint is simply a batch of one):
    or re-launch its run with the conflict as `resume`. Then
    `bash scripts/sprint/worktree-link.sh setup <integration worktree>` (links or installs its
    dependencies per `worktree-links.json`; PROTOCOL "Worktree toolchain contract") and run
-   `scripts/sprint/gate.sh` **in the integration worktree** — one gate run for the whole
-   batch, with no lock held.
+   the **bare** `scripts/sprint/gate.sh` (the full gate, never `--scoped`) **in the integration
+   worktree** — one gate run for the whole batch, with no lock held. Where the project set a
+   scoped gate (`scripts/sprint/gate.json`), executors ran only scoped checks, so *this is the
+   run that vouches for the batch*: it records a pass against the integration branch's exact
+   tree, and `land` trusts that record instead of gating again (and gates itself when there is
+   none).
    - **Green** → step 5.
-   - **Red** → the members each passed alone, so this is an interaction between them:
-     `assemble-train.sh --cleanup <branch> --force`, split the roster in half, assemble
-     and gate each half. A half that is green lands; a single member that is red on
-     current `main` goes back to its run with the gate's failure output as `resume`.
+   - **Red** → keep the output (`gate.sh 2>&1 | tee <ledgerDir>/land-gate.log`) and run
+     `node scripts/sprint/gate-scope.mjs implicate --base main --branch <land-branch> --output
+     <ledgerDir>/land-gate.log`: it names the sprints whose files the failure mentions (it says
+     "cannot tell" when none do — then bisect). Each member passed alone, so a member it names
+     went back to its run with the failure output as `resume`, or a failure naming two is an
+     interaction between them. `main` is untouched either way. Recover:
+     `assemble-train.sh --cleanup <branch> --force`, re-assemble without the implicated
+     member(s) (or, if none are named, split the roster in half and assemble and gate each
+     half); a half that is green lands; a single member that is red on current `main` goes back
+     to its run with the gate's failure output as `resume`.
 5. **Land the batch** (one lock transaction):
    `merge-sprint.sh prepare <land-branch>` (add `--wait 900` when another wave is live;
-   exit 3 = `main` moved since you assembled — re-run the gate in the integration worktree,
+   exit 3 = `main` moved since you assembled — re-run the bare gate in the integration worktree,
    lock held) → `merge-sprint.sh land <land-branch> --sprints S-A,S-B,…` (it lints every
    member's record and exits 5 on an incomplete one; it checks claims and exits 6 — see
-   below; `main` is untouched in both cases) → at the exit-4 pause, for each member: apply
+   below; with a scoped gate configured it also requires the batch's passing full-gate record
+   and runs the gate itself when it has none, exit 7 if red, naming the implicated sprints;
+   `main` is untouched in all three cases) → at the exit-4 pause, for each member: apply
    its docs draft (the main-owned docs only — the doc edits the run's doc-sync called for
    are already on the branch, and the Close rows are already ticked by the executor: never
    re-tick them); **replace the `### Review` section's `— pending:
@@ -929,8 +941,12 @@ What is structurally different from a wave:
   the same sprint; (2) a red checkpoint CI not cured by one targeted fix; (3) a delta-refresh
   `NOT_READY`/`SPLIT_SUGGESTED` verdict; (4) an irreversible / architectural / security /
   spend tradeoff the ladder cannot rank.
-- **Gate economics.** Default unchanged: full `gate.sh` before every deliverable commit.
-  Opt-in `--fast-gate` (the user must ask for it): executors run only the cheap static
+- **Gate economics.** Executors run `gate.sh --scoped --sprint S-NNN` before each commit: the
+  full gate while the project has no scoped command (`scripts/sprint/gate.json`) — nothing
+  changes until it opts in — otherwise only what the changed files need, with the full gate
+  once per landing (the batch's gate run, or `land`'s own) and always in the worktree for
+  `critical` / `risk: high` sprints. Loosening that is the user's call. Separately, opt-in
+  `--fast-gate` (the user must ask for it): executors run only the cheap static
   subset per commit, with the full `gate.sh` mandatory at every sprint boundary (DONE
   requires it green) and at checkpoint `prepare` exit-3 re-runs. Tradeoff: mid-sprint
   commits may be broken — intra-sprint bisect degrades; boundaries stay green.
@@ -1013,7 +1029,10 @@ in train-progress.md.
 
 **T6 — Checkpoint land** (one lock transaction, at a sprint boundary only):
 `merge-sprint.sh prepare train-W-<id>` (exit 3 → full `gate.sh` in the worktree, lock held)
-→ `merge-sprint.sh land train-W-<id> --sprints S-A,S-B,…` (one `--no-ff` merge; per-sprint
+→ `merge-sprint.sh land train-W-<id> --sprints S-A,S-B,…` (with a scoped gate configured it first
+runs the full `gate.sh` in the train worktree unless a passing record exists for the branch's
+tree — once per checkpoint, lock held, exit 7 and `main` untouched if red, naming the implicated
+sprints; then one `--no-ff` merge; per-sprint
 done-moves + status/end_date flips; one regen; exit 4) → apply the segment's pre-drafted
 docs, paste each member's saved `review_record` over its `### Review` pending line, and
 set each done-file's `outcome` (seconds) → `merge-sprint.sh finish train-W-<id> --sprints S-A,S-B,… --no-push` →

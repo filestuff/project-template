@@ -40,7 +40,8 @@ backlog sprint.
 
 | Script | Purpose | Key exits |
 |--------|---------|-----------|
-| `gate.sh` | The commit gate — single source of truth for pre-commit checks (in a linked worktree with worktree gate commands set: a reduced gate, reported as such) | non-zero = fix first |
+| `gate.sh [--scoped --sprint S-NNN]` | The commit gate — single source of truth for pre-commit checks (in a linked worktree with worktree gate commands set: a reduced gate, reported as such). `--scoped` runs the project's narrow command from `gate.json` when one is set and the change allows it, else the full gate; its last line says when it was not a full pass | non-zero = fix first |
+| `timings.mjs stamp\|fold\|report` | Phase timings: stamps kept outside git, folded into the done file at `finish`; `report [--json]` totals, medians and shares over every done sprint | never fails a step |
 | `lock.sh` | Mutex for all main mutations (`acquire`/`release`/`status`/`steal --force`) | 75 = busy |
 | `claims.mjs` | `check` claims overlap vs in-flight + reserved sprints (`--train W-<id>`: your own train's cars don't block — never for a parallel wave); `add` expands a claim (locked main commit, pushed via `ledger-push.sh`); `waves` (in-flight + reserved sprints pinned to Wave 1). Tokens: `claims-tokens.json` | 2 = overlap / unknown token, 3 = `add` committed, push withheld |
 | `regen.mjs` | Regenerate the marker-delimited blocks in INDEX.md + ROADMAP.md and every `done/<bucket>/LEDGER.md` (`--check` for drift, broken `done/` links, duplicate sprint or TODOS ids, done files outside their bucket, a stacked INDEX header) | 2 = drift / problems / unknown token |
@@ -50,7 +51,7 @@ backlog sprint.
 | `start.sh S-NNN --touches "…" [--wave W-<id> [--train]]` | The whole locked start transaction on main (refuses a sprint reserved by another wave; a parallel wave's members are claims-checked against each other, `--train` exempts your own train's cars) | 2 = overlap/claimed/foreign-reserved, 3 = committed, push withheld, 75 = busy |
 | `unstart.sh S-NNN [--reason "…"]` | The locked inverse: in-progress → backlog (keeps `plan_date`/`touches:`/decisions; clears `wave:`) | 2 = not in flight / branch has commits, 3 = committed, push withheld, 75 = busy |
 | `reserve-wave.sh [--train] S-A S-B… \| --drop W-<id> S-NNN \| --release W-<id>` | Locked wave reservation: mints `W-<id>`, writes `wave:` into backlog members so concurrent sessions can't take them or overlapping claims. Members must be pairwise disjoint unless `--train` | 2 = member gone/reserved/overlap, 3 = committed, push withheld, 75 = busy |
-| `merge-sprint.sh prepare\|land\|finish\|abort <branch>` | The locked completion (merge queue); `land`/`finish` take `--sprints S-A,S-B,…` in train mode to land a whole segment in one merge + one completion commit. `finish` never pushes | 3 = re-run gate, 4 = author docs, 5 = incomplete record, 75 = busy |
+| `merge-sprint.sh prepare\|land\|finish\|abort <branch>` | The locked completion (merge queue); `land`/`finish` take `--sprints S-A,S-B,…` in train mode to land a whole segment in one merge + one completion commit. `finish` never pushes | 3 = re-run gate, 4 = author docs, 5 = incomplete record, 6 = outside claims, 7 = full gate red at land (scoped gate configured), 75 = busy |
 | `frontmatter.mjs get\|set` | Read/write sprint frontmatter fields round-trip-safely | |
 | `push-main.sh [--wait <secs>] [--expect <ids>] [--allow-foreign]` | The only code-bearing pusher: classifies the range by sprint id **before** pushing; with `--expect`, refuses another sprint's code; guards against a `[skip ci]` HEAD hiding a code push; prints the `verify-ci.sh` command | 2 = FOREIGN code (ask before `--allow-foreign`), 75 = busy |
 | `ledger-push.sh <root> <branch>` | Ledger-only push used by the lifecycle scripts (caller holds the lock): pushes only if every unpushed commit is `docs/`/`.claude/` | 3 = withheld (code on local main), 1 = error |
@@ -135,7 +136,7 @@ if the branch already exists another agent owns the sprint — stop and ask) →
 mode, then install deps) →
 DOC_HEALTH-gated + tag-scoped doc validation → 2–4 architectural tradeoff questions.
 Then begin executing deliverables sequentially per **Phase 2: Execution** (commit atomically
-per deliverable, run `scripts/sprint/gate.sh` before each commit, and respect the
+per deliverable, run `scripts/sprint/gate.sh --scoped --sprint S-NNN` before each commit (the full gate unless the project set a scoped command in `gate.json`; the full gate then runs at landing), and respect the
 **claims-discipline rule**: `claims.mjs check` before touching any unclaimed file).
 
 ### `/sprint done [S-NNN]`
@@ -150,6 +151,7 @@ Deferred / Learnings + Close checklist), commit `S-NNN: completion log`, lint it
 **`/adr check` (mandatory; tick the `ADR check` row)** → lint again with no flag (never a
 `pending` row) →
 **`merge-sprint.sh prepare S-NNN-…`** (locked; on exit 3 re-run `gate.sh`) →
+(with a scoped gate configured, `land` runs the full gate itself unless a passing run is recorded for the branch's tree — exit 7 if red)
 **`merge-sprint.sh land S-NNN-…`** (re-lints the branch copy — exit 5 = incomplete record,
 main untouched, fix and re-run; merges to main, moves the file to its permanent
 `done/<bucket>/` home, stamps `### Commits`, regenerates the board and the Done ledger from
@@ -338,7 +340,7 @@ Run the backlog's parallel-safe work as a **rolling wave**. **Defer to
    reviewed independently at that tier's reviewer setting, has its findings verified and
    fixed, and notifies you on its own when it ends.
 6. **Land what is ready, in batches, while the rest still run**:
-   `assemble-train.sh` → one `gate.sh` run → `merge-sprint.sh prepare / land --sprints /
+   `assemble-train.sh` → one bare (full) `gate.sh` run → `merge-sprint.sh prepare / land --sprints /
    finish` (paste each run's `review_record` into the done-file and record its `outcome`). Act on `PARKED`,
    `NEEDS_CLAIM`, `PLAN_GAP` returns as ORCHESTRATION "What a run returns" says.
 7. **Admit** newly unblocked sprints into the same wave after every landing

@@ -470,7 +470,7 @@ ${docSync.doc_edits.length ? docSync.doc_edits.map((e) => `   - ${e.path}: ${e.c
    - [x] Docs synced — ${docSync.docs_synced}
    - [x] New docs registered — ${docSync.new_docs_registered}
    - [x] ADR check — ${docSync.adr_check}
-5. Run scripts/sprint/gate.sh if you changed anything but the sprint file, then \`close-check.mjs <file>\` with NO flag until exit 0, and commit \`${id}: close checklist — doc-sync outcomes\`.`
+5. Run scripts/sprint/gate.sh --scoped --sprint ${id} if you changed anything but the sprint file, then \`close-check.mjs <file>\` with NO flag until exit 0, and commit \`${id}: close checklist — doc-sync outcomes\`.`
 {
   const ran = await drive('close', 'Doc-sync', closeTask, null)
   if (ran.ret) return ran.ret
@@ -561,7 +561,7 @@ while (all.some((f) => f.disposition === 'open') && rounds < MAX_FIX_ROUNDS) {
   log(`${id}: fix round ${rounds} — ${open.length} finding(s)`)
   const fix = await agent(
     executorPrompt(
-      `An independent review of your branch raised these findings, each confirmed by a second agent (or left unverified — then check it yourself). Fix every one: change the code, re-run scripts/sprint/gate.sh, commit as \`${id}: address review — <finding>\`. Do not touch the sprint file's \`### Review\` section — the orchestrator records the review at land. If you are certain a finding is wrong, do not argue it in a commit: mark it \`disputed\` with the file:line evidence.
+      `An independent review of your branch raised these findings, each confirmed by a second agent (or left unverified — then check it yourself). Fix every one: change the code, re-run scripts/sprint/gate.sh --scoped --sprint ${id}, commit as \`${id}: address review — <finding>\`. Do not touch the sprint file's \`### Review\` section — the orchestrator records the review at land. If you are certain a finding is wrong, do not argue it in a commit: mark it \`disputed\` with the file:line evidence.
 
 ${open.map((f) => `${f.id} [${f.severity}${f.verdict === 'unverified' ? ', unverified' : ''}] ${f.location} — ${f.description}\n    quoted: ${f.quote}\n    suggested fix: ${f.fix}`).join('\n')}
 

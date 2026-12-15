@@ -127,6 +127,8 @@ taste` lists what was decided on your behalf.
 | `/correct`, `/blast-radius`, `/benchmark-checklist` skills (user-invoked only) + `docs/principles/` (seven short design principles with an index) — copied unmodified from pstack, MIT | ✅ | ✅ |
 | `DOC_HEALTH.md` staleness gate, `TODOS.md` ledger, ADRs | ✅ | ✅ |
 | Commit gate (`scripts/sprint/gate.sh`, single source of truth) | ✅ | ✅ |
+| Phase timings (`timings.mjs`: where a sprint's wall time went — execute / close / review+fix rounds / land, plus gate time — stamped by scripts outside git so parallel branches never conflict, written into the done file once at land; `timings.mjs report` totals, medians, shares) | ✅ (start/close steps stamp it) | ✅ (automatic) |
+| Scoped gate (`gate.sh --scoped`: a project-set narrow command on the sprint's changed files while building; the full gate runs once at landing — `merge-sprint.sh land` enforces it, exit 7; off until `gate.json` sets a command) | ✅ (full gate before close is by hand) | ✅ |
 | Shape limits at commit (`quality-check.mjs` ratchet + git pre-commit hook: function length / branches / nesting / parameters via ruff, Biome or ESLint adapters, no inheritance for reuse, narrating comments; tuned in `scripts/sprint/quality.json`) | ✅ | ✅ |
 | Update checks + `/template-upgrade` (three-way merge, migrations) | ✅ | ✅ |
 | Planning gates (scope challenge, coverage map, readiness checklist, `PLANNING_LEARNINGS.md` loop) | ✅ | ✅ |
@@ -282,5 +284,6 @@ parameters, inheritance, comments — never a language's style or idioms.
 | `scripts/sprint/claims-tokens.json` | full tier; claim-token definitions | see file |
 | `scripts/sprint/ci-gates.json` | full tier; required CI workflows + optional deploy environment for `verify-ci.sh` | `{"workflows":[{"name":"CI","file":"ci.yml"}]}` |
 | `scripts/sprint/worktree-links.json` | full tier; worktree env files + (link mode) shared dependency dirs | `{"envFiles":[".env"]}` |
+| `scripts/sprint/gate.json` | all tiers; the opt-in scoped gate: `scoped.command` (blank = off; `{files}` = the changed files), `include` / `ignore` globs, `alwaysFull` globs that force the full gate; seeded blank, set with `gate-scope.mjs configure` | `{"scoped":{"command":"pytest {files}","include":["tests/**"]}}` |
 | `scripts/sprint/quality.json` | all tiers; shape-limit thresholds, which linter adapters run (and their command), code/exclude globs, built-in check settings; seeded by `quality-check.mjs --init` | `{"thresholds":{"maxParams":5},"adapters":{"ruff":{"enabled":true,"command":"uv run --no-sync ruff"}}}` |
 | Tag→doc table + DOC_HEALTH rows | PROTOCOL / DOC_HEALTH; seeded by bootstrap from a doc scan | — |

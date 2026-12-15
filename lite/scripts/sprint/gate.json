@@ -1,0 +1,15 @@
+{
+  "$comment": "Scoped gate (gate.sh --scoped). Blank command = off: --scoped then runs the full gate, exactly like gate.sh. Set `command` to run only what a sprint's changed files need while it is being built; the FULL gate then runs once at landing. {files} is replaced by the changed files that match `include` (shell-quoted). The full gate is always used for a critical or risk: high sprint, a deleted file, any path under `alwaysFull` (replacing that list, or emptying it, is the user's decision), scripts/sprint/gate.sh|gate.json|quality.json and .github/**. `ignore` paths (docs) alone need no run. Keys left out take the template defaults.",
+  "scoped": {
+    "command": "",
+    "include": ["**"],
+    "ignore": ["docs/**", "**/*.md"],
+    "alwaysFull": [
+      "package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb",
+      "pyproject.toml", "uv.lock", "poetry.lock", "requirements*.txt", "setup.py", "setup.cfg", "tox.ini",
+      "Cargo.toml", "Cargo.lock", "go.mod", "go.sum", "Gemfile", "Gemfile.lock",
+      "tsconfig*.json", "*.config.*", ".eslintrc*", "biome.json*",
+      "Dockerfile*", "docker-compose*.y*ml", ".github/**", "**/migrations/**"
+    ]
+  }
+}

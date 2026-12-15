@@ -132,6 +132,9 @@ grep -q '^touches:' <<<"$COMMITTED_FILE" ||
 grep -q '^status: in-progress' <<<"$COMMITTED_FILE" ||
   { echo "FATAL: committed sprint file is not status: in-progress — inspect HEAD" >&2; exit 1; }
 
+# Phase timings (scripts/sprint/timings.mjs): the sprint's clock starts here. Never fatal.
+node "$SELF_DIR/timings.mjs" stamp "$SPRINT" start >/dev/null 2>&1 || true
+
 # Guarded push: ledger-push.sh withholds (exit 3) when local main also carries
 # another session's unpushed code — the start itself stands; the summary prints.
 PUSH_RC=0

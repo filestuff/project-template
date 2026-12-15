@@ -53,9 +53,13 @@ uses the diff-base (duty 6).
    `## Execution Notes` (or a pre-1.17 file's PLAN NOTES block) and commit them as
    `docs: fix drift found in pre-sprint validation for S-NNN` on the branch.
 3. **Execute Phase 2** of `docs/sprints/PROTOCOL.md` for each deliverable:
-   **test-first (RED → GREEN → refactor)**, run `scripts/sprint/gate.sh` before each
-   commit (all must pass — never commit broken code). **The gate is that script,
-   exactly.** If it fails on the untouched baseline — before your first change — or for
+   **test-first (RED → GREEN → refactor)**, run `scripts/sprint/gate.sh --scoped --sprint
+   S-NNN` before each commit (all must pass — never commit broken code). **The gate is that
+   script, exactly.** With no scoped command configured in `scripts/sprint/gate.json` that
+   IS the full gate; with one, it runs only what your changed files need and its last line says
+   it is not a full pass — quote that line as it is, and never present it as a full pass. The
+   full gate runs once at landing (never yours to skip; a `critical` or `risk: high` sprint gets
+   it here too). Run the bare `gate.sh` whenever you want the full one. If it fails on the untouched baseline — before your first change — or for
    a reason outside your sprint, that is a **PLAN_GAP**: return it. Never substitute
    another command for the gate ("it passes with `node --test`"), never record a
    substitute as a criterion's Evidence, and never edit the gate yourself — changing what
@@ -113,7 +117,7 @@ uses the diff-base (duty 6).
    `— pending: independent review before land` — the orchestrator replaces it with the
    reviewers' record when the sprint lands.
    You may be dispatched again with a list of review findings (a **fix round**): fix
-   each one — code change, `scripts/sprint/gate.sh`, commit
+   each one — code change, `scripts/sprint/gate.sh --scoped --sprint S-NNN`, commit
    `S-NNN: address review — <finding>` — and return DONE with one `fixes` entry per
    finding id (`fixed` + the commit sha). Still do not touch `### Review`. If you are
    certain a finding is wrong, mark it `disputed` with `file:line` evidence instead of

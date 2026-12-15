@@ -625,7 +625,7 @@ close_task = (
     f"   - [x] Docs synced — {doc_sync['docs_synced']}\n"
     f"   - [x] New docs registered — {doc_sync['new_docs_registered']}\n"
     f"   - [x] ADR check — {doc_sync['adr_check']}\n"
-    f"5. Run scripts/sprint/gate.sh if you changed anything but the sprint file, then `close-check.mjs <file>` with NO flag until exit 0, and commit `{sprint_id}: close checklist — doc-sync outcomes`."
+    f"5. Run scripts/sprint/gate.sh --scoped --sprint {sprint_id} if you changed anything but the sprint file, then `close-check.mjs <file>` with NO flag until exit 0, and commit `{sprint_id}: close checklist — doc-sync outcomes`."
 )
 ran_close = await drive("close", "Doc-sync", close_task, None)
 if "ret" in ran_close:
@@ -809,7 +809,7 @@ while any(f["disposition"] == "open" for f in all_findings) and rounds < MAX_FIX
     fix_directive = (
         "An independent cross-provider review of your branch raised these findings, each confirmed "
         "by a second agent (or left unverified — then check it yourself). Fix every one: change "
-        f"the code, re-run scripts/sprint/gate.sh, commit as `{sprint_id}: address review — <finding>`. "
+        f"the code, re-run scripts/sprint/gate.sh --scoped --sprint {sprint_id}, commit as `{sprint_id}: address review — <finding>`. "
         "Do not touch the sprint file's `### Review` section — the orchestrator records the review at land. "
         "If you are certain a finding is wrong, mark it `disputed` with file:line evidence.\n\n"
         f"{bullets}\n\n"

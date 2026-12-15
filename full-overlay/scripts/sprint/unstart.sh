@@ -106,6 +106,9 @@ COMMITTED_FILE=$(git -C "$ROOT" show "HEAD:docs/sprints/backlog/$BASENAME")
 grep -q '^status: backlog' <<<"$COMMITTED_FILE" ||
   { echo "FATAL: committed sprint file is not status: backlog — inspect HEAD" >&2; exit 1; }
 
+# Phase timings: a sprint sent back to the backlog starts a fresh clock. Never fatal.
+node "$SELF_DIR/timings.mjs" reset "$SPRINT" >/dev/null 2>&1 || true
+
 # Guarded push: ledger-push.sh withholds (exit 3) when local main also carries
 # another session's unpushed code — the unstart itself stands.
 PUSH_RC=0

@@ -14,6 +14,30 @@ if [ -f "$(dirname "${BASH_SOURCE[0]}")/quality-check.mjs" ]; then
   node "$(dirname "${BASH_SOURCE[0]}")/quality-check.mjs" --base auto
 fi
 
+# Scoped gate + run record (scripts/sprint/gate-scope.mjs; PROTOCOL.md "Scoped gate").
+# `gate.sh --scoped [--sprint S-NNN]` runs the project's narrow command (scripts/sprint/gate.json)
+# when one is configured and the change allows it; with none configured it is exactly `gate.sh`.
+# However this script ends, one fail-open hook records the run's duration and, for a passing
+# unscoped run, what it proved — landing relies on that record, never on a scoped pass.
+GATE_KIND=full GATE_SCOPED=0 GATE_SPRINT=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+  --scoped) GATE_SCOPED=1 ;;
+  --sprint)
+    GATE_SPRINT="${2:-}"
+    if [ $# -gt 1 ]; then shift; fi
+    ;;
+  esac
+  shift
+done
+gate_record() {
+  local rc=$? here
+  here="$(dirname "${BASH_SOURCE[0]}")"
+  [ -f "$here/gate-scope.mjs" ] || return 0
+  node "$here/gate-scope.mjs" record --kind "$GATE_KIND" --rc "$rc" --seconds "$SECONDS" ${GATE_SPRINT:+--sprint "$GATE_SPRINT"} >/dev/null 2>&1 || true
+}
+trap gate_record EXIT
+
 # Linked-worktree guard (full tier only: worktree-guard.sh ships with the parallel-sprint
 # machinery). When worktrees share the primary checkout's dependency install by symlink
 # (scripts/sprint/worktree-link.sh, "link mode"), running the package manager inside a linked
@@ -34,6 +58,7 @@ if [ -f "$(dirname "${BASH_SOURCE[0]}")/worktree-guard.sh" ]; then
     if [ -n "${WORKTREE_GATE_CMD//[[:space:]]/}" ]; then
       echo "gate: REDUCED gate (linked worktree) — the package manager would corrupt the PRIMARY"
       echo "gate: checkout's shared install here, so running the worktree gate commands instead."
+      GATE_KIND=reduced
       bash -euo pipefail -c "$WORKTREE_GATE_CMD"
       echo "gate: REDUCED checks passed (linked worktree). This is NOT a full gate pass —"
       echo "gate: report it as reduced; the full gate runs on the primary checkout/CI."
@@ -58,6 +83,17 @@ if [ -f "$(dirname "${BASH_SOURCE[0]}")/worktree-guard.sh" ]; then
         exit 1
       fi
     fi
+  fi
+fi
+# Scoped mode (--scoped): reached only where the package manager is safe (a primary checkout, or a
+# linked worktree with its own install) — the reduced and link-mode branches above already ended
+# the script. gate-scope.mjs exits 3 to say "run the full gate"; any other code is final.
+if [ "$GATE_SCOPED" = 1 ] && [ -f "$(dirname "${BASH_SOURCE[0]}")/gate-scope.mjs" ]; then
+  scoped_rc=0
+  node "$(dirname "${BASH_SOURCE[0]}")/gate-scope.mjs" run ${GATE_SPRINT:+--sprint "$GATE_SPRINT"} || scoped_rc=$?
+  if [ "$scoped_rc" -ne 3 ]; then
+    GATE_KIND=scoped
+    exit "$scoped_rc"
   fi
 fi
 

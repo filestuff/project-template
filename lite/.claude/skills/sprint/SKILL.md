@@ -68,9 +68,11 @@ ask if `plan_date` is null — the sprint was never certified by `/sprint plan`)
 check → one-sprint-at-a-time check → move the file to `in-progress/`, flip frontmatter,
 update INDEX.md, commit `sprint: start S-NNN — [name]` → DOC_HEALTH-gated + tag-scoped doc
 validation → 2–4 architectural tradeoff questions (answers recorded in the sprint file's
-Pre-Sprint Decisions section). Then begin executing deliverables sequentially per
-**Phase 2: Execution** (verify the brief first; commit atomically per deliverable; run
-`scripts/sprint/gate.sh` before each commit).
+Pre-Sprint Decisions section) → `node scripts/sprint/timings.mjs stamp S-NNN start`. Then
+begin executing deliverables sequentially per **Phase 2: Execution** (verify the brief first;
+commit atomically per deliverable; run `scripts/sprint/gate.sh --scoped --sprint S-NNN` before
+each commit — the full gate when the project set no scoped command; run the bare `gate.sh` once
+before closing).
 
 ### `/sprint done [S-NNN]`
 
@@ -82,6 +84,7 @@ Close checklist) → doc sync via `git diff` → **`/adr check` (mandatory; `ADR
 risk-tiered review (Step 3.5 — high-risk diffs only; `### Review`) → Step 3.7 learnings →
 paste commits under `### Commits`, **`node scripts/sprint/close-check.mjs <file>` until exit
 0** (it requires the one-sentence frontmatter `summary:` — the narrative is in `### Outcome`)
+→ `node scripts/sprint/timings.mjs fold S-NNN` (phase timings into the file; never fails)
 → `git mv` the file to its permanent home `$(node scripts/sprint/paths.mjs done-home
 S-NNN)/`, flip frontmatter, `node scripts/sprint/ledger.mjs` (regenerates the Done rows),
 commit `sprint: complete S-NNN — [name]` → **deploy
