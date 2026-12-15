@@ -4,6 +4,29 @@ All notable changes to the project-template payload. Downstream repos read these
 entries during `/template-upgrade` — write every bullet for the person running a
 repo that installed this template, not for template maintainers.
 
+## [1.22.1] - 2026-12-15
+
+**`/template-upgrade` fixes: a run lock, and the new version renders itself.**
+
+Changes:
+
+- **One upgrade at a time.** `/template-upgrade` now takes a lock at preflight and releases
+  it after finalize (`upgrade.mjs lock acquire | release | status | steal --force`). Before,
+  running it in Claude Code and Antigravity at once let the second run render into the
+  first run's work folder and then delete it mid-upgrade. A second run now stops and names
+  the run holding the lock; `steal --force` is offered only when you confirm that run has
+  ended.
+- **Renders with the new version's engine.** From the render step on, the skill runs the
+  fetched version's `upgrade.mjs`, not the installed one. An older engine does not know a
+  newer version's special files: upgrading to v1.22.0 from v1.21.x or earlier installed
+  `GEMINI.project-block.md` at the repo root as an ordinary file, and could leave
+  `GEMINI.md` uncreated.
+- **Migration `v1.22.1.sh` (both tiers)** cleans up repos that hit that: it removes a
+  template-managed `GEMINI.project-block.md` and its manifest entry, and creates `GEMINI.md`
+  from it when `GEMINI.md` is missing. A file you marked `ignored`, or one the manifest does
+  not list, is left alone. If the upgrade plan lists `GEMINI.project-block.md` as removed,
+  choose **delete**.
+
 ## [1.22.0] - 2026-12-15
 
 **Dual-harness support (Claude Code + Google Antigravity) and cross-provider reviews.**
