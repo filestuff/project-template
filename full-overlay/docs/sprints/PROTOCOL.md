@@ -359,7 +359,9 @@ drift.
   5. Check off acceptance criteria only when you can point to the file/test/output that
      proves each — and write that proof into the sprint file as the criterion's
      `- Evidence: [read|ran|reproduced|unproven] …` line (sprint-file-guide grammar — the level
-     says how far the claim was proven; `[unproven]` is a permitted, honest label) in the same
+     says how far the claim was proven; `[unproven]` is a permitted, honest label; a brief with a
+     `- Browser-visible:` line in `## Verification` needs `[reproduced]` browser evidence — see
+     sprint-file-guide §Browser evidence) in the same
      edit as the `[x]`; the
      branch may edit its own sprint file in place (invariant 3). Automated criteria only —
      Manual criteria stay unchecked: report what to verify and leave the box for the user

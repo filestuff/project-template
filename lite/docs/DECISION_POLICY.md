@@ -37,7 +37,8 @@ Ask. Never auto-decide, whatever the autonomy mode, however obvious the answer l
   or removing the git pre-commit hook; landing with an incomplete record or outside claims. The one standing,
   recorded exception is the budgeted, quota-aware cross-provider review
   (`scripts/sprint/cross-review.mjs`): some lenses run on the host provider and a quota
-  limit may step down a model or fall back to the host, with `reviewed_by` naming who
+  limit may step down a model or fall back to the host (on the orca tier, a provider
+  known to be out of quota is skipped up front), with `reviewed_by` naming who
   reviewed — that is policy, not a per-run decision. `critical` and `risk: high` sprints are
   excluded: for them a quota failure stops the review and returns to you.
 - **Deploys** — any code-bearing push to the main branch, unless the push policy chosen at

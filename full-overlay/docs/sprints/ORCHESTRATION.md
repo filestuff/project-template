@@ -59,7 +59,8 @@ model of the same provider, then falls back to the host provider in a fresh cont
 **except** for a `critical` sprint or one with `risk: high` (`--risk high`), which never fall
 back: the runner exits `5`, the lens is unreviewed, and the sprint parks for you. Every
 result carries `reviewed_by` (provider, model, and `reason` — `budget` | `quota-step-down` |
-`quota-fallback` — when it was not the planned cross-provider model), and `sprint-flow`
+`quota-fallback` | `quota-preempt` — when it was not the planned cross-provider model; the last
+only on the orca tier, where a known-exhausted cross provider is skipped up front), and `sprint-flow`
 writes it into `review_record` as a `- Reviewed by:` line; paste it with the rest. A
 post-wave or post-train review you dispatch yourself passes `--risk high` when any member
 sprint is `risk: high` or `critical`. This is a standing, recorded policy

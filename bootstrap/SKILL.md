@@ -87,8 +87,12 @@ direct binary). Also ask which untracked env files a worktree needs copied (e.g.
    copies of `.claude/settings.json` and `.agents/hooks.json` (lite's plus the Orca hook). The
    rule from item 1 still holds: where the repo already had either file, the overlay's copy
    goes to the same scratch path (replacing lite's scratch copy) and is merged ONCE in step 8.
+   `orca.yaml` (repo root) is **seeded**: if the repo already has one, never overwrite it —
+   skip the copy and print the two lines to add under its `scripts:` key
+   (`setup: bash scripts/orca/worktree-setup.sh <package manager> install`; if it already
+   has a `scripts.setup`, show the user how to chain this command after it instead).
 3. `chmod +x scripts/sprint/*.sh scripts/template/*.sh scripts/hooks/*.mjs scripts/hooks/*.sh`
-   (the `postCopy.chmod+x` globs in `template.config.json`).
+   (and, orca tier, `scripts/orca/*.sh`) — the `postCopy.chmod+x` globs in `template.config.json`.
 
 ## Step 4: Replace placeholders (deterministic)
 
@@ -118,6 +122,10 @@ placeholder is a bootstrap bug, not a cosmetic issue.
 - Orca tier: set `linear.team` in `scripts/orca/config.json` to the team-key answer (leave it
   `""` for none). `linear.project` already holds the project name from step 4. Do not run a
   sync here — the first one is the user's, by hand, after Linear is connected (`docs/sprints/ORCA.md`).
+  `orca.yaml` got `{{PACKAGE_MANAGER}}` in step 4 (`<pm> install`); for a non-JavaScript stack
+  replace that install with the stack's real command (`pip install -r requirements.txt`,
+  `cargo fetch`, …). It runs only in install mode — `worktree-links.json` with `links` makes
+  `scripts/orca/worktree-setup.sh` link instead of install.
 - Full tier: write `scripts/sprint/claims-tokens.json` from the schema answer — always a
   `deps` token (manifest + lockfile); a `schema` token if applicable; drop the REPLACE
   placeholders entirely if a token doesn't apply.
@@ -305,6 +313,9 @@ Scan `README.md` and `docs/*.md` (top level only) for pre-existing documentation
   - `node scripts/orca/linear-sync.mjs status` exits 0 (it reports `orca` / `linear` as
     unreachable when they are — that is information, not a failure) and
     `node scripts/orca/ready-check.mjs` prints one `ready-check: no — …` line (empty board)
+  - `bash -n scripts/orca/worktree-setup.sh`; `node scripts/orca/usage.mjs` exits 0 (any
+    verdict, `unknown` included); `node scripts/orca/register.mjs --check` exits 0 and prints
+    one line (it writes nothing)
   - with the `orca` CLI absent — `PATH=/nonexistent "$(command -v node)"
     scripts/orca/linear-sync.mjs sync --dry-run`, run with a non-blank `linear.team` — it
     prints one line and exits 0 (restore `linear.team` afterwards)
@@ -388,6 +399,27 @@ The lite payload also installs `docs/principles/` (a seven-file design-principle
 check passes on them as is; do not edit them. Mention them only if the user asks what the
 extra skills are.
 
+## Step 11: Orca tier — register the repo with Orca (run it, show the output)
+
+Orca tier only. After the commit offer, the **installing agent runs** — from the repo's primary
+checkout — and shows the user its full output:
+
+```bash
+node scripts/orca/register.mjs
+```
+
+It is idempotent: it adds the repo to Orca if `orca repo list` does not have it, and sets
+"show external worktrees" so the workflow's own sprint worktrees appear in Orca's sidebar. With
+no `orca` on PATH it prints one line and exits 0 — say so and leave it for when Orca is
+installed. (`--check` reports without writing; `--dry-run` prints the commands.) Then give the
+user the remaining first-run steps, in order — they are theirs, by hand
+(`docs/sprints/ORCA.md` → Setup has the exact commands):
+
+1. Fill `scripts/orca/config.json`: `linear.team` (and check `linear.states`).
+2. `node scripts/orca/linear-sync.mjs sync --dry-run`, then the first real `sync`.
+3. `node scripts/orca/usage.mjs` — confirm provider headroom reads sensibly.
+4. Create the scheduled automation **disabled**, test it with `orca automations run`, then enable it.
+
 ---
 
 ## Upgrade (lite → full)
@@ -442,26 +474,33 @@ sprint workflow changes; a repo that never runs this is untouched.
    the CLI the layer installs but does nothing until Orca is.
 2. Ask (one grouped question): the Linear team key to mirror into (blank = install with the
    mirror off).
-3. Copy `TEMPLATE/orca-overlay/` contents over the repo, then re-apply the `{{PROJECT_NAME}}`
-   (and `{{PACKAGE_MANAGER}}`, which `.claude/settings.json` carries) placeholders to exactly
-   the copied files, and re-run the step-4 grep check. The overlay's `.claude/settings.json`
-   and `.agents/hooks.json` replace the repo's own copies if copied blindly — don't. Render
-   them to scratch paths and merge with the engine instead
+3. Copy `TEMPLATE/orca-overlay/` contents over the repo — except `orca.yaml` when the repo
+   already has one: it is seeded and never overwritten, so print the `scripts.setup` line to
+   add instead (Step 3, item 2.5). Then re-apply the `{{PROJECT_NAME}}` (and
+   `{{PACKAGE_MANAGER}}`, which `.claude/settings.json` and `orca.yaml` carry) placeholders to
+   exactly the copied files, and re-run the step-4 grep check. The overlay's
+   `.claude/settings.json` and `.agents/hooks.json` replace the repo's own copies if copied
+   blindly — don't. Render them to scratch paths and merge with the engine instead
    (`upgrade.mjs merge-settings --new …`, `upgrade.mjs merge-hooks --new …`, step 8), which
    keeps the repo's own hooks and permissions and adds the Orca hook group; show the diff.
-   `chmod +x scripts/hooks/*.mjs`.
+   `chmod +x scripts/hooks/*.mjs scripts/orca/*.sh`.
 4. Set `linear.team` in `scripts/orca/config.json` (seeded file — it is never auto-merged
    afterwards; edit it freely).
 5. **Update the manifest**: set `"tier": "orca"`; add a `files` entry for every file the
    overlay provided (`source: "orca-overlay/..."`, `class: "seeded"` for
-   `scripts/orca/config.json`, `merged` classes for the two merged files), with a fresh
+   `scripts/orca/config.json` and `orca.yaml`, `merged` classes for the two merged files), with a fresh
    `renderHash` (`upgrade.mjs hash <destPath>`) computed now — after the placeholder re-apply,
    before the user edits `config.json`. For `.claude/settings.json` and `.agents/hooks.json`
    keep their existing entries (their renderHash is not used — they are merged, not planned).
 6. Run the Step 9 orca-tier validation.
-7. Offer commit: `chore: upgrade project-template full → orca`. Then walk the user through
-   `docs/sprints/ORCA.md` → Setup (register the checkout with `orca repo add`, connect Linear,
-   `linear-sync.mjs sync --dry-run`, the first manual `sync`, and the scheduled automation).
+7. **Register the repo with Orca — run it yourself and show its output.** From the primary
+   checkout: `node scripts/orca/register.mjs` (idempotent; `--check` / `--dry-run` write
+   nothing; no `orca` on PATH → one line, exit 0). Then list, in order, the remaining
+   first-run steps for the user — theirs, by hand (`docs/sprints/ORCA.md` → Setup): fill
+   `linear.team` in `scripts/orca/config.json`; `linear-sync.mjs sync --dry-run`, then the
+   first real `sync`; `node scripts/orca/usage.mjs`; create the scheduled automation disabled.
+8. Offer commit: `chore: upgrade project-template full → orca`, and point the user at
+   `docs/sprints/ORCA.md` → Setup.
 
 ---
 

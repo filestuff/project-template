@@ -176,7 +176,7 @@ const REVIEW_SCHEMA = {
       type: 'object',
       additionalProperties: false,
       required: ['provider', 'model', 'via'],
-      description: 'who actually ran the review — added by cross-review.mjs, returned verbatim; `reason` (budget | quota-step-down | quota-fallback) is present only when it was not the planned cross-provider model',
+      description: 'who actually ran the review — added by cross-review.mjs, returned verbatim; `reason` (budget | quota-step-down | quota-fallback | quota-preempt) is present only when it was not the planned cross-provider model',
       properties: { provider: { type: 'string' }, model: { type: 'string' }, via: { type: 'string' }, reason: { type: 'string' } },
     },
     findings: {

@@ -37,6 +37,15 @@
 // Both are counted; an empty or reasonless `Failing-first:` is a WARNING. No bug-fix marker
 // exists in the sprint format, so a MISSING Failing-first is never reported.
 //
+// Browser evidence (1.27.0 — a WARNING only; exit codes and every old-shape file's output are
+// unchanged). A brief whose deliverables change something a user sees in a browser says so with ONE
+// line in its `## Verification` section: `- Browser-visible: <page or route — what changes>`
+// (absent, empty, `none`, `no` or a `<placeholder>` = not marked). For a marked sprint close-check
+// expects at least one `[reproduced]` Evidence line that cites a file under
+// `docs/sprints/evidence/` (the executor started the app, drove the page, and saved a screenshot or
+// the observed text there); without one it prints a `browser-evidence` WARNING. Honest alternative:
+// `[unproven]` on the affected criteria, with the reason — nothing here can tell which is true.
+//
 // Rules (criteria are scanned ONLY under `### Deliverables` (to the next `### `) and under
 // `## Verification` (the sprint-level end-to-end criteria, to the next `## `), so Out of
 // Scope / Open Questions / legacy `## Testing` checkboxes are untouched):
@@ -177,6 +186,7 @@ const blankLevels = () => ({ read: 0, ran: 0, reproduced: 0, unproven: 0, unleve
 const evidenceLevels = blankLevels();
 const evidenceByRegion = { deliverables: blankLevels(), verification: blankLevels() };
 const unproven = [];
+let browserArtifacts = 0; // `[reproduced]` Evidence lines that cite a file under docs/sprints/evidence/
 const failingFirst = { shown: 0, waived: 0, items: [] };
 const FAILING_FIRST = /^\s*-?\s*Failing-first:\s*(.*)$/i;
 // The rows only the doc-sync pass can answer (PROTOCOL Phase 3 Steps 2–3).
@@ -227,6 +237,7 @@ const scanCriteria = ([a, b], region) => {
           if (ev[2] && LEVELS.includes(ev[2])) level = ev[2];
           else if (ev[2]) warnings.push(`evidence-level-unknown L${L(j)}: [${ev[2]}] is not a level (${LEVELS.join(" | ")}) — counted as unlevelled`);
           evidenceLevels[level]++;
+          if (level === "reproduced" && /docs\/sprints\/evidence\//.test(lines[j])) browserArtifacts++;
           evidenceByRegion[region][level]++;
           if (level === "unproven") unproven.push({ line: L(j), criterion: body.trim().slice(0, 120), text: lines[j].trim().replace(/^-\s*/, "").slice(0, 200) });
         } else criterionFinding("criterion-unevidenced", i);
@@ -251,6 +262,21 @@ if (delivStart === -1) {
 } else scanCriteria(sectionRange(delivStart, delivLevel), "deliverables");
 const verifStart = findHeading(2, "Verification");
 if (verifStart !== -1) scanCriteria(sectionRange(verifStart, 2), "verification");
+
+// --- browser evidence (warning only) ---------------------------------------------
+if (verifStart !== -1 && !legacy) {
+  const [a, b] = sectionRange(verifStart, 2);
+  for (let i = a; i < b; i++) {
+    if (inComment[i]) continue;
+    const m = /^\s*-?\s*Browser-visible:\s*(.*)$/i.exec(lines[i]);
+    if (!m) continue;
+    const v = m[1].trim();
+    const marked = v !== "" && !/^(none|no|n\/a|false)\b/i.test(v) && !/^(<.*>|\{.*\}|_\(.*)$/.test(v);
+    if (marked && browserArtifacts === 0)
+      warnings.push(`browser-evidence L${L(i)}: the brief marks this sprint Browser-visible, but no \`[reproduced]\` Evidence line cites a file under docs/sprints/evidence/ — start the app, drive the page, save a screenshot or the observed text there and cite it; or write \`[unproven]\` with the reason on the affected criteria`);
+    break;
+  }
+}
 
 // --- completion log -----------------------------------------------------------
 const REQUIRED = ["Outcome", "Commits", "Review", "Deviations from brief", "Deferred", "Learnings", "Close checklist"];

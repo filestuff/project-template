@@ -41,7 +41,7 @@
     },
     "{{PACKAGE_MANAGER}}": {
       "prompt": "Package manager / dependency install command prefix (npm | pnpm | yarn | pip | cargo | ...)",
-      "files": [".claude/settings.json", "docs/sprints/PROTOCOL.md", "docs/sprints/ORCHESTRATION.md"]
+      "files": [".claude/settings.json", "docs/sprints/PROTOCOL.md", "docs/sprints/ORCHESTRATION.md", "orca.yaml"]
     }
   },
   "tiers": {
@@ -63,7 +63,8 @@
       "scripts/orca/config.json",
       "docs/sprints/INDEX.md",
       "docs/sprints/ROADMAP.md",
-      "docs/TODOS.md"
+      "docs/TODOS.md",
+      "orca.yaml"
     ],
     "merged": {
       "CLAUDE.md": "claude-block",
@@ -73,7 +74,7 @@
     }
   },
   "postCopy": {
-    "chmod+x": ["scripts/sprint/*.sh", "scripts/template/*.sh", "scripts/hooks/*.mjs", "scripts/hooks/*.sh"],
+    "chmod+x": ["scripts/sprint/*.sh", "scripts/template/*.sh", "scripts/hooks/*.mjs", "scripts/hooks/*.sh", "scripts/orca/*.sh"],
     "writePerProject": [
       "scripts/sprint/quality.json (all tiers — `node scripts/sprint/quality-check.mjs --init --force` over the shipped skeleton: detects Python/ruff, Biome, ESLint and seeds framework base classes)",
       "git pre-commit hook (all tiers — `bash scripts/sprint/install-git-hooks.sh`; a foreign hook or core.hooksPath is reported, never overwritten)",
@@ -81,7 +82,8 @@
       "scripts/sprint/ci-gates.json (full tier — required CI workflows {name,file} + optional deployEnvironment, from stack answers)",
       "scripts/sprint/worktree-links.json (full tier — envFiles always; link mode adds links/keepIfReal/scanExclude)",
       "scripts/orca/config.json (orca tier — linear.team from the bootstrap answer; blank = Linear sync off)",
-      ".claude/settings.json env.SPRINT_MAIN_BRANCH (only if default branch != main)"
+      ".claude/settings.json env.SPRINT_MAIN_BRANCH (only if default branch != main)",
+      "orca.yaml (orca tier — SEEDED, never overwritten: if the repo already has an orca.yaml, print the `scripts.setup` line for the user to add instead; for a non-JS stack replace the rendered `<pm> install` with the stack's real install command)"
     ]
   }
 }

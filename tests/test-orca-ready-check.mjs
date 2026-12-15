@@ -6,7 +6,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { git, harness, makeRepo, sprintFile } from "./orca-fixture.mjs";
+import { git, harness, makeRepo, sprintFile, usageLimits } from "./orca-fixture.mjs";
 
 const { check, done } = harness("test-orca-ready-check");
 
@@ -109,6 +109,80 @@ const no = (res, re, msg) => check(res.code === 1 && /^ready-check: no — /.tes
   // not a git checkout at all
   const plain = spawnSync(process.execPath, [join(r.root, "scripts/orca/ready-check.mjs"), "--root", "/tmp"], { encoding: "utf8" });
   check(plain.status === 1 && /not a git checkout|linked worktree|not a/.test(plain.stdout), `a directory that is no checkout: not ready (${plain.stdout.trim()})`);
+}
+
+// ---- check 7: Claude has headroom (v1.27.0). Unknown never blocks; Gemini never blocks.
+{
+  const r = ready();
+  const withUsage = (limits) => r.setState({ account: limits });
+  const line = (args = []) => run(r, args);
+
+  withUsage(usageLimits({ claude: { session: 40, weekly: 10 }, gemini: { session: 20, weekly: 20 } }));
+  let res = line();
+  check(res.code === 0 && /^ready-check: yes — 1 certified, unblocked sprint: S-001$/.test(res.line), `healthy usage: ready, and the line is unchanged (${res.line})`);
+  const j = JSON.parse(line(["--json"]).out);
+  check(j.ready === true && j.usage.claude.verdict === "ok" && j.usage.gemini.verdict === "ok", "--json carries both providers' readings when ready");
+
+  // exhausted: skip, one line naming provider, window and reset time
+  withUsage(usageLimits({ claude: { session: 30, weekly: 97, weeklyResetMinutes: 2 * 24 * 60 + 180 } }));
+  res = line();
+  no(res, /^ready-check: no — claude usage exhausted: weekly 97% used, resets \d{4}-\d\d-\d\dT\d\d:\d\dZ \(in 2d 3h\)$/, "Claude exhausted: skipped, naming the provider, the window and its reset time");
+  const jb = JSON.parse(line(["--json"]).out);
+  check(jb.ready === false && jb.usage.claude.verdict === "exhausted" && jb.usage.gemini.verdict === "ok", "--json says why, with both readings");
+  withUsage(usageLimits({ claude: { session: 96, weekly: 10, sessionResetMinutes: 95 } }));
+  no(line(), /claude usage exhausted: session 96% used, resets .* \(in 1h 35m\)$/, "the session window is named when it is the exhausted one");
+
+  // low: only blocks with skipWhenLow
+  withUsage(usageLimits({ claude: { session: 85, weekly: 10 } }));
+  res = line();
+  check(res.code === 0 && /^ready-check: yes — 1 certified, unblocked sprint: S-001 \(note: claude usage low: session 85% used, resets /.test(res.line) && res.line.split("\n").length === 1, `Claude low, skipWhenLow unset: still ready, with a note (${res.line})`);
+  const cfg = JSON.parse(r.read("scripts/orca/config.json"));
+  cfg.usage = { ...cfg.usage, skipWhenLow: true };
+  r.write("scripts/orca/config.json", JSON.stringify(cfg));
+  r.commit("skipWhenLow");
+  no(line(), /^ready-check: no — claude usage low \(usage\.skipWhenLow is set\): session 85% used, resets /, "Claude low + skipWhenLow: skipped");
+  withUsage(usageLimits({ claude: { session: 30, weekly: 30 } }));
+  check(line().code === 0, "skipWhenLow does nothing while Claude has headroom");
+  cfg.usage.skipWhenLow = false;
+  r.write("scripts/orca/config.json", JSON.stringify(cfg));
+  r.commit("skipWhenLow off");
+
+  // unknown never blocks
+  for (const [label, limits] of [
+    ["stale", usageLimits({ claude: { session: 99, weekly: 99, ageMinutes: 90 } })],
+    ["unavailable", usageLimits({ claude: { session: 99, weekly: 99, status: "unavailable" } })],
+    ["errored", usageLimits({ claude: { session: 99, weekly: 99, error: "token expired" } })],
+    ["missing", usageLimits({ claude: false })],
+    ["account list failing", { $fail: "runtime_unavailable" }],
+    ["account list unsupported", undefined],
+  ]) {
+    withUsage(limits);
+    res = line();
+    check(res.code === 0 && /^ready-check: yes — /.test(res.line), `unknown never blocks (${label}): ${res.line}`);
+  }
+  res = run(r, [], { env: { ORCA_BIN: "/nonexistent/orca" } });
+  check(res.code === 0, "no orca binary: unknown, still ready");
+
+  // Gemini never blocks — but is in the diagnostics
+  withUsage(usageLimits({ claude: { session: 10, weekly: 10 }, gemini: { session: 99, weekly: 99 } }));
+  res = line();
+  check(res.code === 0 && /^ready-check: yes — /.test(res.line), "Gemini exhausted does not block a wave (reviews have a host fallback)");
+  check(JSON.parse(line(["--json"]).out).usage.gemini.verdict === "exhausted", "…but --json reports it");
+}
+
+// ---- the usage call is the LAST check: a run that is skipped anyway never asks Orca
+{
+  const r = ready();
+  r.setState({ account: usageLimits({ claude: { session: 99, weekly: 99 } }) });
+  r.write("src/untracked.js", "x");
+  const res = run(r);
+  check(res.code === 1 && /working tree is dirty/.test(res.line) && r.called("account").length === 0, `a dirty tree is reported without calling orca (${res.line}; ${r.called("account").length} account call(s))`);
+  const j = JSON.parse(run(r, ["--json"]).out);
+  check(j.ready === false && j.usage === undefined, "…and --json has no usage block when it never asked");
+  const fresh = ready();
+  fresh.setState({ account: usageLimits() });
+  run(fresh);
+  check(fresh.called("account", "list").length === 1, "a ready run asks orca exactly once");
 }
 
 done();

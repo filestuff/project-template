@@ -166,8 +166,11 @@ sprint files as-is.
 An opt-in layer on top of full, for repos that run their board from Orca (the agent-orchestration
 desktop app) — anywhere its `orca` CLI is on PATH. Choose it at bootstrap, or add it later with
 `/bootstrap-project --upgrade` on a full repo; a repo that does not opt in is unaffected —
-nothing in lite or full changes behaviour (the one shared edit is two conditional sentences in
-`ORCHESTRATION.md`: "when `scripts/orca/escalate.mjs` exists, run it first").
+nothing in lite or full changes behaviour. The shared edits are conditional on an add-on file
+existing: two sentences in `ORCHESTRATION.md` ("when `scripts/orca/escalate.mjs` exists, run it
+first") and the cross-review pre-flight in `cross-review.mjs` (it asks `scripts/orca/usage.mjs`
+only when that file exists). Separately, the optional `- Browser-visible:` brief line and its
+`close-check.mjs` warning (v1.27.0) are in every tier and inert unless a brief uses the line.
 
 | | orca add-on |
 |---|---|
@@ -176,6 +179,9 @@ nothing in lite or full changes behaviour (the one shared edit is two conditiona
 | Scheduled unattended waves (`ready-check.mjs` as an Orca automation precheck: skips at zero cost unless there is certified, unblocked work, a clean primary checkout on main, and a free lock) | ✅ |
 | `PostToolUse` hook that syncs in the background after the sprint lifecycle scripts (Claude Code and Antigravity) | ✅ |
 | Free-tier guard: `linear-sync.mjs count` warns past a configurable issue count (default 200 of the plan's 250) | ✅ |
+| Usage-aware runs (`usage.mjs`: per-provider session/weekly headroom and an `ok`/`low`/`exhausted`/`unknown` verdict; a scheduled wave skips when Claude is exhausted; a review skips an exhausted cross provider for the host — `reviewed_by.reason: quota-preempt` — where a fallback is allowed) | ✅ |
+| One-command setup (`register.mjs`: idempotent repo registration + sprint worktrees visible in Orca; seeded `orca.yaml` whose `scripts.setup` does the workflow's own worktree setup) | ✅ |
+| Browser-evidence recipe for Orca's built-in browser (the tool-neutral rule itself ships in every tier) | ✅ |
 | Best-effort by contract: no `orca`, Linear not connected, or a failed call → one line, exit 0 | ✅ |
 
 Operator guide: `docs/sprints/ORCA.md` (installed with the tier).
@@ -190,7 +196,8 @@ Operator guide: `docs/sprints/ORCA.md` (installed with the tier).
   (`docs/sprints/PROTOCOL.md`, `.claude/skills/sprint/SKILL.md`, `docs/sprints/INDEX.md`)
   and adds the agents, scripts, `ORCHESTRATION.md` + `ROADMAP.md`.
 - `orca-overlay/` — the **optional orca tier**, copied on top of `lite/` + `full-overlay/`:
-  `scripts/orca/` (Linear mirror, escalation, automation precheck, per-repo `config.json`),
+  `scripts/orca/` (Linear mirror, escalation, automation precheck, usage, registration,
+  worktree setup, per-repo `config.json`), a seeded `orca.yaml`,
   `scripts/hooks/orca-sync.mjs`, `docs/sprints/ORCA.md`, and its own copies of
   `.claude/settings.json` and `.agents/hooks.json` (lite's, plus the one Orca hook; a test
   keeps them from drifting). Never installed unless the user picks the tier.

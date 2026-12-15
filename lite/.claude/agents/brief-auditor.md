@@ -68,6 +68,12 @@ repository. Walk the deliverables in order and, for each, try to begin:
   inflated one is a **blocking** item: `safe-because missing or not specific — <why>
   (## Production notes)`. (This applies to every brief you are asked to certify; do not
   fail an already-landed sprint's history on it.)
+- **If the deliverables plainly touch UI** (pages, components, styles, routes, client-side
+  behaviour a user sees in a browser), `## Verification` must carry
+  `- Browser-visible: <page or route — what changes>` (sprint-file-guide §Browser evidence).
+  Missing is a **blocking** item: `browser-visible mark missing — <deliverable that changes
+  what a user sees> (## Verification)`. Do not demand it when nothing a user sees in a
+  browser changes, and do not fail an already-landed sprint's history on it.
 
 Classify what you find:
 

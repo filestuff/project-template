@@ -12,12 +12,18 @@
 //      died and needs a human)
 //   6. at least one backlog sprint is CERTIFIED (has a plan_date) and startable right now
 //      (`claims.mjs ready`: dependencies landed, claims non-empty and disjoint, unreserved)
+//   7. Claude has headroom: not `exhausted` (a window at or past `usage.exhaustedPercent`),
+//      and not `low` when scripts/orca/config.json sets `usage.skipWhenLow` (default false).
+//      The line names the provider, the window and its reset time. An `unknown` reading (no
+//      orca, stale or errored data) NEVER blocks. Gemini's headroom is reported in --json only:
+//      reviews have a host-provider fallback, so it cannot stop a run.
 //
 //   ready-check.mjs [--root <repo-root>] [--json]
 //
 // Exit 0 ready · 1 not ready (ONE line on stdout says why). The root defaults to the repo this
 // script lives in — not the cwd — because an automation's precheck does not promise a cwd.
-// Checks run cheapest first, so a skipped run costs a few git calls.
+// Checks run cheapest first, so a skipped run costs a few git calls; the one `orca account list`
+// of check 7 happens only when everything else already says "go".
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -41,8 +47,26 @@ function mainBranch() {
   return "main";
 }
 
-// → { ready: boolean, reason: string, ready_sprints?: [...] }
-function check() {
+// Check 7. Never throws: any failure of the usage machinery is "unknown", which never blocks.
+// → { usage?: { claude, gemini }, blocked?: string, note?: string }
+async function usageGate() {
+  try {
+    const { loadConfig, usageReport, describeWindow } = await import("./orca-lib.mjs");
+    const { cfg } = loadConfig(root);
+    const now = Date.now();
+    const usage = usageReport(cfg, { now });
+    const c = usage.claude;
+    const why = c.binding ? `${describeWindow(c.binding.window, c.binding, now)}` : "";
+    if (c.verdict === "exhausted") return { usage, blocked: `claude usage exhausted: ${why}` };
+    if (c.verdict === "low" && cfg.usage.skipWhenLow) return { usage, blocked: `claude usage low (usage.skipWhenLow is set): ${why}` };
+    return { usage, note: c.verdict === "low" ? `claude usage low: ${why}` : undefined };
+  } catch {
+    return {};
+  }
+}
+
+// → { ready: boolean, reason: string, ready_sprints?: [...], usage?: {...} }
+async function check() {
   const no = (reason) => ({ ready: false, reason });
   try {
     const gitDir = git("rev-parse", "--path-format=absolute", "--git-dir").trim();
@@ -81,10 +105,13 @@ function check() {
     const n = (parsed.ready ?? []).length;
     return no(n ? `${n} sprint${n === 1 ? "" : "s"} unblocked but none certified (/sprint plan stamps plan_date)` : "no unblocked backlog sprint");
   }
-  return { ready: true, reason: `${certified.length} certified, unblocked sprint${certified.length === 1 ? "" : "s"}: ${certified.map((s) => s.sprint).join(", ")}`, ready_sprints: certified.map((s) => s.sprint) };
+  const gate = await usageGate();
+  if (gate.blocked) return { ready: false, reason: gate.blocked, ...(gate.usage ? { usage: gate.usage } : {}) };
+  const reason = `${certified.length} certified, unblocked sprint${certified.length === 1 ? "" : "s"}: ${certified.map((s) => s.sprint).join(", ")}${gate.note ? ` (note: ${gate.note})` : ""}`;
+  return { ready: true, reason, ready_sprints: certified.map((s) => s.sprint), ...(gate.usage ? { usage: gate.usage } : {}) };
 }
 
-const res = check();
+const res = await check();
 if (json) console.log(JSON.stringify({ root, ...res }));
 else console.log(`ready-check: ${res.ready ? "yes" : "no"} — ${res.reason}`);
 process.exit(res.ready ? 0 : 1);

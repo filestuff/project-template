@@ -1,10 +1,17 @@
 #!/usr/bin/env node
 // A fake `orca` executable for the orca-overlay tests: a tiny stateful stand-in for the
-// handful of `orca linear …` / `orca worktree set` commands the add-on issues. Installed
+// handful of `orca linear …` / `orca worktree set` / `orca account list` / `orca repo …` commands
+// the add-on issues. Installed
 // as `orca` on a scratch PATH by tests/orca-fixture.mjs; never shipped.
 //
 //   FAKE_ORCA_STATE  JSON file: { issues, comments, labels, states, faults, connected,
-//                    searchBroken, nextNum, assignee }   (read + rewritten on every call)
+//                    searchBroken, nextNum, assignee, account, repos }   (read + rewritten on every call)
+//   account  the `result` of `orca account list` (tests build it with usageLimits() in
+//            tests/orca-fixture.mjs); absent = the command is unsupported (an old Orca) → an error.
+//            { "$fail": "<code>" } makes it fail with that error code.
+//   repos    the registered repos `orca repo list` returns, [{ id, path, kind, displayName,
+//            externalWorktreeVisibility }]; `repo add` appends (visibility "hide", Orca's default),
+//            `repo set --repo path:<p> --external-worktree-visibility show|hide|inherit` edits.
 //   FAKE_ORCA_LOG    JSONL file: one { argv, stdin } line per invocation
 //
 // Faults (one-shot or counted): { when: "<substring of argv joined by space>", times: 1,
@@ -38,7 +45,7 @@ const fail = (code, message, data) => {
   process.exit(1);
 };
 
-const COMMANDS = ["linear team states", "linear team labels", "linear list-issues", "linear create", "linear status set", "linear save-issue", "linear label add", "linear label remove", "linear issue", "linear comment add", "linear assignee set", "linear assignee clear", "worktree set", "status"];
+const COMMANDS = ["linear team states", "linear team labels", "linear list-issues", "linear create", "linear status set", "linear save-issue", "linear label add", "linear label remove", "linear issue", "linear comment add", "linear assignee set", "linear assignee clear", "worktree set", "status", "account list", "repo list", "repo add", "repo set"];
 const joined = args.join(" ");
 const cmd = COMMANDS.find((c) => joined === c || joined.startsWith(`${c} `));
 if (!cmd) fail("unknown_command", `fake orca does not know: ${joined}`);
@@ -156,6 +163,34 @@ switch (cmd) {
     issue.assignee = cmd.endsWith("set") ? "me" : null;
     save();
     finish({ issue: row(issue), operation: "assignee", meta: {} });
+    break;
+  }
+  case "account list":
+    if (!state.account) fail("unknown_command", "fake orca has no account state");
+    if (state.account.$fail) fail(state.account.$fail, "injected account failure");
+    out({ claude: { accounts: [], activeAccountId: null }, rateLimits: state.account });
+    break;
+  case "repo list":
+    out({ repos: state.repos ?? [], repoIconIds: [] });
+    break;
+  case "repo add": {
+    state.repos ??= [];
+    const path = flag("path");
+    if (!path) fail("invalid_argument", "--path is required");
+    if (state.repos.some((r) => r.path === path)) fail("repo_exists", "already registered");
+    const repo = { id: `repo-${state.repos.length + 1}`, path, displayName: path.split("/").pop(), kind: "git", externalWorktreeVisibility: "hide" };
+    state.repos.push(repo);
+    save();
+    out({ repo });
+    break;
+  }
+  case "repo set": {
+    const sel = flag("repo") ?? "";
+    const repo = (state.repos ?? []).find((r) => sel === `path:${r.path}` || sel === `id:${r.id}` || sel === `name:${r.displayName}`);
+    if (!repo) fail("repo_not_found", `no repo ${sel}`);
+    if (has("external-worktree-visibility")) repo.externalWorktreeVisibility = flag("external-worktree-visibility");
+    save();
+    out({ repo });
     break;
   }
   case "worktree set":

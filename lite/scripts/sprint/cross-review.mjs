@@ -15,12 +15,21 @@
 // `security` / `tests` only on `critical`-tier sprints, else on the HOST provider in a fresh
 // context; in a design panel only the first lens (`--panel-index 0`). Every result names who
 // actually reviewed it and why it was not the planned cross-provider model
-// (`reviewed_by.reason`: budget | quota-step-down | quota-fallback).
+// (`reviewed_by.reason`: budget | quota-step-down | quota-fallback | quota-preempt).
 //
 // Quota-aware: a cross-provider call that fails with a quota / rate-limit error is retried
 // once after a short wait, then stepped down to the next smaller model of the same provider,
 // then — unless the sprint is tier `critical` / `--risk high`, or `--no-host-fallback` — run on
 // the host provider in a fresh context. A quota failure with no fallback allowed exits 5.
+//
+// Pre-flight (1.27.0, orca tier only): when `<repo-root>/scripts/orca/usage.mjs` exists, it is asked
+// ONCE — short timeout, any failure = "unknown" = exactly the behaviour above — for the cross
+// provider's headroom. If that provider is `exhausted` AND a host fallback is allowed for this call
+// (not tier `critical`, not `--risk high`, not `--no-host-fallback`, route not already host), the
+// cross-provider attempt is skipped: the review runs on the host provider directly, with
+// `reviewed_by.reason` `quota-preempt`. Where no fallback is allowed nothing changes — the
+// cross-provider call is still attempted. `cross_review.quota.preflight: false` turns it off; a repo
+// without the add-on never runs it. `--dry-run` shows the result under `preflight`.
 //
 // Fail-closed: any other failure never silently runs the host's own provider. Exits non-zero
 // with a structured JSON error on stderr so workflow callers mark the lens died / unreviewed.
@@ -63,8 +72,13 @@ const DEFAULT_CROSS_REVIEW = {
     host_fallback: true,
     no_fallback_tiers: ["critical"],
     no_fallback_risk: ["high"],
+    preflight: true,
   },
 };
+
+// The orca tier's headroom check (scripts/orca/usage.mjs). Short, because it only gates an
+// optimisation: a slow answer is an unknown answer.
+const PREFLIGHT_TIMEOUT_MS = 12_000;
 
 const DEFAULT_ROUTING = {
   roles: {
@@ -658,6 +672,30 @@ function runLadder(transports, run, st) {
   return { ok: false };
 }
 
+// Ask the orca tier's usage.mjs for the cross provider's verdict. Never throws; anything but a clean
+// ok | low | exhausted answer is "unknown". Callers only ask when the script exists.
+function usagePreflight(script, provider, repoRoot) {
+  const out = { ran: true, provider, verdict: "unknown" };
+  try {
+    const res = spawnSync(process.execPath, [script, "--provider", provider, "--json"], {
+      cwd: repoRoot,
+      encoding: "utf8",
+      timeout: PREFLIGHT_TIMEOUT_MS,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    if (!res.error && res.status === 0) {
+      const v = tryParseJson(res.stdout)?.providers?.[provider];
+      if (v && ["ok", "low", "exhausted"].includes(v.verdict)) {
+        out.verdict = v.verdict;
+        if (v.binding) out.binding = v.binding;
+      }
+    }
+  } catch {
+    // unknown
+  }
+  return out;
+}
+
 function main() {
   const flags = parseArgs(process.argv.slice(2));
   if (flags.help) {
@@ -711,8 +749,6 @@ function main() {
   const hostTransports = resolveTransports(host, modelClass, effort, routing, true);
   const sameProvider = provider === host; // only reachable through an explicit --provider
   const budget = sameProvider ? { route: "cross", why: "--provider equals host" } : budgetRoute(flags, role, lens, tier, policy.budget);
-  const planned = budget.route === "cross" ? crossTransports : hostTransports;
-  const plannedProvider = budget.route === "cross" ? provider : host;
 
   const risk = flags.risk || "low";
   const blockedBy = [
@@ -723,6 +759,22 @@ function main() {
     role === "reviewer" && policy.quota.no_fallback_risk.includes(risk) ? `risk ${risk}` : null,
   ].filter(Boolean);
   const hostFallbackAllowed = budget.route === "cross" && blockedBy.length === 0;
+
+  // Pre-flight (see the header). Asked only when a host fallback is allowed for THIS call, so a
+  // critical / risk-high / --no-host-fallback / already-host call behaves exactly as it always did.
+  const usageScript = join(repoRoot, "scripts/orca/usage.mjs");
+  const addOn = existsSync(usageScript);
+  let preflight;
+  if (addOn) {
+    if (policy.quota.preflight === false) preflight = { ran: false, skipped: "cross_review.quota.preflight=false" };
+    else if (budget.route === "host") preflight = { ran: false, skipped: "route is already host" };
+    else if (!hostFallbackAllowed) preflight = { ran: false, skipped: `no host fallback allowed (${blockedBy.join(", ")})` };
+    else preflight = usagePreflight(usageScript, provider, repoRoot);
+  }
+  const preempted = preflight?.ran === true && preflight.verdict === "exhausted";
+  const onHost = preempted || budget.route === "host";
+  const planned = onHost ? hostTransports : crossTransports;
+  const plannedProvider = onHost ? host : provider;
 
   const timeoutSec = Math.max(10, Number.parseInt(flags.timeout || "600", 10) || 600);
   const wantJson = Boolean(flags.json);
@@ -746,9 +798,9 @@ function main() {
       host,
       provider: plannedProvider,
       crossProvider: provider,
-      route: budget.route,
-      routeReason: budget.route === "host" ? "budget" : null,
-      routeWhy: budget.why,
+      route: onHost ? "host" : budget.route,
+      routeReason: preempted ? "quota-preempt" : budget.route === "host" ? "budget" : null,
+      routeWhy: preempted ? `${provider} usage is exhausted (usage.mjs pre-flight) — host fallback allowed` : budget.why,
       tier,
       risk,
       lens,
@@ -764,6 +816,7 @@ function main() {
         transports: hostFallbackAllowed ? hostTransports.map(planOf) : [],
       },
       transports: planned.map(planOf),
+      ...(preflight ? { preflight } : {}),
     };
     process.stdout.write(`${JSON.stringify(plan, null, 2)}\n`);
     process.exit(0);
@@ -787,12 +840,12 @@ function main() {
   const runBase = { role, repoRoot, schema, schemaFilePath, timeoutSec, wantJson, quota: policy.quota, routing };
 
   let out;
-  const reasons = budget.route === "host" ? ["budget"] : [];
+  const reasons = preempted ? ["quota-preempt"] : budget.route === "host" ? ["budget"] : [];
   let fallbackTried = false;
   try {
-    out = runLadder(planned, { ...runBase, prompt: promptFor(budget.route === "cross" ? "cross-provider" : "fresh-context") }, st);
+    out = runLadder(planned, { ...runBase, prompt: promptFor(onHost ? "fresh-context" : "cross-provider") }, st);
     if (out.ok && out.steppedDown) reasons.push("quota-step-down");
-    if (!out.ok && st.quotaSeen && hostFallbackAllowed) {
+    if (!out.ok && st.quotaSeen && hostFallbackAllowed && !preempted) {
       fallbackTried = true;
       reasons.length = 0;
       reasons.push("quota-fallback");
@@ -804,8 +857,8 @@ function main() {
   }
 
   if (!out.ok) {
-    const where = budget.route === "cross" ? `${host} -> ${provider}` : `host provider ${host}, budgeted`;
-    const info = { role, host, provider: plannedProvider, route: budget.route, attempts: st.attempts };
+    const where = !onHost ? `${host} -> ${provider}` : preempted ? `host provider ${host}, quota-preempt` : `host provider ${host}, budgeted`;
+    const info = { role, host, provider: plannedProvider, route: onHost ? "host" : budget.route, attempts: st.attempts };
     if (st.quotaSeen && !fallbackTried) {
       fail(5, `review failed on quota (${where}); no host fallback: ${blockedBy.join(", ") || "host route"}`, { ...info, reason: "quota", noFallbackBecause: blockedBy });
     }
