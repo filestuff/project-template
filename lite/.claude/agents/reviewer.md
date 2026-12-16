@@ -49,7 +49,10 @@ your structured output (without editing, adding, or filtering the findings, and 
 `reviewed_by`). When dispatched without a schema, return the runner's text output verbatim.
 **Fail closed**: if `cross-review.mjs` exits non-zero (other than `CROSS_REVIEW=off` set
 explicitly by the user), do NOT substitute a Claude self-review — report the error (exit `5`
-= quota exhausted, no fallback allowed) so the review is recorded as incomplete. Only follow the in-agent procedure below if the user explicitly set
+= quota exhausted, no fallback allowed) so the review is recorded as incomplete. Under a
+schema that has `runner_error`, report it there — `{ exit, error, reason }` from the
+runner's stderr JSON — with `findings: []` and no `reviewed_by`; never as a finding: a
+"review incomplete" finding reads as a reviewed lens and can be verified away. Only follow the in-agent procedure below if the user explicitly set
 `CROSS_REVIEW=off`.
 
 ## Scope

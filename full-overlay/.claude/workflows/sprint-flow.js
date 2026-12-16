@@ -205,8 +205,15 @@ const REVIEW_SCHEMA = {
       type: 'object',
       additionalProperties: false,
       required: ['provider', 'model', 'via'],
-      description: 'who actually ran the review — added by cross-review.mjs, returned verbatim; `reason` (budget | quota-step-down | quota-fallback | quota-preempt) is present only when it was not the planned cross-provider model',
+      description: 'who actually ran the review — added by cross-review.mjs, returned verbatim; `reason` (budget | quota-step-down | quota-fallback | quota-preempt) is present only when it was not the planned cross-provider model. The runner writes it only when it exits 0: without it the lens counts as not reviewed',
       properties: { provider: { type: 'string' }, model: { type: 'string' }, via: { type: 'string' }, reason: { type: 'string' } },
+    },
+    runner_error: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['exit', 'error'],
+      description: 'ONLY when cross-review.mjs exited non-zero: its exit code, and the `error` (and `reason`, if any) from the JSON it wrote to stderr. The review did not run — findings is then [] and reviewed_by absent',
+      properties: { exit: { type: 'integer' }, error: { type: 'string' }, reason: { type: 'string' } },
     },
     findings: {
       type: 'array',
@@ -597,7 +604,7 @@ const reviewPrompt = (lens) => {
 Execute the mandatory review immediately via Bash — the script decides which provider runs it (cross-provider Gemini by default; the host in a fresh context when its budget or a quota limit says so) — and return its JSON verbatim as your structured output, \`reviewed_by\` included:
 \`node "${repoRoot}/scripts/sprint/cross-review.mjs" --role reviewer --host claude --tier ${tier()} --risk ${highRisk ? 'high' : 'low'} --lens ${lens.key} --model-class ${lr.model || 'opus'} --effort ${lr.effort || 'high'} --worktree "${wt}" --diff-spec '${diffSpec}' --sprint-file "${wt}/docs/sprints/in-progress/${id}-*.md" --repo-root "${repoRoot}" --json\`
 
-Do NOT substitute a self-review if the command fails.
+If the command exits non-zero, the review did not run. Do NOT substitute a self-review, and do NOT report the failure as a finding: return \`findings: []\`, the runner's error as \`summary\`, and \`runner_error\` — \`{ exit: <its exit code>, error, reason }\` from the JSON it wrote to stderr — with no \`reviewed_by\`. The run records the lens as not reviewed.
 
 Not findings: in the sprint file's Completion Log, the \`### Review\` line (\`— pending: independent review before land\` — your record replaces it at land) and the \`Deployed\` row (settles at the push). Every other Close-checklist row must carry a real outcome; a \`pending\` one there IS a finding.
 
@@ -608,11 +615,24 @@ const key = (f) => `${f.location}::${f.description}`.toLowerCase().replace(/\s+/
 
 async function reviewAndVerify(round) {
   const reviews = await parallel(LENSES.map((lens) => () => agent(reviewPrompt(lens), { agentType: 'reviewer', schema: REVIEW_SCHEMA, label: `review:${id}:${lens.key}${round > 1 ? ` r${round}` : ''}`, phase: 'Review', ...pick(lensRole(lens)) })))
-  const ran = LENSES.map((lens, i) => ({ lens: lens.key, ok: Boolean(reviews[i]), summary: reviews[i] ? reviews[i].summary : 'reviewer did not return', ...(reviews[i] && reviews[i].reviewed_by ? { reviewed_by: reviews[i].reviewed_by } : {}) }))
+  // A lens counts as reviewed only on the runner's own attestation: cross-review.mjs writes
+  // `reviewed_by` when it exits 0 and never otherwise. A reviewer that returned nothing,
+  // reported a runner failure, or returned no attestation is a lens that did not run — and
+  // whatever it put in `findings` is not a review finding, so it never reaches the verifiers
+  // (before 1.29.2 a quota exit 5 came back as a "review incomplete" pseudo-finding, was
+  // refuted as "not a code defect", and the run said READY_TO_LAND).
+  const ran = LENSES.map((lens, i) => {
+    const r = reviews[i]
+    const ok = Boolean(r && r.reviewed_by && !r.runner_error)
+    const e = r && r.runner_error
+    const summary = !r ? 'reviewer did not return' : e ? `runner failed (exit ${e.exit}${e.reason ? `, ${e.reason}` : ''}): ${e.error}` : ok ? r.summary : `no reviewed_by — not a runner result: ${r.summary}`
+    return { lens: lens.key, ok, summary, ...(ok ? { reviewed_by: r.reviewed_by } : {}), ...(e ? { runner_error: e } : {}) }
+  })
   const seen = new Set()
   const raised = []
   reviews.forEach((r, i) => {
-    for (const f of (r && r.findings) || []) {
+    if (!ran[i].ok) return
+    for (const f of r.findings || []) {
       if (seen.has(key(f))) continue // two lenses raising the same line is one finding
       seen.add(key(f))
       raised.push({ ...f, lens: LENSES[i].key })
@@ -651,7 +671,7 @@ let { ran, findings } = await reviewAndVerify(1)
 const all = findings.map((f, i) => ({ ...f, id: `F${i + 1}`, disposition: f.verdict === 'refuted' ? 'refuted' : mustFix(f) ? 'open' : 'noted' }))
 let rounds = 0
 
-// A reviewer that never returned is a review that did not happen — never a clean pass.
+// A lens the runner did not review (see `ok` above) is a review that did not happen — never a clean pass.
 const unreviewed = ran.filter((r) => !r.ok).map((r) => r.lens)
 
 while (all.some((f) => f.disposition === 'open') && rounds < MAX_FIX_ROUNDS) {
@@ -726,7 +746,9 @@ const line = (f) => {
 const stillOpen = all.filter((f) => f.disposition === 'open')
 const review_record = all.length
   ? all.map(line)
-  : [`— no material issues found (${ran.map((r) => r.lens).join(', ')}; independent review, ${highRisk ? 'high-risk deep pass' : 'standard pass'})`]
+  : unreviewed.length === ran.length
+    ? ['— no independent review ran']
+    : [`— no material issues found (${ran.filter((r) => r.ok).map((r) => r.lens).join(', ')}; independent review, ${highRisk ? 'high-risk deep pass' : 'standard pass'})`]
 // Who actually reviewed — a degraded review (budget / quota step-down / quota fallback) is never silent.
 const reviewers = ran.filter((r) => r.reviewed_by)
 if (reviewers.length) review_record.push(`- Reviewed by: ${reviewers.map((r) => `${r.lens} — ${r.reviewed_by.model} (${r.reviewed_by.provider} via ${r.reviewed_by.via}${r.reviewed_by.reason ? `; ${r.reviewed_by.reason}` : ''})`).join('; ')}`)
@@ -756,7 +778,7 @@ if (stillOpen.length || unreviewed.length) {
     review_record,
     question: {
       question: unreviewed.length && !stillOpen.length ? `${id}: the independent review did not complete (${unreviewed.join(', ')}) — land unreviewed, or re-run the review?` : `${id}: ${stillOpen.length} review finding(s) still stand after ${rounds} fix round(s) — fix further, accept, or spin a follow-up?`,
-      context: stillOpen.map((f) => `${f.id} ${f.severity} ${f.location}: ${f.description}`).join(' | '),
+      context: [...stillOpen.map((f) => `${f.id} ${f.severity} ${f.location}: ${f.description}`), ...ran.filter((r) => !r.ok).map((r) => `${r.lens} not reviewed: ${r.summary}`)].join(' | '),
       options: [],
       default: '',
       from: 'review',
