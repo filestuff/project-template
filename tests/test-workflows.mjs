@@ -313,7 +313,9 @@ for (const rel of scripts) {
     const ROUTING = { ...SHIPPED, decider: { ...SHIPPED.decider, enabled: false } };
     const A = (extra = {}, sprint = {}) => ({ waveId: "W-1", repoRoot: "/r", ledgerDir: "/r/l/", routing: ROUTING, sprint: { id: "S-001", worktree: "/r/wt/S-001-x", risk: "low", tier: "standard", ...sprint }, ...extra });
     const st = (status, extra = {}) => ({ status, sprint: "S-001", worktree: "/r/wt/S-001-x", commits: ["abc S-001: thing"], gate: "gate ok", close_check: "SUMMARY ok", concerns: "", ...extra });
-    const clean = { findings: [], summary: "no material issues found" };
+    // cross-review.mjs writes reviewed_by on exit 0 and only then: a canned review that ran carries it
+    const BY = { provider: "gemini", model: "gemini-4-neon-high", via: "agy" };
+    const clean = { findings: [], summary: "no material issues found", reviewed_by: BY };
     const F = (sev, loc = "src/a.ts:3", desc = "null path") => ({ severity: sev, confidence: 8, location: loc, quote: "x = y.z", description: desc, fix: "guard it" });
     const labels = (r) => r.calls.map((x) => x.label);
     const kind = (o) => o.label.split(":")[0];
@@ -380,7 +382,7 @@ for (const rel of scripts) {
     eq(labels(r), ["exec:S-001", "review:S-001:review"], "sprint-flow: low-risk happy path is one executor and one reviewer");
     eq([r.result?.status, r.result?.tier, r.result?.tier_assigned, r.result?.review.counts.raised], ["READY_TO_LAND", "standard", "standard", 0], "sprint-flow: clean review → READY_TO_LAND");
     eq(r.result?.outcome, "assigned=standard final=standard runs=1 escalations=0 arbiter=0 fix_rounds=0 findings=0/0", "sprint-flow: the outcome line for a clean run");
-    check(r.result?.review_record.length === 1 && /no material issues found/.test(r.result.review_record[0]) && /independent review/.test(r.result.review_record[0]), `sprint-flow: a clean review still yields a record line: ${r.result?.review_record}`);
+    check(r.result?.review_record.length === 2 && r.result.review_record[1] === "- Reviewed by: review — gemini-4-neon-high (gemini via agy)" && /no material issues found/.test(r.result.review_record[0]) && /independent review/.test(r.result.review_record[0]), `sprint-flow: a clean review still yields a record line: ${r.result?.review_record}`);
     eq([r.calls[0].model, r.calls[0].effort, r.calls[1].agentType, r.calls[1].model], ["sonnet", "high", "reviewer", "opus"], "sprint-flow: executor.standard and reviewer run on their routed models");
     check(r.calls[1].prompt.includes('git -C "/r/wt/S-001-x" diff main...HEAD') && !/Execute the sprint/.test(r.calls[1].prompt), "sprint-flow: the reviewer is handed the diff, not the author's reasoning");
     check(r.calls.every((x) => x.hasSchema), "sprint-flow: every agent call is schema-validated");
@@ -579,7 +581,7 @@ for (const rel of scripts) {
     check(r.result?.review.lenses.find((l) => l.lens === "security")?.reviewed_by?.reason === "budget", "sprint-flow: the returned review summary carries reviewed_by");
 
     // 14. a confirmed finding is fixed, re-checked, and recorded with its commit
-    r = await runSF(c, A(), play({ exec: st("DONE"), review: { findings: [F("Critical"), F("Minor", "src/a.ts:9", "naming")], summary: "one bug" }, verify: { verdict: "confirmed", evidence: "src/a.ts:3", note: "real" }, fix: st("DONE", { commits: ["abc S-001: thing", "def S-001: address review — null path"], fixes: [{ id: "F1", disposition: "fixed", detail: "def" }] }), recheck: { resolved: true, evidence: "src/a.ts:3 guarded" } }));
+    r = await runSF(c, A(), play({ exec: st("DONE"), review: { findings: [F("Critical"), F("Minor", "src/a.ts:9", "naming")], summary: "one bug", reviewed_by: BY }, verify: { verdict: "confirmed", evidence: "src/a.ts:3", note: "real" }, fix: st("DONE", { commits: ["abc S-001: thing", "def S-001: address review — null path"], fixes: [{ id: "F1", disposition: "fixed", detail: "def" }] }), recheck: { resolved: true, evidence: "src/a.ts:3 guarded" } }));
     eq(labels(r), ["exec:S-001", "review:S-001:review", "verify:S-001#1", "fix:S-001 r1", "recheck:S-001:F1"], "sprint-flow: review → verify (not the Minor) → fix → re-check");
     eq([r.result?.status, r.result?.review.rounds, r.result?.review.counts], ["READY_TO_LAND", 1, { raised: 2, confirmed: 1, fixed: 1, refuted: 0, overturned: 0, noted: 1, open: 0 }], "sprint-flow: fixed finding → READY_TO_LAND");
     eq(r.result?.outcome, "assigned=standard final=standard runs=1 escalations=0 arbiter=0 fix_rounds=1 findings=1/2", "sprint-flow: the outcome counts fix rounds and confirmed findings");
@@ -588,19 +590,19 @@ for (const rel of scripts) {
     eq(r.result?.commits, ["abc S-001: thing", "def S-001: address review — null path"], "sprint-flow: commits include the fix");
 
     // 15. a refuted finding costs no fix round
-    r = await runSF(c, A(), play({ exec: st("DONE"), review: { findings: [F("Important")], summary: "s" }, verify: { verdict: "refuted", evidence: "src/a.ts:1 handles it", note: "handled upstream" } }));
+    r = await runSF(c, A(), play({ exec: st("DONE"), review: { findings: [F("Important")], summary: "s", reviewed_by: BY }, verify: { verdict: "refuted", evidence: "src/a.ts:1 handles it", note: "handled upstream" } }));
     eq([r.result?.status, labels(r).some((l) => l.startsWith("fix")), /refuted on verification: handled upstream/.test(r.result?.review_record[0])], ["READY_TO_LAND", false, true], "sprint-flow: refuted finding → no fix round, recorded as refuted");
     // … and a downgrade to Minor likewise
-    r = await runSF(c, A(), play({ exec: st("DONE"), review: { findings: [F("Critical")], summary: "s" }, verify: { verdict: "downgrade-minor", evidence: "e", note: "n" } }));
+    r = await runSF(c, A(), play({ exec: st("DONE"), review: { findings: [F("Critical")], summary: "s", reviewed_by: BY }, verify: { verdict: "downgrade-minor", evidence: "e", note: "n" } }));
     eq([r.result?.status, r.result?.review.findings[0].severity, r.result?.review.findings[0].disposition], ["READY_TO_LAND", "Minor", "noted"], "sprint-flow: a finding downgraded to Minor is noted, not fixed");
 
     // 16. a finding that survives two fix rounds parks the sprint — never landed over
-    r = await runSF(c, A(), play({ exec: st("DONE"), review: { findings: [F("Critical")], summary: "s" }, verify: { verdict: "confirmed", evidence: "e", note: "n" }, fix: st("DONE", { fixes: [{ id: "F1", disposition: "fixed", detail: "def" }] }), recheck: { resolved: false, evidence: "src/a.ts:3 still unguarded" } }));
+    r = await runSF(c, A(), play({ exec: st("DONE"), review: { findings: [F("Critical")], summary: "s", reviewed_by: BY }, verify: { verdict: "confirmed", evidence: "e", note: "n" }, fix: st("DONE", { fixes: [{ id: "F1", disposition: "fixed", detail: "def" }] }), recheck: { resolved: false, evidence: "src/a.ts:3 still unguarded" } }));
     eq([r.result?.status, r.result?.review.rounds, r.result?.review.counts.open, r.result?.question.class], ["PARKED", 2, 1, "reserved"], "sprint-flow: an unresolved Critical after two rounds is the user's decision");
     check(/OPEN: src\/a\.ts:3 still unguarded/.test(r.result?.review_record[0]), "sprint-flow: the open finding is recorded as OPEN with the re-check evidence");
 
     // 17. a disputed finding is the arbiter's call, on evidence
-    const dispute = { exec: st("DONE"), review: { findings: [F("Critical")], summary: "s" }, verify: { verdict: "confirmed", evidence: "e", note: "n" }, fix: st("DONE", { fixes: [{ id: "F1", disposition: "disputed", detail: "src/a.ts:1 guards it" }] }) };
+    const dispute = { exec: st("DONE"), review: { findings: [F("Critical")], summary: "s", reviewed_by: BY }, verify: { verdict: "confirmed", evidence: "e", note: "n" }, fix: st("DONE", { fixes: [{ id: "F1", disposition: "disputed", detail: "src/a.ts:1 guards it" }] }) };
     r = await runSF(c, A(), play({ ...dispute, arbiter: { ...taste, class: "mechanical", decision: "OVERTURNED — the guard at src/a.ts:1 covers it", principle: "src/a.ts:1" } }));
     eq([r.result?.status, r.result?.review.counts.overturned, /overturned by arbiter/.test(r.result?.review_record[0])], ["READY_TO_LAND", 1, true], "sprint-flow: a finding the arbiter overturns is closed");
     r = await runSF(c, A(), play({ ...dispute, arbiter: { ...taste, class: "mechanical", decision: "STANDS — the guard is on another path", principle: "src/a.ts:3" } }));
@@ -610,8 +612,40 @@ for (const rel of scripts) {
     r = await runSF(c, A(), play({ exec: st("DONE"), review: null }));
     eq([r.result?.status, /did not complete/.test(r.result?.question.question), /REVIEW INCOMPLETE/.test(r.result?.review_record.join("\n"))], ["PARKED", true, true], "sprint-flow: a dead reviewer parks the sprint — never READY_TO_LAND");
 
+    // 18b. a lens the runner did not run is not reviewed, whatever the reviewer returned. The
+    // pre-1.29.2 failure: cross-review.mjs exits 5 (quota, no fallback on critical / risk: high),
+    // each reviewer returns a "REVIEW INCOMPLETE" pseudo-finding and no reviewed_by, a verifier
+    // refutes it as "not a code defect", and the run lands unreviewed.
+    {
+      const QUOTA = "review failed on quota (claude -> gemini); no host fallback: tier critical, risk high";
+      const PSEUDO = { findings: [F("Critical", "scripts/sprint/cross-review.mjs:1", "independent review did not run: quota exhausted")], summary: `REVIEW INCOMPLETE — ${QUOTA}` };
+      const FAILED = { findings: [], summary: QUOTA, runner_error: { exit: 5, error: QUOTA, reason: "quota" } };
+      const HI = A({}, { risk: "high", tier: "critical" });
+      const verifies = (x) => x.calls.filter((k) => k.agentType === "finding-verifier").length;
+      const parkedOn = (x, lenses) =>
+        x.result?.status === "PARKED" &&
+        x.result.question.question === `S-001: the independent review did not complete (${lenses}) — land unreviewed, or re-run the review?` &&
+        x.result.question.class === "reserved" &&
+        x.result.review_record.includes(`- REVIEW INCOMPLETE — lens(es) that did not run: ${lenses}`);
+      r = await runSF(c, HI, play({ exec: st("DONE"), review: PSEUDO, verify: { verdict: "refuted", evidence: "-", note: "not a code defect" } }));
+      check(parkedOn(r, "correctness, security, tests"), `sprint-flow: a review without reviewed_by is a lens that did not run — PARKED, never READY_TO_LAND: ${r.result?.status}`);
+      eq([verifies(r), r.result?.review.counts.raised, r.result?.review_record[0]], [0, 0, "— no independent review ran"], "sprint-flow: an unreviewed lens's findings never reach a verifier, and the record does not call it clean");
+      r = await runSF(c, HI, play({ exec: st("DONE"), review: FAILED }));
+      check(parkedOn(r, "correctness, security, tests"), "sprint-flow: a reported runner failure parks the run");
+      check(/correctness not reviewed: runner failed \(exit 5, quota\)/.test(r.result?.question?.context), `sprint-flow: the question names each lens's runner failure: ${r.result?.question?.context}`);
+      r = await runSF(c, HI, play({ exec: st("DONE"), review: (o) => (o.label.endsWith(":correctness") ? clean : o.label.endsWith(":security") ? FAILED : PSEUDO) }));
+      check(parkedOn(r, "security, tests") && verifies(r) === 0, "sprint-flow: one reviewed lens does not carry the ones that failed");
+      check(r.result?.review_record[0] === "— no material issues found (correctness; independent review, high-risk deep pass)", `sprint-flow: the clean line names only the lenses that ran: ${r.result?.review_record[0]}`);
+      r = await runSF(c, HI, play({ exec: st("DONE"), review: (o) => (o.label.endsWith(":correctness") ? { ...PSEUDO, ...FAILED, reviewed_by: BY } : clean) }));
+      check(parkedOn(r, "correctness") && verifies(r) === 0, "sprint-flow: a runner_error outweighs a reviewed_by on the same return");
+      r = await runSF(c, A(), play({ exec: st("DONE"), review: FAILED }));
+      check(parkedOn(r, "review"), "sprint-flow: the single-pass review parks on a runner failure too");
+      check(/runner_error: \{\s*type: 'object'/.test(c.src) && /required: \['exit', 'error'\]/.test(c.src) && /required: \['findings', 'summary'\]/.test(c.src), "sprint-flow: REVIEW_SCHEMA accepts an optional runner_error {exit, error, reason?}");
+      check(/do NOT report the failure as a finding/.test(r.calls[1].prompt) && /`runner_error`/.test(r.calls[1].prompt), "sprint-flow: the reviewer is told to report a runner failure as runner_error, never as a finding");
+    }
+
     // 19. two lenses raising the same line is one finding
-    r = await runSF(c, A({}, { risk: "high" }), play({ exec: st("DONE"), review: { findings: [F("Important")], summary: "s" }, verify: { verdict: "refuted", evidence: "e", note: "n" } }));
+    r = await runSF(c, A({}, { risk: "high" }), play({ exec: st("DONE"), review: { findings: [F("Important")], summary: "s", reviewed_by: BY }, verify: { verdict: "refuted", evidence: "e", note: "n" } }));
     eq(r.result?.review.counts.raised, 1, "sprint-flow: duplicate findings across lenses are de-duplicated");
 
     // 20. resume and train mode
@@ -631,20 +665,20 @@ for (const rel of scripts) {
       check(/required: \['severity', 'confidence', 'location', 'quote', 'description', 'fix'\]/.test(c.src), "sprint-flow: repro is not required (old findings stay valid)");
       check(/method: \{ enum: \['ran', 'read'\]/.test(c.src) && /required: \['verdict', 'evidence', 'note'\]/.test(c.src), "sprint-flow: VERDICT_SCHEMA gains optional method (ran | read); required fields unchanged");
       // the verifier is handed the repro, and told to run it
-      r = await runSF(c, A(), play({ exec: st("DONE"), review: { findings: [FR], summary: "s" }, verify: { verdict: "confirmed", evidence: "src/a.ts:3", note: "reproduced", method: "ran", command: REPRO.command, output: "TypeError: Cannot read properties of null" }, fix: st("DONE", { fixes: [{ id: "F1", disposition: "fixed", detail: "def" }] }), recheck: { resolved: true, evidence: "src/a.ts:3 guarded" } }));
+      r = await runSF(c, A(), play({ exec: st("DONE"), review: { findings: [FR], summary: "s", reviewed_by: BY }, verify: { verdict: "confirmed", evidence: "src/a.ts:3", note: "reproduced", method: "ran", command: REPRO.command, output: "TypeError: Cannot read properties of null" }, fix: st("DONE", { fixes: [{ id: "F1", disposition: "fixed", detail: "def" }] }), recheck: { resolved: true, evidence: "src/a.ts:3 guarded" } }));
       const vcall = r.calls.find((x) => x.label.startsWith("verify:"));
       check(vcall.prompt.includes(REPRO.command) && /Reviewer's repro/.test(vcall.prompt) && /refutes the finding/.test(vcall.prompt) && /`method` \(ran \| read\)/.test(vcall.prompt), "sprint-flow: the verifier prompt carries the reviewer's repro and asks for method");
       check(r.calls.find((x) => x.label.startsWith("recheck:")).prompt.includes(REPRO.command), "sprint-flow: the re-check after a fix re-runs the same repro");
       check(/\[method: ran `node -e [^\]]*→ TypeError: Cannot read properties of null\]/.test(r.result?.review_record[0]) && /— fixed def$/.test(r.result.review_record[0]), `sprint-flow: a run-verified finding's record line shows method, command and output: ${r.result?.review_record[0]}`);
       eq([r.result?.review.verified, r.result?.review.findings[0].method], [{ ran: 1, read: 0 }, "ran"], "sprint-flow: the review summary counts findings proven by execution");
       // a repro that does not show the failure → refuted on verification, with the method recorded
-      r = await runSF(c, A(), play({ exec: st("DONE"), review: { findings: [FR], summary: "s" }, verify: { verdict: "refuted", evidence: "ran", note: "the repro printed ok", method: "ran", command: REPRO.command, output: "ok" } }));
+      r = await runSF(c, A(), play({ exec: st("DONE"), review: { findings: [FR], summary: "s", reviewed_by: BY }, verify: { verdict: "refuted", evidence: "ran", note: "the repro printed ok", method: "ran", command: REPRO.command, output: "ok" } }));
       eq([r.result?.status, labels(r).some((l) => l.startsWith("fix")), /refuted on verification: the repro printed ok/.test(r.result?.review_record[0]), /\[method: ran /.test(r.result?.review_record[0])], ["READY_TO_LAND", false, true, true], "sprint-flow: a refuted repro costs no fix round and is recorded as run");
       // read-only verification is labelled too
-      r = await runSF(c, A(), play({ exec: st("DONE"), review: { findings: [F("Important")], summary: "s" }, verify: { verdict: "refuted", evidence: "src/a.ts:1", note: "handled", method: "read" } }));
+      r = await runSF(c, A(), play({ exec: st("DONE"), review: { findings: [F("Important")], summary: "s", reviewed_by: BY }, verify: { verdict: "refuted", evidence: "src/a.ts:1", note: "handled", method: "read" } }));
       check(/\[method: read\] — refuted on verification/.test(r.result?.review_record[0]) && r.result.review.verified.read === 1, `sprint-flow: a read-verified finding says method: read: ${r.result?.review_record[0]}`);
       // an older verifier return with no method → record line and counts exactly as before
-      r = await runSF(c, A(), play({ exec: st("DONE"), review: { findings: [F("Important")], summary: "s" }, verify: { verdict: "refuted", evidence: "e", note: "n" } }));
+      r = await runSF(c, A(), play({ exec: st("DONE"), review: { findings: [F("Important")], summary: "s", reviewed_by: BY }, verify: { verdict: "refuted", evidence: "e", note: "n" } }));
       check(r.result?.review_record[0] === "- Important (review) src/a.ts:3 — null path — refuted on verification: n" && !("method" in r.result.review.findings[0]) && r.result.review.verified.ran === 0, `sprint-flow: no method → no tag: ${r.result?.review_record[0]}`);
       // lens focus: sharper lenses, kept short
       const hi = await runSF(c, A({}, { risk: "high" }), play({ exec: st("DONE"), review: clean }));

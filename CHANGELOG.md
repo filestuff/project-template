@@ -4,6 +4,28 @@ All notable changes to the project-template payload. Downstream repos read these
 entries during `/template-upgrade` — write every bullet for the person running a
 repo that installed this template, not for template maintainers.
 
+## [1.29.2] - 2026-12-16
+
+**A review lens that did not run can no longer land a sprint.** Full tier (`sprint-flow`).
+
+- When `cross-review.mjs` failed — for example exit 5, quota exhausted on a `critical` or
+  `risk: high` sprint where no host fallback is allowed — the `reviewer` agent still had to
+  return a structured review, and it could report the failure as a "review incomplete"
+  finding. `sprint-flow` counted any return as a reviewed lens, sent that finding to a
+  `finding-verifier`, which refuted it as not a code defect, and the run came back
+  `READY_TO_LAND` with no review behind it.
+- A lens now counts as reviewed only when the reviewer returns the runner's `reviewed_by`
+  (which `cross-review.mjs` writes on exit 0 and never otherwise) and no `runner_error`.
+  The review schema gains an optional `runner_error` (`exit`, `error`, `reason`) and the
+  reviewer prompt and `.claude/agents/reviewer.md` say to report a runner failure there,
+  with no findings. An unreviewed lens's findings never reach the verifiers, and the run
+  parks on the existing "the independent review did not complete" question, which now
+  names each lens's failure.
+- The review record no longer says "no material issues found" for lenses that did not run:
+  it names only the lenses that ran, or says "no independent review ran".
+- Nothing to do on upgrade. `sprint-flow.js` and `reviewer.md` are `managed`: if you edited
+  either, the upgrade merges these hunks with yours.
+
 ## [1.29.1] - 2026-12-15
 
 **Orca add-on fixes found on the first real install.**
