@@ -141,7 +141,9 @@ instead — Phase 2 step 4 then confirms the boundaries as it always did.
      exists is a scope reduction, not a sprint.
    - Flag deferrable work: anything not needed for the plan's goal goes to
      `docs/TODOS.md` with a backlink — not into a sprint. Also check `docs/TODOS.md`
-     for deferred items this plan should absorb.
+     for deferred items this plan should absorb; when `scripts/orca/linear-sync.mjs`
+     exists, run `node scripts/orca/linear-sync.mjs pull-todos` first — it appends TODOs
+     captured in Linear to `docs/TODOS.md` — and commit that file with this step's changes.
    - **Complexity smell**: any single sprint shaping up to touch >8 files, or the plan
      introducing >2 new services/stores/frameworks overall, triggers one mandatory
      reduce-or-proceed AskUserQuestion before cutting continues.

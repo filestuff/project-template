@@ -395,3 +395,32 @@ The subsection titles are exact and linted, so never rename them.
     there.
 - **Close checklist:** every row is `- [x] <label> — <annotation>`. A bare
   "done"/"yes"/"ok" fails the lint, and `n/a` and `descoped` need `: reason`.
+
+## Start and close briefs
+
+The user runs several sessions across several repos and uses these two briefs to re-orient
+when they come back to one. A session shows the first when it starts a sprint, before the
+long work begins, and the second as the last thing the user sees, whether the sprint landed
+or the session stopped first. Write for someone who has been away from this repo, in plain
+words, from what the sprint file already holds (Context → Why, the acceptance criteria, the
+Completion Log). A brief is a handful of lines, not a copy of the file.
+
+Start brief:
+
+- **Building:** what will exist or behave differently when this is done, in one or two
+  sentences. Not the title restated.
+- **Why:** the reason it matters now.
+- **Done looks like:** what the user will be able to see or check.
+- **May need you for:** decisions already known to be the user's (reserved questions,
+  anything the file flags), or "nothing expected".
+
+Close brief:
+
+- **Built:** what now exists, in outcome terms. A session that stopped says where it stopped.
+- **Checked by:** how it was verified (tests run, evidence reproduced, review result), and
+  plainly what was not.
+- **Deferred:** what was left out, with its `docs/TODOS.md` row numbers, or "nothing".
+- **Needs you:** open questions, pushes waiting, anything to look at, or "nothing".
+
+An orchestrator running several sprints shows one wave brief instead (`ORCHESTRATION.md`),
+and executor subagents show none.

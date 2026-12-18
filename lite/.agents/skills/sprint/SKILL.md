@@ -31,7 +31,7 @@ Before handling any command, run `bash scripts/template/update-check.sh 2>/dev/n
 4. Unpushed check (`git rev-list --count @{u}..HEAD 2>/dev/null || true`).
 
 ### `/sprint start [S-NNN]`
-Execute **Phase 1: Pre-Sprint** from `docs/sprints/PROTOCOL.md`: frontmatter parse (warn via `ask_question` if `plan_date` is null or proposal gained newer `D-n` via `decisions.mjs`) → dependency check → one-sprint-at-a-time check → `git mv backlog/ → in-progress/`, flip frontmatter, update INDEX.md, commit `sprint: start S-NNN — [name]` → DOC_HEALTH-gated + tag-scoped doc validation → 2–4 architectural tradeoff questions via `ask_question` (answers recorded in Pre-Sprint Decisions; write back proposal changes). Then execute deliverables per **Phase 2: Execution** (verify brief first; test-first RED → GREEN → refactor; run `scripts/sprint/gate.sh --scoped --sprint S-NNN` before every commit — the full gate when the project set no scoped command, and run the bare `gate.sh` once before closing; atomic `S-NNN:` commits). After the start commit run `node scripts/sprint/timings.mjs stamp S-NNN start`.
+Execute **Phase 1: Pre-Sprint** from `docs/sprints/PROTOCOL.md`: frontmatter parse (warn via `ask_question` if `plan_date` is null or proposal gained newer `D-n` via `decisions.mjs`) → dependency check → one-sprint-at-a-time check → `git mv backlog/ → in-progress/`, flip frontmatter, update INDEX.md, commit `sprint: start S-NNN — [name]` → DOC_HEALTH-gated + tag-scoped doc validation → 2–4 architectural tradeoff questions via `ask_question` (answers recorded in Pre-Sprint Decisions; write back proposal changes). Then execute deliverables per **Phase 2: Execution** (verify brief first; test-first RED → GREEN → refactor; run `scripts/sprint/gate.sh --scoped --sprint S-NNN` before every commit — the full gate when the project set no scoped command, and run the bare `gate.sh` once before closing; atomic `S-NNN:` commits). After the start commit run `node scripts/sprint/timings.mjs stamp S-NNN start`. Before the long work begins, show the **start brief** (`docs/sprints/sprint-file-guide.md` §Start and close briefs).
 
 ### `/sprint done [S-NNN]`
 Execute **Phase 3: Post-Sprint** from `docs/sprints/PROTOCOL.md`:
@@ -47,12 +47,12 @@ Execute **Phase 3: Post-Sprint** from `docs/sprints/PROTOCOL.md`:
    ```
    (or dispatch `.agents/agents/reviewer.md` via `invoke_subagent`, which runs the same command). Fix Critical/Important findings and re-run `scripts/sprint/gate.sh`. Low-risk diffs skip Step 3.5 (`— not run: low risk (Step 3.5)`).
 5. Step 3.6 proposal stage/write-back check + Step 3.7 learnings.
-6. Paste commits under `### Commits`, run `node scripts/sprint/close-check.mjs <file>` until exit 0, run `node scripts/sprint/timings.mjs fold S-NNN` (phase timings into the file; never fails), `git mv` to `$(node scripts/sprint/paths.mjs done-home S-NNN)/`, flip frontmatter, run `node scripts/sprint/ledger.mjs`, commit `sprint: complete S-NNN — [name]`, then ask the **deploy gate** via `ask_question` before `git push` + CI verification.
+6. Paste commits under `### Commits`, run `node scripts/sprint/close-check.mjs <file>` until exit 0, run `node scripts/sprint/timings.mjs fold S-NNN` (phase timings into the file; never fails), `git mv` to `$(node scripts/sprint/paths.mjs done-home S-NNN)/`, flip frontmatter, run `node scripts/sprint/ledger.mjs`, commit `sprint: complete S-NNN — [name]`, then ask the **deploy gate** via `ask_question` before `git push` + CI verification. Last, show the **close brief** (`docs/sprints/sprint-file-guide.md` §Start and close briefs).
 
 ### `/sprint create [title]`
 0. Check if this serves an active proposal — if so, stop and run `/plan amend NNN "<gap>"`.
 1. `node scripts/sprint/paths.mjs next-id`.
-2. Check `docs/TODOS.md` for absorbable items.
+2. Check `docs/TODOS.md` for absorbable items. When `scripts/orca/linear-sync.mjs` exists, run `node scripts/orca/linear-sync.mjs pull-todos` first (it appends TODOs captured in Linear to `docs/TODOS.md`) and commit that file with the rest of this step's changes.
 3. Copy `docs/sprints/SPRINT_TEMPLATE.md` → `docs/sprints/backlog/S-{NNN}-{kebab-title}.md`, strip `<!-- guide: … -->` comments, fill frontmatter, ask via `ask_question` for `depends_on`/`blocks`/`tags`/`story_points`, add Backlog row to INDEX.md, commit `sprint: create S-NNN — [title]`.
 
 ### `/sprint plan [S-NNN]`
