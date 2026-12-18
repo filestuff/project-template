@@ -203,6 +203,11 @@ Do NOT silently skip unmet dependencies.
    dependencies with `{{PACKAGE_MANAGER}}` — the install may run in the background while
    Step 5 proceeds. In **link mode** never install in the worktree.
 
+A solo session then shows the user the **start brief** (shape: `sprint-file-guide.md` §Start
+and close briefs) before the long work begins. They switch between sessions and repos, and
+this is what re-orients them. A wave or train shows one wave brief instead
+(`ORCHESTRATION.md`), and executor subagents show none.
+
 #### Worktree toolchain
 
 `scripts/sprint/worktree-links.json` picks one of two models:
@@ -689,6 +694,10 @@ to the recorded pre-land SHA and releases the lock.
    pass before removal (see "Worktree toolchain").
 4. `git worktree remove .claude/worktrees/S-NNN-kebab-name`
 5. `git branch -d S-NNN-kebab-name` (safe: the branch is merged).
+
+A solo session ends by showing the user the **close brief** (`sprint-file-guide.md` §Start
+and close briefs). It is also the last thing a session that stops without landing shows. A
+wave or train shows one wave close brief (`ORCHESTRATION.md`).
 
 ---
 

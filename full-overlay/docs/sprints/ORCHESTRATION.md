@@ -396,6 +396,12 @@ local `main` — leave it for its owner and continue, the ledger rides your P3).
 
 ### Step 4 — Launch one `sprint-flow` run per sprint
 
+Before launching, show the user the **wave brief**: one short table, a row per sprint (id,
+what it builds in a clause, anything it may need the user for), and a sentence on the wave as
+a whole. They switch between sessions and repos, and this is what re-orients them; it takes
+the place of a start brief per sprint (`sprint-file-guide.md` §Start and close briefs). While
+the runs are going there is nothing to add beyond what wave-progress.md already records.
+
 Launch **one `sprint-flow` workflow run per started sprint, all in a single message**.
 Each run is independent and notifies you separately when it ends — a sprint that finishes
 early is yours to land (Step 5) while its neighbours are still executing. Do not wait for
@@ -471,7 +477,7 @@ The `review` summary counts findings proven by execution (`verified.ran` against
 `verified.read`), and each `review_record` line carries `[method: ran \`cmd\` → output]` or
 `[method: read]`. At land, `close-check.mjs` prints an `EVIDENCE` line and one `UNPROVEN` line
 per criterion the executor could not prove (`--json`: `unproven`, `evidence_levels`,
-`failing_first`) — show those to the user with the landing summary; they are permitted, not
+`failing_first`) — carry those into the wave close brief (Step 6); they are permitted, not
 failures, but they are what the user is trusting on faith.
 
 A re-launched run reads the branch first — committed work persists there — and continues.
@@ -701,8 +707,14 @@ differently than planned goes through `plan-flow` again.
 
 ### Step 6 — Review, then close the wave
 
-The summary you show the user at the end lists the questions the decider answered
-(`decider.mjs summary`, see "The decider") next to the taste rulings of the arbiter.
+The summary you show the user at the end is the **wave close brief**, one for the whole wave
+in the four-part shape of `sprint-file-guide.md` §Start and close briefs: **Built** (what
+landed), **Checked by**, **Deferred** (what is parked and why, and the follow-ups), **Needs
+you** (what waits for the user). It lists the questions the decider answered
+(`decider.mjs summary`, see "The decider") next to the taste rulings of the arbiter, and the
+`UNPROVEN` criteria and permitted-but-flagged review items from Step 4's returns, and carries
+the rest of what this step says to show the user. Those go inside the brief, not in a second
+summary.
 
 The wave is over when no run is executing, nothing is `READY_TO_LAND` or parked, and
 `claims.mjs ready --wave W-<id>` admits nothing more (or the user stops it). After its
@@ -1050,7 +1062,8 @@ in train-progress.md.
    `sprint-planner` in **post-start mode against the worktree copy** (commits
    `S-i: revise plan — train delta` on the branch); auto-decide its new questions via the
    ladder where an option is recommended + reversible + small-blast-radius, else hard stop.
-3. **Launch** one `sprint-flow` run for S-i (wave Step 4's call) with `mode: "train"`,
+3. **Launch** one `sprint-flow` run for S-i (wave Step 4's call; before the first launch, show
+   the user one **wave brief** for the whole chain, as in Step 4) with `mode: "train"`,
    `autonomy: "unattended"`, the train worktree as `sprint.worktree`, and
    `sprint.diffBase` = the predecessor's **boundary SHA** — the run's reviewers then diff
    `<base>..HEAD` (S-i's commits only), not `main...HEAD`. One run at a time: the train is
@@ -1107,7 +1120,8 @@ members → final push per the T1 policy (auto → `push-main.sh --expect <train
 the deploy-gate question first — under "hold" this is the train's one code-bearing push) + CI
 verify → `worktree-link.sh teardown .claude/worktrees/train-W-<id>` →
 `git worktree remove .claude/worktrees/train-W-<id> && git branch -d train-W-<id>` →
-recompute `claims.mjs waves`, report the board, stop.
+recompute `claims.mjs waves`, report the board, and show the **wave close brief** as in wave
+Step 6 (the train's taste rulings and decider summary go inside it), then stop.
 
 ### Train failure handling (deltas from the wave table)
 
