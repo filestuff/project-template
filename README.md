@@ -193,6 +193,7 @@ only when that file exists). Separately, the optional `- Browser-visible:` brief
 | `PostToolUse` hook that syncs in the background after the sprint lifecycle scripts (Claude Code and Antigravity) | ✅ |
 | Free-tier guard: `linear-sync.mjs count` warns past a configurable issue count (default 200 of the plan's 250) | ✅ |
 | Usage-aware runs (`usage.mjs`: per-provider session/weekly headroom and an `ok`/`low`/`exhausted`/`unknown` verdict; a scheduled wave skips when Claude is exhausted; a review skips an exhausted cross provider for the host — `reviewed_by.reason: quota-preempt` — where a fallback is allowed) | ✅ |
+| Limits for unattended waves (`unattended.maxWaveSize` / `maxMinutes`, printed by `ready-check.mjs --limits` and followed by the session — instructions, not a hard stop) and a documented deny rule for code pushes | ✅ |
 | One-command setup (`register.mjs`: idempotent repo registration + sprint worktrees visible in Orca; seeded `orca.yaml` whose `scripts.setup` does the workflow's own worktree setup) | ✅ |
 | Browser-evidence recipe for Orca's built-in browser (the tool-neutral rule itself ships in every tier) | ✅ |
 | Best-effort by contract: no `orca`, Linear not connected, or a failed call → one line, exit 0 | ✅ |
