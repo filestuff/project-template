@@ -442,7 +442,7 @@ land)
   # Claims check — still before any mutation. `touches:` is advisory while a sprint runs
   # (a hook gives early feedback, a shell redirect can dodge it); here it binds: what the
   # branch actually changed is held against what its roster claimed. Excluded: the
-  # roster's own sprint files and evidence directories, and the generated docs.
+  # roster's own sprint files and evidence directories, docs/sprints/VERIFY.md, and the generated docs.
   OUTSIDE_NOTE=""
   CHANGED=$(git -C "$ROOT" diff --name-only "$MAIN" "$BRANCH")
   for ((i = 0; i < ${#SPRINTS[@]}; i++)); do
@@ -450,6 +450,7 @@ land)
   done
   for g in "${GENERATED[@]}"; do CHANGED=$(printf '%s\n' "$CHANGED" | grep -vxF "$g" || true); done
   CHANGED=$(printf '%s\n' "$CHANGED" | grep -vE '^docs/sprints/done/[0-9]+-[0-9]+/LEDGER\.md$' || true)
+  CHANGED=$(printf '%s\n' "$CHANGED" | grep -vxF 'docs/sprints/VERIFY.md' || true) # the run-and-check recipe: any sprint may correct it
   if [[ -n $CHANGED ]]; then
     set +e
     OUTSIDE=$(printf '%s\n' "$CHANGED" | node "$SELF_DIR/claims.mjs" covers --sprints "$CSV" 2>&1)

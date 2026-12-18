@@ -78,7 +78,8 @@ touches:
   instead of silently becoming an exact-path claim that overlaps nothing.
 - **What to claim:** files the sprint will *modify*, plus its likely doc-sync targets.
   Always exempt: the sprint's own file, its own `docs/sprints/evidence/S-NNN/` directory,
-  and the three generated docs.
+  `docs/sprints/VERIFY.md` (the project's run-and-check recipe, which any sprint that runs the
+  app may correct), and the three generated docs.
 - Claims are **enforced twice**. While a sprint runs, `scripts/hooks/guard.mjs` refuses an
   Edit/Write inside the sprint's worktree to a path outside its `touches:` — early
   feedback, with the way out in the message (a subagent returns NEEDS_CLAIM; the main
@@ -434,6 +435,11 @@ automated criterion, ask via AskUserQuestion:
 - C: "Spin out into a follow-up sprint": `/plan amend NNN "<gap>"` when this sprint
   cites a proposal (it anchors the new sprint to the proposal and records it);
   `/sprint create` only for standalone work
+
+To run the app for `[reproduced]` evidence, read `docs/sprints/VERIFY.md` first — the
+project's recipe for installing, starting, exercising and stopping it. If it is unfilled, or a
+step is wrong and you have just worked out the real one, fix it in the same sprint; do not
+report that something works without the steps you ran and what you saw.
 
 Artifacts that don't fit a line — screenshots, smoke transcripts, measurement or
 investigation reports, operator runbooks — go in

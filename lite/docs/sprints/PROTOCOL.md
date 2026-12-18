@@ -247,6 +247,11 @@ AskUserQuestion:
   cites a proposal (it anchors the new sprint to the proposal and records it);
   `/sprint create` only for standalone work
 
+To run the app for `[reproduced]` evidence, read `docs/sprints/VERIFY.md` first — the
+project's recipe for installing, starting, exercising and stopping it. If it is unfilled, or a
+step is wrong and you have just worked out the real one, fix it in the same sprint; do not
+report that something works without the steps you ran and what you saw.
+
 Artifacts that don't fit a line — screenshots, smoke transcripts, measurement or
 investigation reports, operator runbooks — go in
 `docs/sprints/evidence/S-NNN/<YYYY-MM-DD>-<kind>-<slug>.<ext>` (`kind` ∈ smoke, screenshot,

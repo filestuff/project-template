@@ -64,6 +64,7 @@
       "scripts/orca/config.json",
       "docs/sprints/INDEX.md",
       "docs/sprints/ROADMAP.md",
+      "docs/sprints/VERIFY.md",
       "docs/TODOS.md",
       "orca.yaml"
     ],

@@ -243,7 +243,10 @@ brief-auditor checks it is there when the deliverables plainly touch UI (pages, 
 styles, routes, client-side behaviour).
 
 For a marked sprint the executor backs the affected criteria with `[reproduced]` evidence: it
-started the app from the worktree, drove the page with the browser tool this project or the
+started the app from the worktree (`docs/sprints/VERIFY.md` is the project's recipe for that —
+how to install and start it, what to drive, how to tell it is healthy; read it first, and fix
+it in the same sprint when a step turns out wrong or the file is still the unfilled template),
+drove the page with the browser tool this project or the
 user's own instructions name (none named: the harness's default), and saved an artifact —
 a screenshot and/or the observed text or DOM state — under `docs/sprints/evidence/S-NNN/`,
 cited on the Evidence line:

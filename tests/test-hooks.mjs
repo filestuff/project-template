@@ -113,8 +113,8 @@ write(WT, "docs/sprints/in-progress/S-001-thing.md", sprint("S-001", { touches: 
 const edit = (rel, extra = SUB, tool = "Edit", base = WT) => hook(GUARD, root, { tool_name: tool, tool_input: tool === "NotebookEdit" ? { notebook_path: join(base, rel) } : { file_path: join(base, rel) }, ...extra });
 
 // ---- claim-guard: allowed paths
-for (const rel of ["src/a.ts", "src/feature/x/y.ts", "package.json", "pnpm-lock.yaml", "docs/arch.md", "docs/sprints/in-progress/S-001-thing.md", "docs/sprints/evidence/S-001/shot.png", "src/granted-on-main.ts"]) {
-  check(allowed(edit(rel)), `claim-guard should allow ${rel} (claimed, own sprint file, evidence, or granted on main)`);
+for (const rel of ["src/a.ts", "src/feature/x/y.ts", "package.json", "pnpm-lock.yaml", "docs/arch.md", "docs/sprints/in-progress/S-001-thing.md", "docs/sprints/evidence/S-001/shot.png", "docs/sprints/VERIFY.md", "src/granted-on-main.ts"]) {
+  check(allowed(edit(rel)), `claim-guard should allow ${rel} (claimed, own sprint file, evidence, the VERIFY.md recipe, or granted on main)`);
 }
 // ---- claim-guard: denied paths
 for (const rel of ["src/b.ts", "src/featurex/y.ts", "docs/sprints/INDEX.md", "docs/sprints/in-progress/S-002-other.md", "docs/sprints/evidence/S-002/x.png", "db/schema.sql"]) {

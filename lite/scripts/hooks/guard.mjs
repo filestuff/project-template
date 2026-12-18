@@ -14,7 +14,8 @@
 //                                  decision (docs/DECISION_POLICY.md, "weakening a check").
 //   claim-guard      (full tier)   Edit/Write/NotebookEdit/MultiEdit inside a sprint
 //                                  worktree: only paths the sprint's `touches:` claims
-//                                  (plus its own sprint file and evidence directory).
+//                                  (plus its own sprint file and evidence directory, and
+//                                  docs/sprints/VERIFY.md, the run-and-check recipe).
 //   lifecycle-guard  (full tier)   Bash, subagents only: the lifecycle scripts and any
 //                                  `git push` belong to the orchestrator.
 //   done-gate        (full tier)   StructuredOutput from a `sprint-executor` claiming DONE:
@@ -129,6 +130,8 @@ function claimGuard(input) {
   } else return; // a worktree this workflow does not manage — no opinion
   if (ids.length === 0) return;
 
+  // Always exempt: the project's run-and-check recipe, which any sprint that runs the app may correct.
+  if (rel === "docs/sprints/VERIFY.md") return;
   // Always the sprint's own: its file and its evidence directory.
   for (const id of ids) {
     if (new RegExp(`^docs/sprints/in-progress/${id}-[^/]+\\.md$`).test(rel)) return;
