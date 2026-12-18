@@ -96,3 +96,33 @@ A diff (or sprint) is **high-risk** when it touches any of:
 **High-risk ⇒ deep pass**: trace the callers of changed shared code, run the failure-modes
 check above. **Everything else ⇒ one standard pass** — do not add depth (or extra review
 agents) to low-risk diffs; the cost is real and the yield is noise.
+
+## Bounded re-review — later passes, classes, pre-existing code
+
+Review that never converges costs more than the defects it finds: a change can go through dozens
+of rounds when each one re-reads old code and re-raises what was settled. Five rules keep a
+sprint's review bounded; each says what it saves.
+
+- **A later pass reviews the fix, not the sprint.** The first pass reads the whole diff and
+  returns the commit it read (`reviewed_head`). After a fix round, a pass runs
+  `cross-review.mjs --since <reviewed_head>` and reads only `git diff <reviewed_head>..HEAD`:
+  re-reading reviewed code finds the same things again, or things the sprint did not touch. A fix
+  that touches something new is fully in scope, and so is anything the fix broke.
+- **A settled finding is not raised again.** A later pass gets the earlier findings and how each
+  was settled (`--prior-findings <file>`, a JSON array of `{ id, severity, location, description,
+  disposition: fixed | refuted | accepted | open, detail }`), delimited as data. A fixed finding was
+  closed by its fix, a refuted one by a verifier, an accepted one by the owner; raising them again
+  reopens what the sprint already closed. Raise one only when the fix itself broke the resolution,
+  and say so.
+- **One finding per class.** When the same defect shows up in several places, report one finding
+  that names the class: `location` is the first place and `also_at` lists the rest. One finding per
+  instance costs a fix round each and hides that they share a cause.
+- **Pre-existing code is information.** A finding about lines this diff did not add or change is
+  tagged `pre_existing: true` (a flag beside the severity, which still says how bad it is). It is
+  reported, never blocks landing, never uses a fix round and is not sent to a verifier, and the
+  close step offers it to `docs/TODOS.md` — fixing it here would widen the diff past what was
+  reviewed, and the change did not cause it. If the change makes the old defect reachable or worse
+  (a new caller, a widened input, a removed guard), it is a normal finding and says why.
+- **At most five Minor findings per review.** The reviewer keeps the five it judges most useful and
+  ends the summary with how many it dropped ("dropped 3 minor"): a long tail of nits buries the
+  finding that matters, and Minors are only ever noted.

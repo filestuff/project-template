@@ -21,6 +21,7 @@ const FM = join(DIR, "frontmatter.mjs");
 const tmp = mkdtempSync(join(tmpdir(), "tiers-"));
 let failed = 0;
 const check = (c, m) => { if (!c) { failed++; console.error(`FAIL ${m}`); } };
+const eq = (a, b, m) => check(JSON.stringify(a) === JSON.stringify(b), `${m}\n   got:      ${JSON.stringify(a)}\n   expected: ${JSON.stringify(b)}`);
 const run = (...a) => execFileSync("node", [SCRIPT, "--root", tmp, ...a], { encoding: "utf8" });
 let n = 0;
 // landed(tier, outcome | null, { dir, end }) → writes a done-file, outcome set via frontmatter.mjs
@@ -80,6 +81,39 @@ try {
   j = JSON.parse(run("--json", "--since", "2026-12-01"));
   check(j.tracked === 1 && j.tiers.critical?.sprints === 1 && !j.tiers.standard, "--since filters on end_date");
   check(spawnSync("node", [SCRIPT, "--root", tmp, "--since", "soon"], { encoding: "utf8" }).status === 1, "bad --since exits 1");
+
+  // v1.31.0: the review signal — raised vs confirmed per tier, with the small-sample caution
+  {
+    const root2 = mkdtempSync(join(tmpdir(), "tiers-review-"));
+    try {
+      let m = 0;
+      const land2 = (tier, findings) => {
+        const id = `S-${String(++m).padStart(3, "0")}`;
+        const f = join(root2, "docs/sprints/done", `${id}-s.md`);
+        mkdirSync(dirname(f), { recursive: true });
+        writeFileSync(f, `---\nsprint: ${id}\nstatus: done\nstory_points: 2\nrisk: low\ntier: ${tier}\ntier_reason: x\nend_date: 2026-11-01\ntouches: []\n---\n\n# ${id}: s\n`);
+        execFileSync("node", [FM, "set", f, "outcome", O(tier, tier, { findings })]);
+      };
+      const run2 = (...a) => execFileSync("node", [SCRIPT, "--root", root2, ...a], { encoding: "utf8" });
+      check(!/review signal/.test(run2()), "no landed sprint → no review signal section");
+      for (const f of ["1/4", "0/3", "2/2", "1/1"]) land2("standard", f); // 4 sprints: 10 raised, 4 confirmed
+      land2("routine", "1/2");
+      let out2 = run2();
+      check(/review signal \(per tier — the outcome line records no reviewer provider/.test(out2) && /not confirmed = refuted on verification, or a Minor/.test(out2), `the report says it splits per tier and what "not confirmed" covers:\n${out2}`);
+      check(/^ {2}standard\s+10 raised\s+4 confirmed\s+6 not confirmed \( 60%\)$/m.test(out2), `standard: 10 raised, 4 confirmed, 60% not confirmed, a big enough sample so no caution:\n${out2}`);
+      check(/^ {2}routine\s+2 raised\s+1 confirmed\s+1 not confirmed \( 50%\)\s+\(fewer than 4 sprints or 10 findings — too few to judge\)$/m.test(out2), `routine: one sprint, two findings → the small-sample caution:\n${out2}`);
+      check(/^ {2}all\s+12 raised\s+5 confirmed\s+7 not confirmed \( 58%\)$/m.test(out2), `all tiers: 12 raised, 5 confirmed:\n${out2}`);
+      const j2 = JSON.parse(run2("--json"));
+      eq([j2.review.split, j2.review.all.raised, j2.review.all.not_confirmed, j2.tiers.standard.review, j2.tiers.routine.review.too_few], ["tier", 12, 7, { sprints: 4, raised: 10, confirmed: 4, not_confirmed: 6, not_confirmed_pct: 60, too_few: false }, true], "--json carries the same per-tier numbers and the sample flag");
+      check(!("provider" in j2.review), "no per-provider split is claimed: the outcome line does not record one");
+      // a malformed or odd count never goes negative or throws
+      land2("complex", "5/2");
+      const odd = JSON.parse(run2("--json")).tiers.complex.review;
+      check(odd.not_confirmed === 0 && odd.not_confirmed_pct === 0, "confirmed above raised (a hand-edited line) is clamped, not negative");
+    } finally {
+      rmSync(root2, { recursive: true, force: true });
+    }
+  }
 } finally {
   rmSync(tmp, { recursive: true, force: true });
   rmSync(DIR, { recursive: true, force: true });

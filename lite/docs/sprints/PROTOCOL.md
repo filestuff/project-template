@@ -288,7 +288,9 @@ payment/irreversible mutation, trust-boundary parsing). **High-risk** → run a 
 to a host-provider reviewer); fix Critical/Important findings and re-run the gate. **Not high-risk** → skip — do not add a review
 pass to every sprint; depth scales with blast radius. Record the outcome under `### Review`:
 findings by severity with disposition (`— fixed <sha>` / `— declined: <why>`), or the literal
-`— not run: low risk (Step 3.5)`.
+`— not run: low risk (Step 3.5)`. A finding the reviewer tags `pre_existing` (lines this diff did
+not add or change) does not block and is not fixed here: record it `— pre-existing: TODOS #N` and
+add the `docs/TODOS.md` row (`review-calibration.md`, "Bounded re-review").
 
 ### Step 3.6: Proposal Stage Check
 

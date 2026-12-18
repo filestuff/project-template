@@ -444,10 +444,17 @@ hand):
    below `critical`. The executor
    neither spawns nor briefs them.
 4. **Verify** — each Critical/Important finding goes to a `finding-verifier` told to
-   refute it; refuted findings are dropped and recorded as such.
+   refute it; refuted findings are dropped and recorded as such. A finding the reviewer
+   tagged `pre_existing` (lines this diff did not add or change) is not sent: it is
+   information — it never blocks, takes no fix round and is recorded as `pre-existing`.
 5. **Fix** — the executor fixes what survived, re-gates and commits; verifiers re-check
-   each fix against the new HEAD. At most two rounds. A finding the executor disputes goes
-   to the arbiter.
+   each fix against the fix commits only (`git diff <reviewed_head>..HEAD`, the commit the
+   review returned) — reviewed code the fix did not touch is not re-opened, since
+   re-reading it spends fix rounds on things the sprint did not cause. At most two rounds.
+   A finding the executor disputes goes to the arbiter. Any later reviewer pass (a
+   re-launch, or one you dispatch by hand) is run with `--since <reviewed_head>` and
+   `--prior-findings <file>` (the earlier findings and their dispositions, so settled ones
+   are not raised again) — `review-calibration.md`, "Bounded re-review".
 
 ### What a run returns
 
@@ -457,7 +464,8 @@ for a new doc, ROADMAP), the `review` summary, a `review_record` (the lines for 
 you paste them at land, Step 5), the arbiter `decisions` made along the way, the `decider` entries (one per taste question
 the decider path handled), any `escalations`, the `tier` it finished on, and an `outcome` line (assigned and final tier,
 runs, escalations, arbiter calls, fix rounds, findings — you write it into the done-file
-at land; `tiers.mjs` calibrates the rubric on it). Act on the status; record one line per sprint in wave-progress.md.
+at land; `tiers.mjs` calibrates the rubric on it; its `findings=<confirmed>/<raised>` leaves
+out `pre_existing` findings, which are counted apart in `review.counts.pre_existing`). Act on the status; record one line per sprint in wave-progress.md.
 
 | Status | Meaning | You |
 |---|---|---|
@@ -548,9 +556,11 @@ order and the rules are identical; only the dispatcher changes:
 - **Review**: when an executor returns DONE, dispatch the `reviewer`(s) yourself —
   worktree path, the diff to review, the sprint file path, **nothing of the executor's
   reasoning**; three lenses for `risk: high`. Dispatch a `finding-verifier` per
-  Critical/Important finding. Send the surviving findings to the executor (SendMessage)
-  as a fix round; re-check each fix with a `finding-verifier`. Two rounds at most, then
-  it is the user's.
+  Critical/Important finding that is not tagged `pre_existing`. Send the surviving findings
+  to the executor (SendMessage) as a fix round; re-check each fix with a `finding-verifier`
+  handed `git diff <reviewed_head>..HEAD` (the `reviewed_head` the review returned) as the
+  fix. Two rounds at most, then it is the user's. A reviewer you dispatch again takes
+  `--since <reviewed_head>` and `--prior-findings <file>`.
 - Dispatch reviewers with the model routing.json's `reviewer.<tier>` gives for the tier
   the sprint finished on — except the tests lens of a three-lens review, which takes
   `reviewer_lens.tests`' model unless the tier is in its `except` list.
@@ -559,7 +569,9 @@ order and the rules are identical; only the dispatcher changes:
   findings=<confirmed>/<raised>`.
 - Compose the `review_record` lines yourself, one per finding:
   `- <severity> (<lens>) <file:line> — <description> — fixed <sha> | refuted on
-  verification: <why> | declined: <why>`, or `— no material issues found (…)`; then one
+  verification: <why> | declined: <why> | pre-existing: not in this diff, offer to
+  docs/TODOS.md` (a `pre_existing` finding: leave it out of the outcome line's
+  `<raised>`), or `— no material issues found (…)`; then one
   `- Reviewed by: <lens> — <model> (<provider> via <transport>[; <reason>])` line from each
   review's `reviewed_by`.
 
@@ -634,7 +646,9 @@ For the batch (up to 6 sprints; one ready sprint is simply a batch of one):
    are already on the branch, and the Close rows are already ticked by the executor: never
    re-tick them); **replace the `### Review` section's `— pending:
    independent review before land` line with that sprint's `review_record` lines,
-   verbatim**; record how the run went —
+   verbatim** — and for each line ending `pre-existing: …` (code the sprint did not
+   touch, left unfixed on purpose), offer it to the user for `docs/TODOS.md` with a
+   backlink to the sprint, then write `TODOS #N` into `### Deferred`; record how the run went —
    `node scripts/sprint/frontmatter.mjs set "$(node scripts/sprint/paths.mjs find S-NNN)"
    outcome "<the run's outcome line>"` (`outcome:` is the run's tier telemetry for
    `tiers.mjs`; `summary:` is the Done-ledger sentence — different fields) (the last run's, for a sprint that was re-launched); prepend any `plan`-class `learnings[]` line to
@@ -893,8 +907,11 @@ the wave's cost. To change a setting, edit routing.json — and, for a fixed rol
 **Tune it on evidence.** Each landed sprint records an `outcome:` line; `node
 scripts/sprint/tiers.mjs` aggregates them per assigned tier and flags a tier that
 escalates too often (`UNDER`), finishes uncleanly (`STRAINED`), or has run clean long
-enough to question (`OVER?`). Change the rubric or the table when that view says so — not
-after one bad sprint, and not on a hunch.
+enough to question (`OVER?`). It also prints a review signal — per tier, findings raised,
+confirmed and not confirmed, with the same small-sample caution — so a reviewer whose
+findings mostly do not stand shows up as numbers; the outcome line records no reviewer
+provider, so the split is per tier. Change the rubric or the table when that view says so —
+not after one bad sprint, and not on a hunch.
 
 ### Running waves from multiple sessions
 
