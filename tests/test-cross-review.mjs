@@ -409,6 +409,55 @@ const mockFail = makeMockBin("mock-fail", `process.stderr.write("auth expired\\n
   const stamped = (dir) => JSON.parse(run(["--role", "reviewer", "--host", "claude", "--tier", "critical", "--lens", "review", "--worktree", dir, "--repo-root", FULL_ROUTING_DIR, "--json"], { CROSS_REVIEW_AGY_BIN: echoPrompt }).stdout);
   eq(stamped(gitRepo).reviewed_head, head, "a JSON review carries reviewed_head — the worktree's HEAD when it ran");
   check(!("reviewed_head" in stamped(wt)), "no reviewed_head when the worktree is not a git checkout");
+
+  // the pre_existing tag is checked against the diff: a tagged finding on a line the diff added or changed loses it
+  const g = (...a) => {
+    const r = spawnSync("git", ["-C", prRepo, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { encoding: "utf8" });
+    check(r.status === 0, `git ${a.join(" ")}: ${r.stderr}`);
+  };
+  const prRepo = join(tmp, "wt-pre");
+  mkdirSync(prRepo, { recursive: true });
+  g("init", "-q", "-b", "main");
+  writeFileSync(join(prRepo, "old.txt"), "one\ntwo\nthree\nfour\n");
+  g("add", "."); g("commit", "-q", "-m", "base");
+  g("checkout", "-q", "-b", "feature");
+  writeFileSync(join(prRepo, "old.txt"), "one\nTWO\nthree\nfour\nfive\n"); // line 2 changed, line 5 added
+  writeFileSync(join(prRepo, "new.txt"), "a\nb\n");                          // a file the diff adds entirely
+  g("add", "."); g("commit", "-q", "-m", "change");
+  const fnd = (location, extra = {}) => ({ severity: "Critical", confidence: 8, location, quote: "q", description: `d ${location}`, fix: "f", pre_existing: true, ...extra });
+  const findings = [
+    fnd("old.txt:2"),                                   // 0 changed line → cleared
+    fnd("old.txt:1"),                                   // 1 untouched line → kept
+    fnd("somewhere in the code"),                       // 2 unparseable → kept
+    fnd("old.txt:1", { also_at: ["old.txt:2"] }),       // 3 an also_at entry in a hunk → cleared
+    fnd("new.txt:2"),                                   // 4 added file → cleared
+    fnd("other.txt:5"),                                 // 5 file not in the diff → kept
+    fnd("old.txt:3-5"),                                 // 6 a range reaching the added line 5 → cleared
+    fnd("old.txt:2", { pre_existing: undefined }),      // 7 untagged: never touched
+    fnd("old.txt:4", { also_at: ["not parseable"] }),   // 8 nothing parseable in a hunk → kept
+  ];
+  const fixed = makeMockBin("agy-fixed-findings", `console.log(JSON.stringify({ status: "SUCCESS", structured_output: { findings: ${JSON.stringify(findings)}, summary: "s" } }));`);
+  const checked = (extra = []) => {
+    const r = run(["--role", "reviewer", "--host", "claude", "--tier", "critical", "--lens", "review", "--worktree", prRepo, "--repo-root", FULL_ROUTING_DIR, "--json", ...extra], { CROSS_REVIEW_AGY_BIN: fixed });
+    return { r, f: r.status === 0 ? JSON.parse(r.stdout).findings : [] };
+  };
+  const tagged = (f) => f.map((x) => x.pre_existing === true);
+  const spec = `git -C "${prRepo}" diff main...HEAD`;
+  let { r: pr, f: pf } = checked(["--diff-spec", spec]);
+  eq(pr.status, 0, `a checked review still exits 0: ${pr.stderr}`);
+  eq(tagged(pf), [false, true, true, false, false, true, false, false, true], "tags: cleared on a changed line, an also_at hit, an added file and a range hit; kept outside the hunks, unparseable, or in a file the diff does not touch");
+  check(pf[0].description === "d old.txt:2 [pre-existing tag cleared: old.txt:2 is on a line this diff added or changed]" && !("pre_existing" in pf[0]), `a cleared finding says so in its description: ${pf[0].description}`);
+  check(pf[3].description.includes("tag cleared: old.txt:2") && pf[1].description === "d old.txt:1" && pf[7].description === "d old.txt:2", "only cleared findings are annotated");
+  check(/cleared pre_existing on 4 finding/.test(pr.stderr), `the runner logs how many it cleared: ${pr.stderr}`);
+  // the default range (no --diff-spec) is main...HEAD, and a later pass is still checked against the sprint diff
+  eq(tagged(checked().f), tagged(pf), "no --diff-spec → checked against main...HEAD");
+  const headNow = spawnSync("git", ["-C", prRepo, "rev-parse", "HEAD"], { encoding: "utf8" }).stdout.trim();
+  eq(tagged(checked(["--diff-spec", spec, "--since", headNow]).f), tagged(pf), "--since with --diff-spec → still checked against the sprint diff, not the empty fix range");
+  // a diff that cannot be read leaves every tag alone and does not fail the review
+  for (const bad of [`git -C "${join(tmp, "no-such-dir")}" diff main...HEAD`, "echo not a diff", `git -C "${prRepo}" diff no-such-ref...HEAD`]) {
+    ({ r: pr, f: pf } = checked(["--diff-spec", bad]));
+    check(pr.status === 0 && pf.length === 9 && pf.filter((x) => x.pre_existing === true).length === 8 && !/cleared/.test(pr.stderr), `an unreadable diff (${bad}) leaves the tags alone and the review exits 0 (exit ${pr.status})`);
+  }
 }
 
 // ---------------------------------------------------------------- 3. quota handling

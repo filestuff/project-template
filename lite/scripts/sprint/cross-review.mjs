@@ -45,6 +45,10 @@
 // `{ id, severity, location, description, disposition: fixed | refuted | accepted | open, detail }`.
 // A bad `--since` or an unreadable file exits 2 before any provider is called.
 //
+// The `pre_existing` tag is checked, not trusted: a tagged finding that cites a line the reviewed diff
+// added or changed (`location` or any `also_at`) loses the tag, with a note in its description, and
+// takes the normal verify-and-fix path (see clearUnfoundedPreExisting). JSON reviews only.
+//
 // Fail-closed: any other failure never silently runs the host's own provider. Exits non-zero
 // with a structured JSON error on stderr so workflow callers mark the lens died / unreviewed.
 // Exit codes: 1 review failed, 2 usage, 4 CROSS_REVIEW=off, 5 quota exhausted with no fallback
@@ -815,6 +819,75 @@ function usagePreflight(script, provider, repoRoot) {
   return out;
 }
 
+// The floor under the `pre_existing` tag. The tag means "about lines this diff did not add or change",
+// and a tagged finding never blocks and is never verified — so a reviewer that mislabels a bug in the
+// sprint's own code must not be able to land it. Every cited place (`location` and each `also_at`)
+// is checked against the new-side lines of the reviewed diff (one `git diff -U0`); one on an added or
+// changed line clears the tag and appends a note, and the finding takes the normal verify-and-fix path.
+// A location that cannot be parsed, or a file the diff does not touch, keeps the reviewer's tag; a
+// diff that cannot be read leaves every tag alone and never fails the review. A pure deletion has no
+// new-side line to point at, so a finding made reachable by one is the reviewer's call to raise as a
+// normal finding.
+function addedLines(flags, repoRoot) {
+  const wt = flags.worktree || repoRoot;
+  let range = null;
+  let dir = wt;
+  if (flags["diff-spec"]) {
+    const m = /^git(?: -C ("[^"]*"|'[^']*'|[^\s"']+))? diff ([^\s;&|`$<>()"']+)$/.exec(flags["diff-spec"].trim());
+    if (!m) return null;
+    if (m[1]) dir = m[1].replace(/^(["'])(.*)\1$/, "$2");
+    range = m[2];
+  } else {
+    range = flags.since ? `${flags.since}..HEAD` : "main...HEAD";
+  }
+  const r = spawnSync("git", ["-C", dir, "diff", "-U0", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", range], { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+  if (r.status !== 0 || typeof r.stdout !== "string") return null;
+  const files = new Map();
+  let cur = null;
+  for (const line of r.stdout.split("\n")) {
+    if (line.startsWith("+++ ")) {
+      const path = line.slice(4).replace(/^"(.*)"$/, "$1");
+      cur = path === "/dev/null" ? null : path.replace(/^b\//, "");
+      if (cur && !files.has(cur)) files.set(cur, []);
+    } else if (cur && line.startsWith("@@ ")) {
+      const h = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(line);
+      if (!h) return null;
+      const count = h[2] === undefined ? 1 : Number(h[2]);
+      if (count > 0) files.get(cur).push([Number(h[1]), Number(h[1]) + count - 1]);
+    }
+  }
+  return { files, root: dir };
+}
+
+function placeOnAddedLine(place, diff) {
+  const m = /^(.+?):(\d+)(?:-(\d+))?(?!\d)/.exec(String(place ?? "").trim());
+  if (!m) return false;
+  let file = m[1].replace(/^\.\//, "");
+  if (file.startsWith(`${diff.root}/`)) file = file.slice(diff.root.length + 1);
+  const ranges = diff.files.get(file);
+  if (!ranges) return false;
+  const lo = Number(m[2]);
+  const hi = m[3] ? Number(m[3]) : lo;
+  return ranges.some(([a, b]) => lo <= b && hi >= a);
+}
+
+function clearUnfoundedPreExisting(findings, flags, repoRoot) {
+  if (!Array.isArray(findings) || !findings.some((f) => f?.pre_existing === true)) return 0;
+  const diff = addedLines(flags, repoRoot);
+  if (!diff) return 0;
+  let cleared = 0;
+  for (const f of findings) {
+    if (f?.pre_existing !== true) continue;
+    const places = [f.location, ...(Array.isArray(f.also_at) ? f.also_at : [])];
+    const hit = places.find((p) => placeOnAddedLine(p, diff));
+    if (hit === undefined) continue;
+    f.pre_existing = undefined; // dropped when the JSON is written
+    f.description = `${f.description} [pre-existing tag cleared: ${hit} is on a line this diff added or changed]`;
+    cleared++;
+  }
+  return cleared;
+}
+
 function headSha(dir) {
   const r = spawnSync("git", ["-C", dir, "rev-parse", "HEAD"], { encoding: "utf8" });
   const sha = r.status === 0 ? r.stdout.trim() : "";
@@ -1009,6 +1082,10 @@ function main() {
   if (wantJson) {
     // The commit this pass read: a later pass over the fix starts from it (--since).
     const head = role === "reviewer" ? headSha(flags.worktree || repoRoot) : null;
+    if (role === "reviewer") {
+      const n = clearUnfoundedPreExisting(parsed.data?.findings, flags, repoRoot);
+      if (n) process.stderr.write(`[cross-review] cleared pre_existing on ${n} finding(s) that cite a line this diff added or changed\n`);
+    }
     process.stdout.write(`${JSON.stringify({ ...parsed.data, reviewed_by: reviewedBy, ...(head ? { reviewed_head: head } : {}) })}\n`);
   } else {
     process.stdout.write(

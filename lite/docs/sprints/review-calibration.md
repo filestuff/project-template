@@ -122,7 +122,11 @@ sprint's review bounded; each says what it saves.
   reported, never blocks landing, never uses a fix round and is not sent to a verifier, and the
   close step offers it to `docs/TODOS.md` — fixing it here would widen the diff past what was
   reviewed, and the change did not cause it. If the change makes the old defect reachable or worse
-  (a new caller, a widened input, a removed guard), it is a normal finding and says why.
+  (a new caller, a widened input, a removed guard), it is a normal finding and says why. The
+  runner checks the tag against the diff: a tagged finding that cites a line the diff added or
+  changed loses the tag and takes the normal path. What that cannot see is a finding about
+  untouched lines that the change made reachable or worse — raising it as a normal finding stays
+  the reviewer's call.
 - **At most five Minor findings per review.** The reviewer keeps the five it judges most useful and
   ends the summary with how many it dropped ("dropped 3 minor"): a long tail of nits buries the
   finding that matters, and Minors are only ever noted.

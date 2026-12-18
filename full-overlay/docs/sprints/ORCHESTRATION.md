@@ -446,7 +446,9 @@ hand):
 4. **Verify** — each Critical/Important finding goes to a `finding-verifier` told to
    refute it; refuted findings are dropped and recorded as such. A finding the reviewer
    tagged `pre_existing` (lines this diff did not add or change) is not sent: it is
-   information — it never blocks, takes no fix round and is recorded as `pre-existing`.
+   information — it never blocks, takes no fix round and is recorded as `pre-existing`. (The
+   runner has already cleared the tag on any finding that cites a line the diff added or
+   changed, so what reaches you tagged cites only untouched code.)
 5. **Fix** — the executor fixes what survived, re-gates and commits; verifiers re-check
    each fix against the fix commits only (`git diff <reviewed_head>..HEAD`, the commit the
    review returned) — reviewed code the fix did not touch is not re-opened, since
