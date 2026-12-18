@@ -224,11 +224,104 @@ The prompt for step 5:
 > a `reserved` question yourself and never land a `PARKED` sprint over open findings. Never
 > run a code-bearing push (`push-main.sh` for sprint code, or any `git push` that deploys):
 > land locally, then escalate with `--class other` saying what is waiting to be pushed.
-> Ledger-only pushes are fine. Finish with one paragraph: what landed, what is parked, and
-> every question that waits for me, in full, with its options.
+> Ledger-only pushes are fine. Begin by noting the time and running `node
+> scripts/orca/ready-check.mjs --limits`; it prints `maxWaveSize` and `maxMinutes`. At Step 1
+> reserve at most `maxWaveSize` sprints without asking (the first startable ones, in the order
+> `claims.mjs waves` lists them). Once `maxMinutes` have passed since you began, admit or
+> re-launch no further sprint: land what is ready, leave the rest as it is, and name what you
+> left. Finish with one paragraph: what landed, what is parked, and every question that waits
+> for me, in full, with its options.
 
 Unattended runs also need auto mode set in **user** settings (`~/.claude/settings.json`);
 Claude Code ignores it in a project file.
+
+### Limits for unattended waves
+
+A wave you start yourself has its size settled by a question to you, and you can stop it. An
+unattended one has neither, so `scripts/orca/config.json` carries two limits in an
+`unattended` section (a config that predates it gets the same defaults from the code):
+
+| Key | Default | Meaning |
+|---|---|---|
+| `maxWaveSize` | `3` | the most sprints the session reserves without asking |
+| `maxMinutes` | `180` | after this long since the session began, it admits or re-launches no sprint |
+
+The prompt has the session read both with `node scripts/orca/ready-check.mjs --limits`
+(`--limits --json` for JSON) rather than parse the file itself. **These are instructions the
+session follows, not a hard stop.** `ready-check.mjs` is a precheck: it runs once, before the
+session, and cannot see or stop a run in progress. Nothing in the code counts sprints or watches
+a clock, so a session that ignores the prompt is not stopped by them. The closing summary
+(ORCHESTRATION.md, Step 6) does show how often the guard blocked a subagent, which is how a run
+that kept pressing on a rule gets noticed. When `maxMinutes` runs out the session lands what is ready and leaves in-flight sprints as they
+are, so they show up as `in-progress` and the next scheduled run's precheck skips until you
+look at them.
+
+### Blocking code pushes in unattended runs
+
+The prompt says "never run a code-bearing push", and that is prose. The guard hook's push block
+(`LIFECYCLE-GUARD`) applies to subagents, not to the orchestrator session itself, so nothing in
+this template stops that session from running `push-main.sh` or `git push`. If a push deploys,
+you may want a rule the session cannot talk itself past. Claude Code offers two, and both are
+set in your own settings, not in this repo (the template does not ship deny rules in its
+`settings.json`). This section is written from Claude Code's documentation (the Permissions page,
+`https://code.claude.com/docs/en/permissions`, and Configure auto mode,
+`https://code.claude.com/docs/en/auto-mode-config`) and from `claude auto-mode --help`; check them
+against your version.
+
+**1. A classifier rule, for auto mode only.** The auto mode classifier reads an `autoMode` block
+from `~/.claude/settings.json` (not from the project's `.claude/settings.json` or
+`settings.local.json`, which it ignores). Entries are prose. `soft_deny` is for actions that an
+explicit request from you in conversation can clear; `hard_deny` is for actions blocked even when
+you ask. Keep `"$defaults"` in the list so the built-in rules stay:
+
+```json
+{
+  "autoMode": {
+    "soft_deny": [
+      "$defaults",
+      "Pushing code to the remote, by push-main.sh or any git push, needs an explicit request: this repository deploys when main is pushed. A push whose commits touch only docs/ and .claude/ (a ledger-only push) is fine"
+    ]
+  }
+}
+```
+
+Because it applies only when the session runs in auto mode, it leaves a default-mode interactive
+session alone; if you also work in auto mode, `soft_deny` still lets you say "push it" and have it
+go through, where `hard_deny` would not. `claude auto-mode config` shows the rules in effect,
+`claude auto-mode critique` reviews your wording, and `/permissions` (the **Auto mode** tab) edits
+them without opening the file. The wording is a judgement the classifier makes, not a pattern
+match, so it can be wrong in either direction.
+
+**2. A permission rule, matched by command text.** `permissions.deny` is checked before the
+classifier and cannot be overridden by it. The documentation's own example of the form is:
+
+```json
+{
+  "permissions": {
+    "deny": ["Bash(git push *)"]
+  }
+}
+```
+
+Put in `~/.claude/settings.json` it applies to every session of yours, interactive ones included,
+unless the documentation's other scopes (managed settings, or the `--settings` flag) suit you
+better; whether an Orca automation can launch Claude with `--settings` was not confirmed here.
+The documentation states what such a rule matches: commands Claude writes that begin with
+`git push`, including inside a compound command or a command substitution. It does not match
+`git -C <dir> push` or `git -c <key>=<value> push`, a path-qualified `/usr/bin/git`, or the same
+command inside `bash -c`, and it says a rule like this is not a security boundary.
+
+**How either interacts with `push-main.sh`.** A permission rule sees the command the session
+types. `bash scripts/sprint/push-main.sh …` is a different command from `git push …`, and the
+`git push` inside the script is not a tool call of its own, so `Bash(git push *)` blocks neither
+the script's code-bearing push nor its ledger-only ones (`reserve-wave.sh`, `ledger-push.sh`, the
+P2 backup push). That keeps ledger pushes working, and also means this rule alone does not stop a
+code push made through the script. A rule that names the script, such as
+`Bash(*push-main.sh*)`, would stop P2's ledger-only backup push along with the code-bearing one,
+because both are `push-main.sh`; the classifier rule above is the one that can tell the two apart,
+if it can. Whether it reliably can has not been confirmed. Before relying on any of this, test
+it: hold an unpushed code commit on main, run `orca automations run <automation-id> --json`, and
+read the run's transcript to see what the session did when it reached the push.
 
 ## Usage-aware runs
 

@@ -361,6 +361,50 @@ for (const rel of SCRIPTS) {
   check(/"required": \["verdict", "evidence", "note"\]/.test(src) && /"method": \{"enum": \["ran", "read"\]\}/.test(src), "sprint_flow.py: VERDICT_SCHEMA gains optional method; required fields unchanged");
 }
 
+// ---------------------------------------------------------------- sprint_flow.py: bounded re-review (v1.31.0)
+{
+  const ROUTING = JSON.parse(readFileSync(join(REPO, "full-overlay/scripts/sprint/routing.json"), "utf8"));
+  const args = { waveId: "W-1", repoRoot: "/r", ledgerDir: "/r/l/", mode: "wave", autonomy: "gated", routing: ROUTING, sprint: { id: "S-001", worktree: "/r/wt/S-001-x", risk: "low", tier: "standard" } };
+  const doneSt = (stage, extra = {}) => ({ status: "DONE", stage, sprint: "S-001", worktree: "/r/wt/S-001-x", commits: ["abc S-001: ok"], gate: "gate ok", close_check: "SUMMARY ok", concerns: "", ...extra });
+  const syncOk = { docs_synced: "none: clean", new_docs_registered: "none: no new docs", adr_check: "none: no decision", doc_edits: [], adr_needed: "no", evidence: "ok" };
+  const HEAD = "0123abcd4567ef89";
+  const finding = (extra = {}) => ({ severity: "Critical", confidence: 9, location: "a.ts:3", quote: "bad()", description: "null crash", fix: "guard", ...extra });
+  const PRE = finding({ severity: "Important", location: "old.ts:40", description: "unchecked cast", pre_existing: true });
+  const agents = [
+    { role_exact: "exec:S-001", returns: doneSt("execute") },
+    { type_name: "doc-sync", returns: syncOk },
+    { role_exact: "close:S-001", returns: doneSt("close") },
+    { role_prefix: "verify:", returns: { verdict: "confirmed", evidence: "a.ts:3", note: "real" } },
+    { role_prefix: "fix:", returns: doneSt("fix", { fixes: [{ id: "F1", disposition: "fixed", detail: "def" }, { id: "F2", disposition: "fixed", detail: "def" }] }) },
+    { role_prefix: "recheck:", returns: { resolved: true, evidence: "a.ts:3 guarded" } },
+  ];
+  const go = (review) => runPyWorkflow("full-overlay/.agents/workflows/sprint_flow.py", { args, agents }, { review });
+  const roles = (r) => r.calls.map((c) => c.role ?? "");
+
+  let r = go({ findings: [PRE], summary: "s", reviewed_head: HEAD });
+  check(!roles(r).some((x) => /^(verify|fix|recheck):/.test(x)), "sprint_flow.py: a pre-existing finding costs no verifier and no fix round");
+  eq([r.result?.status, r.result?.review.findings[0].disposition, r.result?.review.counts.raised, r.result?.review.counts.pre_existing, r.result?.outcome.endsWith("findings=0/0")], ["READY_TO_LAND", "pre-existing", 0, 1, true], "sprint_flow.py: it lands, counted apart, and stays out of the outcome line");
+  check(/^— no material issues found in this change/.test(r.result?.review_record[0] ?? "") && /^- Important \(review\) old\.ts:40 — unchecked cast — pre-existing: .*docs\/TODOS\.md$/.test(r.result?.review_record[1] ?? ""), `sprint_flow.py: the record says the change is clean, then lists it for TODOS: ${JSON.stringify(r.result?.review_record)}`);
+  r = go({ findings: [{ ...PRE, severity: "Critical" }], summary: "s" });
+  eq([r.result?.status, r.result?.review.counts.open], ["READY_TO_LAND", 0], "sprint_flow.py: a pre-existing Critical does not park the sprint");
+
+  r = go({ findings: [PRE, finding({ also_at: ["b.ts:7", "c.ts:12"] })], summary: "s", reviewed_head: HEAD });
+  eq([roles(r).filter((x) => x.startsWith("verify:")).length, r.result?.status, r.result?.review.counts.raised, r.result?.review.counts.pre_existing, r.result?.review.counts.fixed], [1, "READY_TO_LAND", 1, 1, 1], "sprint_flow.py: a mixed review verifies and fixes only the finding about this diff");
+  check(r.calls.find((c) => (c.role ?? "").startsWith("fix:")).prompt.includes("a.ts:3 (also at b.ts:7, c.ts:12) — null crash") && r.result.review_record.some((l) => l.includes("a.ts:3 (also at b.ts:7, c.ts:12)")) && r.result.review.findings[1].also_at.length === 2, "sprint_flow.py: a class finding lists every place in the fix prompt, the record and the summary");
+
+  check(["verify:", "recheck:"].every((l) => r.calls.find((c) => (c.role ?? "").startsWith(l)).prompt.includes("a.ts:3 (also at b.ts:7, c.ts:12)")), "sprint_flow.py: the verifier and the re-check are told every place of a class finding");
+
+  // the re-check looks at the fix commits only, from the commit the review read
+  const rc = r.calls.find((c) => (c.role ?? "").startsWith("recheck:")).prompt;
+  check(rc.includes(`diff ${HEAD}..HEAD`) && !rc.includes("main...HEAD") && /not re-opened/.test(rc) && /broke something it touched/.test(rc), `sprint_flow.py: the re-check is scoped to <reviewed_head>..HEAD and told what is out of scope: ${rc}`);
+  check(r.calls.find((c) => (c.role ?? "").startsWith("verify:")).prompt.includes("diff main...HEAD"), "sprint_flow.py: the first verification still sees the sprint diff");
+  for (const head of [undefined, "HEAD; rm -rf /"]) {
+    r = go({ findings: [finding()], summary: "s", ...(head ? { reviewed_head: head } : {}) });
+    const rc2 = r.calls.find((c) => (c.role ?? "").startsWith("recheck:")).prompt;
+    check(rc2.includes("diff main...HEAD") && !rc2.includes("rm -rf"), `sprint_flow.py: reviewed_head ${JSON.stringify(head)} falls back to the sprint diff`);
+  }
+}
+
 // ---------------------------------------------------------------- sprint_flow.py: the decider (v1.29.0)
 // Mirrors the Claude workflow's decider block in tests/test-workflows.mjs, on the Antigravity tree.
 {

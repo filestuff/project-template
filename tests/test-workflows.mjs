@@ -662,6 +662,52 @@ for (const rel of scripts) {
       check(["test-behavior-not-implementation.md", "fix-root-causes.md", "migrate-callers-then-delete-legacy-apis.md"].every((p) => lo.calls[1].prompt.includes(p)), "sprint-flow: the single-pass review lens carries both additions in brief");
     }
 
+    // 23. v1.31.0 — bounded re-review: pre-existing findings, class findings, the fix-only re-check
+    {
+      const RB = { provider: "gemini", model: "gemini-4-neon-high", via: "agy" };
+      const HEAD = "0123abcd4567ef89";
+      const rv = (findings, extra = {}) => ({ findings, summary: "s", reviewed_by: RB, reviewed_head: HEAD, ...extra });
+      const PRE = { ...F("Important", "src/old.ts:40", "unchecked cast"), pre_existing: true };
+      // schema: the new finding fields and the stamp are optional, so an old return stays valid
+      check(/also_at: \{ type: 'array', items: \{ type: 'string' \}/.test(c.src) && /pre_existing: \{ type: 'boolean'/.test(c.src) && /reviewed_head: \{ type: 'string'/.test(c.src), "sprint-flow: REVIEW_SCHEMA carries also_at, pre_existing and reviewed_head");
+      check(/required: \['severity', 'confidence', 'location', 'quote', 'description', 'fix'\]/.test(c.src) && /required: \['findings', 'summary'\]/.test(c.src), "sprint-flow: none of them is required");
+
+      // a pre-existing finding is information: no verifier, no fix round, never blocks
+      r = await runSF(c, A(), play({ exec: st("DONE"), review: rv([PRE]) }));
+      eq(labels(r), ["exec:S-001", "review:S-001:review"], "sprint-flow: a pre-existing finding costs no verifier and no fix round");
+      eq([r.result?.status, r.result?.review.findings[0].disposition, r.result?.review.counts.raised, r.result?.review.counts.pre_existing, r.result?.review.counts.open], ["READY_TO_LAND", "pre-existing", 0, 1, 0], "sprint-flow: it lands, and is counted apart from the findings about this diff");
+      eq(r.result?.outcome, "assigned=standard final=standard runs=1 escalations=0 arbiter=0 fix_rounds=0 findings=0/0", "sprint-flow: pre-existing findings stay out of the outcome line's findings=confirmed/raised");
+      check(/^— no material issues found in this change/.test(r.result?.review_record[0]) && /^- Important \(review\) src\/old\.ts:40 — unchecked cast — pre-existing: .*docs\/TODOS\.md$/.test(r.result?.review_record[1]), `sprint-flow: the record says the change is clean, then lists the pre-existing finding for TODOS: ${JSON.stringify(r.result?.review_record)}`);
+      // a Critical that is pre-existing still never blocks (severity says how bad, the tag says whose)
+      r = await runSF(c, A(), play({ exec: st("DONE"), review: rv([{ ...PRE, severity: "Critical" }]) }));
+      eq([r.result?.status, r.result?.review.counts.open], ["READY_TO_LAND", 0], "sprint-flow: a pre-existing Critical does not park the sprint");
+      // mixed: only the finding about this diff goes through verify and fix
+      r = await runSF(c, A(), play({ exec: st("DONE"), review: rv([PRE, F("Critical")]), verify: { verdict: "confirmed", evidence: "src/a.ts:3", note: "real" }, fix: st("DONE", { fixes: [{ id: "F2", disposition: "fixed", detail: "def" }] }), recheck: { resolved: true, evidence: "src/a.ts:3 guarded" } }));
+      eq([labels(r).filter((l) => l.startsWith("verify")).length, r.result?.status, r.result?.review.counts.raised, r.result?.review.counts.pre_existing, r.result?.review.counts.fixed], [1, "READY_TO_LAND", 1, 1, 1], "sprint-flow: a mixed review verifies and fixes only the finding about this diff");
+      check(!/^— no material issues/.test(r.result?.review_record[0]), "sprint-flow: a review with a real finding does not claim the change is clean");
+
+      // a class finding names every place, in the fix prompt and in the record
+      const CLASS = { ...F("Important", "src/a.ts:3", "unguarded null"), also_at: ["src/b.ts:7", "src/c.ts:12"] };
+      r = await runSF(c, A(), play({ exec: st("DONE"), review: rv([CLASS]), verify: { verdict: "confirmed", evidence: "src/a.ts:3", note: "real" }, fix: st("DONE", { fixes: [{ id: "F1", disposition: "fixed", detail: "def" }] }), recheck: { resolved: true, evidence: "e" } }));
+      const fixCall = r.calls.find((x) => x.label.startsWith("fix:"));
+      check(fixCall.prompt.includes("src/a.ts:3 (also at src/b.ts:7, src/c.ts:12) — unguarded null"), "sprint-flow: the fix prompt lists every place of a class finding");
+      check(["verify:", "recheck:"].every((l) => r.calls.find((x) => x.label.startsWith(l)).prompt.includes("src/a.ts:3 (also at src/b.ts:7, src/c.ts:12)")), "sprint-flow: the verifier and the re-check are told every place of a class finding");
+      check(r.result?.review_record[0].includes("src/a.ts:3 (also at src/b.ts:7, src/c.ts:12)") && r.result.review.findings[0].also_at.length === 2 && r.result.review.counts.raised === 1, `sprint-flow: a class finding is one finding in the record and the counts: ${r.result?.review_record[0]}`);
+
+      // the re-check looks at the fix commits only — from the commit the review read
+      const withFix = { exec: st("DONE"), verify: { verdict: "confirmed", evidence: "e", note: "n" }, fix: st("DONE", { fixes: [{ id: "F1", disposition: "fixed", detail: "def" }] }), recheck: { resolved: true, evidence: "e" } };
+      r = await runSF(c, A(), play({ ...withFix, review: rv([F("Critical")]) }));
+      const rc = r.calls.find((x) => x.label.startsWith("recheck:")).prompt;
+      check(rc.includes(`git -C "/r/wt/S-001-x" diff ${HEAD}..HEAD`) && !rc.includes("main...HEAD") && /not re-opened/.test(rc) && /broke something it touched/.test(rc), `sprint-flow: the re-check is scoped to <reviewed_head>..HEAD and told what is out of scope: ${rc}`);
+      check(r.calls.find((x) => x.label.startsWith("verify:")).prompt.includes("diff main...HEAD"), "sprint-flow: the first verification still sees the sprint diff");
+      // no stamp (an older runner), or one that is not a commit id → the sprint diff, as before
+      for (const head of [undefined, "HEAD; rm -rf /"]) {
+        r = await runSF(c, A(), play({ ...withFix, review: { ...rv([F("Critical")]), reviewed_head: head } }));
+        const rc2 = r.calls.find((x) => x.label.startsWith("recheck:")).prompt;
+        check(rc2.includes("diff main...HEAD") && !rc2.includes("rm -rf"), `sprint-flow: reviewed_head ${JSON.stringify(head)} falls back to the sprint diff`);
+      }
+    }
+
     // 21. bad arguments
     for (const bad of [{ ...A(), sprint: { id: "nope", worktree: "/w" } }, { ...A(), routing: undefined }, { ...A(), sprint: { id: "S-001" } }]) {
       r = await runSF(c, bad, () => null);

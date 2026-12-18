@@ -49,6 +49,9 @@ export const DEFAULTS = {
   // Provider usage (usage.mjs, ready-check.mjs). Percentages are "used", 0-100, for EITHER window
   // (session or weekly). A reading older than maxAgeMinutes is "unknown", not a verdict.
   usage: { lowPercent: 80, exhaustedPercent: 95, maxAgeMinutes: 30, skipWhenLow: false },
+  // Limits an unattended wave is told to follow (ORCA.md, "Limits for unattended waves"):
+  // at most maxWaveSize sprints reserved without asking, no new sprint admitted after maxMinutes.
+  unattended: { maxWaveSize: 3, maxMinutes: 180 },
 };
 
 // The primary checkout (the lifecycle ledger), from any worktree. SPRINT_ROOT overrides it.
@@ -85,6 +88,15 @@ function usageConfig(raw) {
   return { lowPercent, exhaustedPercent, maxAgeMinutes: num(u.maxAgeMinutes, d.maxAgeMinutes, { min: 1 }), skipWhenLow: u.skipWhenLow === true };
 }
 
+// The `unattended` section over its defaults; a missing section or a non-positive-integer value
+// falls back, so an older config gets the limits too.
+export function unattendedConfig(raw) {
+  const d = DEFAULTS.unattended;
+  const u = raw && typeof raw === "object" ? raw : {};
+  const pos = (v, fallback) => (Number.isInteger(v) && v >= 1 ? v : fallback);
+  return { maxWaveSize: pos(u.maxWaveSize, d.maxWaveSize), maxMinutes: pos(u.maxMinutes, d.maxMinutes) };
+}
+
 // scripts/orca/config.json merged over DEFAULTS. `enabled` = a Linear team is configured.
 export function loadConfig(root) {
   const path = join(root, "scripts/orca/config.json");
@@ -94,6 +106,7 @@ export function loadConfig(root) {
     notify: { ...DEFAULTS.notify, ...(raw?.notify ?? {}) },
     usage: usageConfig(raw?.usage),
     digest: { repos: Array.isArray(raw?.digest?.repos) ? raw.digest.repos.filter((p) => typeof p === "string" && p.startsWith("/")) : [] },
+    unattended: unattendedConfig(raw?.unattended),
   };
   cfg.linear.states = { ...DEFAULTS.linear.states, ...(raw?.linear?.states ?? {}) };
   cfg.linear.team = String(cfg.linear.team ?? "").trim();

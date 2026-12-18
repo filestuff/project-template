@@ -42,8 +42,14 @@
 // Input: the hook JSON on stdin. Output: a `permissionDecision: "deny"` JSON on stdout
 // (exit 0), or exit 2 with the reason on stderr for the done-gate; silence = no opinion.
 // Emergency off-switch: SPRINT_GUARD=off in the environment.
-import { readFileSync, existsSync, readdirSync, mkdirSync, writeFileSync } from "node:fs";
-import { join, basename } from "node:path";
+//
+// Every deny is also recorded, one JSON line, in .claude/sprint-orchestration/guard-blocks.jsonl
+// (gitignored runtime scratch, beside events.jsonl): when, which rule, which tool, a short
+// target, and the agent / sprint / wave when the input says. An unattended executor that keeps
+// hitting a rule would otherwise leave no trace. `scripts/sprint/guard-blocks.mjs` reads it.
+// Recording never changes a decision: any error in it is swallowed.
+import { readFileSync, existsSync, readdirSync, mkdirSync, writeFileSync, appendFileSync } from "node:fs";
+import { join, basename, relative, isAbsolute } from "node:path";
 import { execFileSync } from "node:child_process";
 
 const MAIN = process.env.SPRINT_MAIN_BRANCH || "main";
@@ -52,8 +58,52 @@ const DONE_GATE_FIX_REFUSALS = 3; // refusals that say "fix the record"; later o
 const DONE_GATE_NOT_HELD = new Set(["manual-unconfirmed"]);
 
 let isAntigravity = false;
+let current = null; // { input, projectDir } of the call being judged, for the block log
+
+// ---------------------------------------------------------------- block log
+const TARGET_MAX = 100;
+function logTarget(input, projectDir) {
+  const ti = input.tool_input ?? {};
+  const command = ti.command ?? ti.CommandLine;
+  if (typeof command === "string") {
+    // The head only, and never a leading `VAR=value` (it may be a credential).
+    return command.trim().replace(/^(?:[A-Za-z_]\w*=\S*\s+)+/, "").replace(/\s+/g, " ").slice(0, TARGET_MAX);
+  }
+  const path = ti.file_path ?? ti.notebook_path ?? ti.Path ?? ti.path;
+  if (typeof path !== "string") return "";
+  const p = norm(path);
+  const wt = p.match(/\/\.claude\/worktrees\/[^/]+\/(.+)$/); // inside a worktree: the repo-relative part
+  const rel = wt ? wt[1] : isAbsolute(p) ? norm(relative(projectDir, p)) : p;
+  return rel.slice(0, TARGET_MAX);
+}
+function recordBlock(reason) {
+  try {
+    if (!current) return;
+    const { input, projectDir } = current;
+    const dir = join(projectDir, ".claude/sprint-orchestration");
+    mkdirSync(dir, { recursive: true });
+    const ignore = join(dir, ".gitignore");
+    if (!existsSync(ignore)) writeFileSync(ignore, "*\n");
+    const where = `${norm(input.cwd ?? "")} ${norm(input.tool_input?.file_path ?? input.tool_input?.Path ?? "")}`;
+    const wt = where.match(/\/\.claude\/worktrees\/([^/\s]+)/)?.[1] ?? "";
+    const line = {
+      ts: new Date().toISOString(),
+      rule: (String(reason).match(/^([A-Z]+-GUARD)/) ?? [])[1] ?? "UNKNOWN-GUARD",
+      tool: String(input.tool_name ?? ""),
+      target: logTarget(input, projectDir),
+      agent_id: input.agent_id ?? null,
+      agent_type: input.agent_type ?? null,
+      sprint: wt.match(/^(S-\d+)(?:-|$)/)?.[1] ?? null,
+      wave: wt.match(/^train-(W-.+)$/)?.[1] ?? wt.match(/^wave-(W-.+)-plan$/)?.[1] ?? null,
+    };
+    appendFileSync(join(dir, "guard-blocks.jsonl"), `${JSON.stringify(line)}\n`);
+  } catch {
+    /* a missing log line is never a reason to change what the guard decided */
+  }
+}
 
 function deny(reason) {
+  recordBlock(reason);
   if (isAntigravity) {
     process.stdout.write(JSON.stringify({ decision: "deny", reason }));
   } else {
@@ -450,6 +500,7 @@ try {
     : raw;
   const projectDir = process.env.CLAUDE_PROJECT_DIR || (Array.isArray(raw.workspacePaths) && raw.workspacePaths[0]) || input.cwd || process.cwd();
   const tool = input.tool_name;
+  current = { input, projectDir };
   if (tool === "Bash" || tool === "run_command") bashGuard(input, projectDir);
   else if (tool === "StructuredOutput" || tool === "finish") doneGate(input, projectDir);
   else if (["Edit", "Write", "NotebookEdit", "MultiEdit", "edit_file", "write_file"].includes(tool)) {

@@ -222,6 +222,57 @@ for (const rel of ["scripts/sprint/quality.json", "scripts/sprint/gate.json", "s
 }
 check(allowed(hook(GUARD, lite, { tool_name: "Edit", tool_input: { file_path: join(lite, "scripts/sprint/quality-check.mjs") }, ...SUB })), "quality-guard only guards the settings, not the checker's own code");
 
+// ---------------------------------------------------------------- block log (guard-blocks.jsonl)
+// Every deny leaves one JSON line beside events.jsonl; recording never changes the decision.
+{
+  const logOf = (repo) => join(repo, ".claude/sprint-orchestration/guard-blocks.jsonl");
+  const lines = (repo) => (existsSync(logOf(repo)) ? readFileSync(logOf(repo), "utf8").split("\n").filter(Boolean) : []);
+  const last = (repo) => JSON.parse(lines(repo).at(-1));
+
+  const before = lines(gr).length;
+  const d = bash("git push origin S-001-thing", SUB);
+  check(denied(d) && lines(gr).length === before + 1, "a deny appends exactly one line");
+  const e = last(gr);
+  check(e.rule === "LIFECYCLE-GUARD" && e.tool === "Bash" && e.target === "git push origin S-001-thing" && e.agent_id === "a1" && e.agent_type === "sprint-executor" && !Number.isNaN(Date.parse(e.ts)), `the line carries ts, rule, tool, target, agent: ${JSON.stringify(e)}`);
+  check(Object.keys(e).sort().join() === "agent_id,agent_type,rule,sprint,target,tool,ts,wave", `the line has the documented fields: ${Object.keys(e)}`);
+  check(allowed(bash("git log --oneline")) && lines(gr).length === before + 1, "an allowed call writes nothing");
+  check(denied(bash("git push --force origin main")) && last(gr).rule === "MAIN-GUARD" && last(gr).agent_id === null, "MAIN-GUARD from the main session is recorded, with no agent");
+  check(denied(bash("git commit --no-verify -m x", SUB)) && last(gr).rule === "QUALITY-GUARD", "QUALITY-GUARD is recorded");
+  check(readFileSync(join(gr, ".claude/sprint-orchestration/.gitignore"), "utf8") === "*\n", "the log directory is self-ignoring");
+  let ignored = true;
+  try { git(gr, "check-ignore", "-q", ".claude/sprint-orchestration/guard-blocks.jsonl"); } catch { ignored = false; }
+  check(ignored, "git ignores the log in an installed repo (check-ignore)");
+
+  // the target is a command head or a path, never a secret prefix or file contents
+  bash("TOKEN=hunter2 DB_URL=x git push --force origin main");
+  check(!lines(gr).at(-1).includes("hunter2") && last(gr).target.startsWith("git push --force"), "a leading VAR=value is not logged");
+  bash(`git push origin ${"x".repeat(300)}`, SUB);
+  check(last(gr).target.length <= 100, "a long command is truncated");
+  const file = hook(GUARD, root, { tool_name: "Write", tool_input: { file_path: join(WT, "src/b.ts"), content: "SECRET-BODY" }, ...SUB });
+  check(denied(file) && /CLAIM-GUARD/.test(file.reason), "(fixture) the claim-guard denies the write");
+  const c = last(root);
+  check(c.rule === "CLAIM-GUARD" && c.tool === "Write" && c.target === "src/b.ts" && c.sprint === "S-001" && !JSON.stringify(c).includes("SECRET-BODY"), `a path is logged repo-relative with its sprint, never contents: ${JSON.stringify(c)}`);
+
+  // the lite tier logs too (main-guard / quality-guard), and a repo with no log dir gets one
+  const lb = lines(lite).length;
+  check(denied(bash("git push --force origin main", {}, {}, lite)) && lines(lite).length === lb + 1 && last(lite).rule === "MAIN-GUARD", "the lite tier records its blocks");
+
+  // the off switch records nothing
+  const off = lines(gr).length;
+  check(allowed(bash("git push --force origin main", {}, { SPRINT_GUARD: "off" })) && lines(gr).length === off, "SPRINT_GUARD=off records nothing");
+
+  // an unwritable log never changes the decision or the exit code
+  const blockedDir = fullRepo("blocked-dir");
+  write(blockedDir, ".claude/sprint-orchestration", "a file where the directory should be\n");
+  const r1 = hook(GUARD, blockedDir, { tool_name: "Bash", tool_input: { command: "git push origin x" }, ...SUB });
+  check(denied(r1) && /LIFECYCLE-GUARD/.test(r1.reason) && !/internal error/.test(r1.stderr), `no log directory: still denied, quietly (${r1.stderr})`);
+  const blockedFile = fullRepo("blocked-file");
+  mkdirSync(join(blockedFile, ".claude/sprint-orchestration/guard-blocks.jsonl"), { recursive: true });
+  const r2 = hook(GUARD, blockedFile, { tool_name: "Bash", tool_input: { command: "git push origin x" }, ...SUB });
+  check(denied(r2) && !/internal error/.test(r2.stderr), `log path is a directory: still denied, quietly (${r2.stderr})`);
+  check(allowed(hook(GUARD, blockedFile, { tool_name: "Bash", tool_input: { command: "git status" }, ...SUB })), "…and an allowed call is still allowed");
+}
+
 // ---------------------------------------------------------------- done-gate
 const dg = fullRepo("donegate");
 git(tmp, "init", "-q", dg);

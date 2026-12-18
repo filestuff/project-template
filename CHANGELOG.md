@@ -4,6 +4,52 @@ All notable changes to the project-template payload. Downstream repos read these
 entries during `/template-upgrade` — write every bullet for the person running a
 repo that installed this template, not for template maintainers.
 
+## [1.31.0] - 2026-12-18
+
+**Review spends its fix rounds on what the sprint changed, and an unattended wave leaves a
+trace when it presses on a rule.** Review changes are in every tier; the guard log is in every
+tier and shown at wave close in full; the limits are the orca add-on.
+
+- **A fix is re-checked against the fix, not the whole sprint.** `cross-review.mjs` now returns
+  the commit it reviewed (`reviewed_head`), and the workflows hand each post-fix re-check
+  `git diff <reviewed_head>..HEAD`. Before, the re-check was given the whole sprint diff. Code the
+  review already covered is not re-opened; anything the fix touched or broke is in scope.
+  `cross-review.mjs` also takes `--since <sha>` and `--prior-findings <file>` for a later reviewer
+  pass you dispatch by hand; the workflows themselves still run one full review per sprint.
+- **One finding per class of defect.** A defect that recurs is reported once, with `location`
+  for the first place and `also_at` for the rest.
+- **Findings about code the sprint did not touch are tagged `pre_existing`.** They are reported,
+  never block landing, never use a fix round, and the close step offers them to
+  `docs/TODOS.md`; the `### Review` record shows them as `pre-existing`. The tag is checked: the
+  runner compares each tagged finding's `file:line` with the reviewed diff, and one that cites a
+  line the diff added or changed loses the tag and takes the normal verify-and-fix path. A
+  location the runner cannot parse (no line number) keeps the reviewer's tag. Pre-existing
+  findings are not counted in the outcome line's `findings=<confirmed>/<raised>`.
+- **At most five Minor findings per review.** The reviewer says how many it dropped. This is in
+  the prompt only; nothing enforces the number.
+- **`tiers.mjs` reports the review signal.** Per tier and overall: findings raised, confirmed,
+  and not confirmed, with a "too few to judge" caution under 4 sprints or 10 findings. "Not
+  confirmed" is an upper bound on the refute rate: the outcome line cannot tell a refuted finding
+  from a Minor that was only noted, and records no reviewer provider.
+- **Guard blocks are recorded.** Every time `guard.mjs` denies a call it appends one line to
+  `.claude/sprint-orchestration/guard-blocks.jsonl` (gitignored): time, rule, tool, a short
+  target, and the agent or sprint when known. Never file contents, and a leading `VAR=value` is
+  stripped from commands. Recording cannot change a decision. `node
+  scripts/sprint/guard-blocks.mjs [--since <time>] [--wave W-<id>] [--sprint S-NNN]` prints the
+  counts; the wave and train close now include its output. Nothing parks or stops on a count.
+- **Orca: limits for unattended waves.** `scripts/orca/config.json` gains `unattended.maxWaveSize`
+  (3) and `unattended.maxMinutes` (180); `ready-check.mjs --limits` prints them and the
+  unattended prompt in `ORCA.md` tells the session to follow them. **Copy the new prompt text into
+  your existing Orca automation** (`orca automations edit`), or the limits do nothing. They are
+  instructions the session reads, not a hard stop: no code counts sprints or watches a clock.
+- **Orca: how to block code pushes in unattended runs.** `ORCA.md` documents an `autoMode`
+  rule and a `permissions.deny` rule for your own `~/.claude/settings.json`, and what each does
+  and does not match. Whether the auto-mode classifier tells a ledger-only `push-main.sh` run
+  from a code-bearing one was not confirmed; the section tells you how to test it.
+
+None of the reviewer prompt rules was observed against a live provider; they are tested through
+mock providers that echo the prompt.
+
 ## [1.30.0] - 2026-12-18
 
 **Questions stay in the session, and you can see what every session is building without opening

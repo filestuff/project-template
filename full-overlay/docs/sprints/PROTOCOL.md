@@ -507,7 +507,10 @@ when running in Antigravity; a quota limit stops the review for you to decide �
 falls back to a host-provider reviewer here) before preparing the merge; fix Critical/Important findings and re-run
 `gate.sh`. **Not high-risk** → skip — review depth scales with blast radius; do not add a pass
 to every sprint. Record the outcome under `### Review`: findings by severity with disposition
-(`— fixed <sha>` / `— declined: <why>`), or the literal `— not run: low risk (Step 3.5)`.
+(`— fixed <sha>` / `— declined: <why>`), or the literal `— not run: low risk (Step 3.5)`. A
+finding the reviewer tags `pre_existing` (lines this diff did not add or change) does not block
+and is not fixed here: record it `— pre-existing: TODOS #N` and add the `docs/TODOS.md` row
+(`review-calibration.md`, "Bounded re-review").
 (Wave/train sprints skip this step entirely — every one of them is reviewed independently
 by the orchestration layer on the alternate provider before it lands, and that review's record
 is written into `### Review` at land; see ORCHESTRATION.md Steps 4–5.)
