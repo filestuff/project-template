@@ -100,7 +100,13 @@ exits 75 with the holder's info (label, worktree, age) — show it to the user a
 `status` flags locks older than 60 minutes as probably stale (sized to survive a build-gate
 re-run during a completion). **Never steal silently**: show `lock.sh status` to the user,
 get confirmation, then `lock.sh steal --force` — it prints the recovery checklist (restore
-the lifecycle paths if a transaction died mid-flight; abort any in-progress merge).
+the lifecycle paths if a transaction died mid-flight; abort any in-progress merge). The one
+lock that needs no confirmation is a directory with no owner file: an `acquire` that was killed
+between taking the lock and recording its owner. It clears itself once a minute old. A locked
+transaction that is merely interrupted (TERM, a failing step) rolls back and releases the lock
+through its EXIT trap; `merge-sprint.sh` holds the lock on purpose from `prepare` to `finish`, so
+a `land` that died is undone with `merge-sprint.sh abort <branch>` (re-running `land` over its own
+half-done work refuses and says so), and a `finish` that died is simply run again.
 
 Two guarantees the scripts already enforce, stated for multi-session operation: every locked
 transaction **pulls `--ff-only` before mutating and pushes before releasing the lock** —

@@ -18,6 +18,8 @@
 #       that are not — `abort`, grant them with `claims.mjs add`, and prepare/land again;
 #       or pass --allow-outside-claims "<reason>" to land anyway, recorded in
 #       Deviations). Claims are advisory everywhere else; this is where they bind.
+#       A land that already changed main (died half-way, or paused at exit 4) is not re-run: it
+#       refuses with exit 1 and names `finish` (it paused) or `abort` (it died).
 #       Then merge --no-ff into main,
 #       move the sprint file(s) in-progress/ → done/<bucket>/ (its permanent home —
 #       scripts/sprint/paths.mjs; nothing else moves), flip status/end_date, stamp
@@ -35,7 +37,9 @@
 #       local main is shared by every session in the checkout, so a push here
 #       could carry another session's held code past its deploy gate. Settle
 #       with `push-main.sh --expect <roster csv>` behind the deploy gate.
-#       --no-push is accepted as a no-op for compatibility.
+#       --no-push is accepted as a no-op for compatibility. Re-running a finish that died after its
+#       commit releases the lock instead of failing on "nothing to commit"; after it released the
+#       lock, it reports the sprint(s) already completed (exit 0).
 #
 # --sprints (train mode — ORCHESTRATION.md "The serial train"): the branch carries
 # several sprints and its name (`train-W-<id>`) has no sprint id, so land/finish
@@ -394,14 +398,30 @@ prepare)
 land)
   "$SELF_DIR/lock.sh" continue "$LABEL" || { echo "run prepare first (it takes the lock)" >&2; exit 75; }
   require_roster
+  # A land that died after it began changing main (or paused at exit 4) must not be re-run over
+  # its own half-done work: the merge is in, the files may be moved. The pre-land SHA it recorded
+  # says whether main is still where land found it (exit 5/6/7 leave it so, and re-run freely).
+  if [[ -f "$LOCK_DIR/preland-sha" ]]; then
+    PRELAND=$(cat "$LOCK_DIR/preland-sha")
+    if [[ $(git -C "$ROOT" rev-parse HEAD) != "$PRELAND" || -n $(git -C "$ROOT" status --porcelain --untracked-files=no) ]]; then
+      echo "an earlier land of $BRANCH already changed $MAIN (it was at $PRELAND) and has not finished (lock kept):" >&2
+      echo "  reached its pause (exit 4)?  author the docs, then: merge-sprint.sh finish $BRANCH$FINISH_ARGS" >&2
+      echo "  died half-way?               merge-sprint.sh abort $BRANCH   # rolls $MAIN back to $PRELAND and releases the lock; then prepare and land again" >&2
+      exit 1
+    fi
+  fi
   stamp_roster land
   git -C "$ROOT" merge-base --is-ancestor "$MAIN" "$BRANCH" ||
     { echo "$BRANCH does not contain $MAIN — run prepare first" >&2; exit 1; }
 
-  git -C "$ROOT" rev-parse HEAD >"$LOCK_DIR/preland-sha"
+  # Written to a temp name and renamed: a land killed mid-write must not leave an empty
+  # preland-sha (abort would reset to "") or a truncated snapshot (finish would commit strays).
+  git -C "$ROOT" rev-parse HEAD >"$LOCK_DIR/preland-sha.tmp"
+  mv "$LOCK_DIR/preland-sha.tmp" "$LOCK_DIR/preland-sha"
   # What was already untracked before land: `finish` commits only files created AFTER this
   # (the land pause's new ADR or doc), never pre-existing strays.
-  git -C "$ROOT" ls-files --others --exclude-standard >"$LOCK_DIR/preland-untracked"
+  git -C "$ROOT" ls-files --others --exclude-standard >"$LOCK_DIR/preland-untracked.tmp"
+  mv "$LOCK_DIR/preland-untracked.tmp" "$LOCK_DIR/preland-untracked"
 
   shopt -s nullglob
   # Resolve every roster member's in-progress file before mutating anything.
@@ -535,8 +555,19 @@ land)
   ;;
 
 finish)
-  "$SELF_DIR/lock.sh" continue "$LABEL" || { echo "lock not held for $LABEL — was land run?" >&2; exit 75; }
   require_roster
+  if ! HELD=$("$SELF_DIR/lock.sh" continue "$LABEL" 2>&1); then
+    # A finish that died after releasing the lock has nothing left to do; say so rather than
+    # asking whether land ran.
+    case $(git -C "$ROOT" log -1 --format=%s) in
+    "sprint: complete $CSV" | "sprint: complete $CSV — "*)
+      echo "$CSV is already completed ($(git -C "$ROOT" log -1 --format=%h) is its completion commit; the lock is released) — nothing to do"
+      exit 0 ;;
+    esac
+    echo "$HELD" >&2
+    echo "lock not held for $LABEL — was land run?" >&2
+    exit 75
+  fi
 
   shopt -s nullglob
   # land put each file at its permanent home, done/<bucket>/ (scripts/sprint/paths.mjs).
@@ -601,10 +632,13 @@ $(printf '%s\n' "$EXTRA" | sed 's/^/- /')")
   # No [skip ci] here: this commit is the HEAD of a push whose range contains the
   # land merge (real code); GitHub checks the push HEAD, so a marker here would
   # skip CI for landed code.
-  if [[ ${#SPRINTS[@]} -eq 1 ]]; then
-    git -C "$ROOT" commit --no-verify -q -m "sprint: complete ${SPRINTS[0]} — ${TITLES[0]}" ${BODY[@]+"${BODY[@]}"}
+  if [[ ${#SPRINTS[@]} -eq 1 ]]; then COMPLETE_MSG="sprint: complete ${SPRINTS[0]} — ${TITLES[0]}"; else COMPLETE_MSG="sprint: complete $CSV"; fi
+  if git -C "$ROOT" diff --cached --quiet && [[ $(git -C "$ROOT" log -1 --format=%s) == "$COMPLETE_MSG" ]]; then
+    # A previous finish died after its commit and before releasing the lock: the work is done,
+    # and a second commit would fail on "nothing to commit" and leave the lock held for good.
+    echo "the completion commit for $CSV already exists (an earlier finish died before releasing the lock) — releasing it"
   else
-    git -C "$ROOT" commit --no-verify -q -m "sprint: complete $CSV" ${BODY[@]+"${BODY[@]}"}
+    git -C "$ROOT" commit --no-verify -q -m "$COMPLETE_MSG" ${BODY[@]+"${BODY[@]}"}
   fi
 
   # grep without -q: -q exits on first match and SIGPIPEs git-show, which trips pipefail
@@ -641,7 +675,7 @@ abort)
   if git -C "$ROOT" rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1; then
     git -C "$ROOT" merge --abort
   fi
-  if [[ -f "$LOCK_DIR/preland-sha" ]]; then
+  if [[ -s "$LOCK_DIR/preland-sha" ]]; then
     git -C "$ROOT" reset --hard -q "$(cat "$LOCK_DIR/preland-sha")"
     echo "main rolled back to pre-land SHA"
   else

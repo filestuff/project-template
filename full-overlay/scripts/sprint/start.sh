@@ -109,7 +109,10 @@ git -C "$ROOT" mv "docs/sprints/backlog/$BASENAME" "docs/sprints/in-progress/$BA
 NEW_FILE="$ROOT/docs/sprints/in-progress/$BASENAME"
 node "$SELF_DIR/frontmatter.mjs" set "$NEW_FILE" status in-progress
 node "$SELF_DIR/frontmatter.mjs" set "$NEW_FILE" start_date "$(date +%F)"
-node "$SELF_DIR/frontmatter.mjs" set "$NEW_FILE" touches "$(node -e 'console.log(JSON.stringify(process.argv[1].split(",").map(s=>s.trim()).filter(Boolean)))' "$CLAIM_PATHS")"
+# An assignment, not an inline $(…): a failing node inside an argument would not stop the
+# script, and the sprint would start with empty claims.
+TOUCHES_JSON=$(node -e 'console.log(JSON.stringify(process.argv[1].split(",").map(s=>s.trim()).filter(Boolean)))' "$CLAIM_PATHS")
+node "$SELF_DIR/frontmatter.mjs" set "$NEW_FILE" touches "$TOUCHES_JSON"
 node "$SELF_DIR/regen.mjs" >/dev/null
 
 PATHS=("docs/sprints/in-progress/$BASENAME" docs/sprints/INDEX.md docs/sprints/ROADMAP.md)
