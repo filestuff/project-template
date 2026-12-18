@@ -49,8 +49,13 @@ acquire)
     # A lock directory with no owner file that has not changed for a minute was left by an acquire
     # that died between `mkdir` and writing the owner file (milliseconds apart): nobody holds it.
     if [[ ! -f $OWNER_FILE && -n $(find "$LOCK_DIR" -maxdepth 0 -mmin +1 2>/dev/null) ]]; then
+      # rmdir, not rm -rf: between the test above and here another waiter may already have
+      # cleared this lock and taken a fresh one. rmdir fails once that holder's owner file
+      # exists, so a live lock is never deleted; removing its in-flight temp file at worst makes
+      # that acquire fail cleanly. Two holders is the outcome this must never produce.
       echo "lock.sh: removing a half-made lock (no owner file, untouched for over a minute)" >&2
-      rm -rf "$LOCK_DIR"
+      rm -f "$OWNER_FILE".tmp.* 2>/dev/null || true
+      rmdir "$LOCK_DIR" 2>/dev/null || true
       continue
     fi
     if (($(date +%s) >= deadline)); then
@@ -62,7 +67,15 @@ acquire)
   done
   # Until the owner file is complete the lock is half-made. An interrupted acquire (TERM, INT,
   # an error) takes it down again; one that is killed outright leaves it for the check above.
-  trap 'rm -rf "$LOCK_DIR"' EXIT
+  # It removes only what this process made: its own temp file, an owner file carrying its own
+  # token, and the directory if that leaves it empty — never a lock someone else now holds.
+  token=""
+  half_made_cleanup() {
+    rm -f "$OWNER_FILE.tmp.$$" 2>/dev/null || true
+    if [[ -n $token && -f $OWNER_FILE ]] && grep -qxF "TOKEN=$token" "$OWNER_FILE" 2>/dev/null; then rm -f "$OWNER_FILE"; fi
+    rmdir "$LOCK_DIR" 2>/dev/null || true
+  }
+  trap half_made_cleanup EXIT
   trap 'exit 143' TERM
   trap 'exit 130' INT HUP
   token=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
@@ -72,8 +85,8 @@ acquire)
     echo "TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     echo "EPOCH=$(date +%s)"
     echo "TOKEN=$token"
-  } >"$OWNER_FILE.tmp"
-  mv "$OWNER_FILE.tmp" "$OWNER_FILE" # the owner file appears whole or not at all
+  } >"$OWNER_FILE.tmp.$$"
+  mv "$OWNER_FILE.tmp.$$" "$OWNER_FILE" # the owner file appears whole or not at all
   trap - EXIT TERM INT HUP
   echo "$token"
   ;;

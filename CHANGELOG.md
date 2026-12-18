@@ -4,6 +4,48 @@ All notable changes to the project-template payload. Downstream repos read these
 entries during `/template-upgrade` — write every bullet for the person running a
 repo that installed this template, not for template maintainers.
 
+## [1.32.0] - 2026-12-18
+
+**A run-and-check recipe per repo, and lifecycle scripts that recover from being killed
+half-way.** The recipe is in every tier; the script fixes are the full tier.
+
+- **`docs/sprints/VERIFY.md` (all tiers).** A project-owned recipe for how to install and start
+  the app, exercise a change, tell it is healthy, handle known-flaky checks, and stop what was
+  started. Executors read it when they need `[reproduced]` evidence, and correct it in the same
+  sprint when they have just worked out the real steps. It ships unfilled. A migration seeds it
+  into existing installs when the file is absent and never touches an existing one. **Fill it in
+  once**; no lint or gate checks it.
+- **`VERIFY.md` is exempt from claims (full tier).** Any sprint may edit it without listing it in
+  `touches:`: the claim-guard hook allows it and `merge-sprint.sh land` does not count it as an
+  outside-claims change. Two parallel sprints that both edit it get an ordinary merge conflict
+  at `prepare`.
+- **Lifecycle scripts recover from interruption (full tier).** A new test kills `lock.sh`,
+  `start.sh`, `unstart.sh`, `reserve-wave.sh`, `push-main.sh`, `ledger-push.sh` and
+  `merge-sprint.sh` (prepare, land, finish) at sampled points and checks the next run converges.
+  It found five defects, now fixed:
+  - `lock.sh acquire` killed between taking the lock and recording its owner left a lock nobody
+    could identify or release. The owner file is now written whole or not at all; an interrupted
+    acquire removes what it made; a lock with no owner file is cleared by the next `acquire` once
+    it is a minute old. The cleanup uses `rmdir`, so it cannot delete a lock another process has
+    since taken.
+  - `start.sh` could start a sprint with empty claims when the step computing `touches:`
+    failed. It now stops.
+  - `merge-sprint.sh finish` killed after its commit and before releasing the lock failed on
+    re-run with "nothing to commit" and kept the lock. A re-run now releases it, and a re-run
+    after the release reports the sprint already completed (exit 0, was 75).
+  - `merge-sprint.sh land` re-run over its own half-done work said "run prepare first". It now
+    refuses with exit 1 and names `finish` or `abort <branch>`. Exits 5, 6 and 7 still re-run.
+  - A `land` killed while recording the pre-land commit left an empty file, and `abort` then
+    failed with the lock kept. The file is written whole, and `abort` ignores an empty one.
+- **Known and not fixed:** `merge-sprint.sh prepare`, re-run after a crash that had already
+  merged `main` into the branch, exits 0 instead of 3, so the "run the gate again" signal is
+  lost for that one case. `land` re-runs the full gate itself when a scoped gate is configured.
+  Fixing it changes `prepare`'s exit codes, which the documented conflict-resolution flow relies
+  on.
+
+The crash test samples interruption points; `CRASH_FULL=1 bash tests/test-crash-recovery.sh` in
+the template repo runs every one. `merge-sprint.sh abort` itself is not swept.
+
 ## [1.31.0] - 2026-12-18
 
 **Review spends its fix rounds on what the sprint changed, and an unattended wave leaves a
