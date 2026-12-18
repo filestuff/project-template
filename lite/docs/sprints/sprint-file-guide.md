@@ -382,7 +382,8 @@ The subsection titles are exact and linted, so never rename them.
   - Lite: paste `git log --reverse --oneline <start-sha>..HEAD --grep '^S-NNN:'`, where
     start-sha is the `sprint: start S-NNN` commit.
 - **Review:** findings by severity, each with its disposition:
-  `Critical/Important/Minor: <finding> — fixed <sha>` or `— declined: <why>`. Otherwise
+  `Critical/Important/Minor: <finding> — fixed <sha>` or `— declined: <why>`; a finding about
+  code this diff did not touch reads `— pre-existing: TODOS #N`. Otherwise
   write the literal `— not run: low risk (Step 3.5)`.
 - **Deviations from brief:** what was built differently from the deliverable text, and
   why. Summarize the Execution Notes that changed the build. Write `— none` if nothing did.

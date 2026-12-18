@@ -16,7 +16,11 @@
 #             is critical) and steps down / falls back on a quota limit — except critical / risk:
 #             high, which park. The review record names who actually reviewed each lens.
 #   Verify    host-provider Gemini finding-verifier (flash) refutes Critical/Important findings.
-#   Fix       bounded fix loop (max 2 rounds) on sprint-executor + finding-verifier re-checks.
+#   Fix       bounded fix loop (max 2 rounds) on sprint-executor + finding-verifier re-checks, each
+#             looking at the fix commits only (`git diff <reviewed_head>..HEAD`) — code the review
+#             already covered is not re-opened. A finding tagged `pre_existing` (lines this diff did
+#             not add or change) is recorded for information: never verified, fixed or blocking, and
+#             offered to docs/TODOS.md at land.
 import asyncio
 import json
 import os
@@ -823,7 +827,16 @@ def finding_key(f):
     return re.sub(r"\s+", " ", raw)[:160]
 
 
+def also_at(f):
+    return f" (also at {', '.join(f['also_at'])})" if f.get("also_at") else ""
+
+
 async def verify_code_finding(idx, f):
+    if f.get("pre_existing"):
+        # information only: it never blocks, so it is not worth a verifier
+        out = dict(f)
+        out["verdict"] = "not-verified-pre-existing"
+        return out
     if f.get("severity") == "Minor":
         out = dict(f)
         out["verdict"] = "not-verified-minor"
@@ -834,7 +847,7 @@ async def verify_code_finding(idx, f):
         f"An independent code reviewer raised this finding on `{diff_spec}`. "
         "Try to refute it against the code at the branch HEAD.\n\n"
         f"- Severity claimed: {f['severity']} (Critical = correctness/security/data-loss; Important = will bite; Minor = note only). Map downgrade to downgrade-major (-> Important) or downgrade-minor (-> Minor).\n"
-        f"- Location: {f['location']}\n"
+        f"- Location: {f['location']}{also_at(f)}\n"
         f"- Quoted: {f['quote']}\n"
         f"- Claim: {f['description']}\n"
         f"- Proposed fix: {f['fix']}\n"
@@ -899,19 +912,28 @@ for i, rev in enumerate(reviews):
         item["lens"] = LENSES[i]["key"]
         raised.append(item)
 
+# The commit the first review read — a fix re-check looks at what changed since. Only a sha is
+# accepted: it is interpolated into a command the verifier runs.
+reviewed_head = next(
+    (r["reviewed_head"] for r in reviews if r and re.fullmatch(r"[0-9a-fA-F]{7,64}", str(r.get("reviewed_head") or ""))),
+    "",
+)
+
 phase("Verify")
 verified_findings = list(await asyncio.gather(*(verify_code_finding(i, f) for i, f in enumerate(raised))))
 
 
 def must_fix(f):
-    return f.get("verdict") != "refuted" and f.get("severity") in ("Critical", "Important")
+    return not f.get("pre_existing") and f.get("verdict") != "refuted" and f.get("severity") in ("Critical", "Important")
 
 
 all_findings = []
 for i, f in enumerate(verified_findings):
     item = dict(f)
     item["id"] = f"F{i + 1}"
-    if f.get("verdict") == "refuted":
+    if f.get("pre_existing"):
+        item["disposition"] = "pre-existing"
+    elif f.get("verdict") == "refuted":
         item["disposition"] = "refuted"
     elif must_fix(f):
         item["disposition"] = "open"
@@ -923,13 +945,14 @@ rounds = 0
 unreviewed = [r["lens"] for r in ran_lenses if not r["ok"]]
 
 phase("Fix")
+fix_diff = f'`git -C "{wt}" diff {reviewed_head}..HEAD`' if reviewed_head else f"`{diff_spec}`"
 while any(f["disposition"] == "open" for f in all_findings) and rounds < MAX_FIX_ROUNDS:
     rounds += 1
     open_items = [f for f in all_findings if f["disposition"] == "open"]
     log(f"{sprint_id}: fix round {rounds} — {len(open_items)} finding(s)")
     bullets = "\n".join(
         f"{f['id']} [{f['severity']}{', unverified' if f.get('verdict') == 'unverified' else ''}] "
-        f"{f['location']} — {f['description']}\n    quoted: {f['quote']}\n    suggested fix: {f['fix']}"
+        f"{f['location']}{also_at(f)} — {f['description']}\n    quoted: {f['quote']}\n    suggested fix: {f['fix']}"
         for f in open_items
     )
     fix_directive = (
@@ -1000,9 +1023,12 @@ while any(f["disposition"] == "open" for f in all_findings) and rounds < MAX_FIX
             rc = await agent(
                 "You are the finding-verifier subagent. Follow your agent instructions "
                 "(.agents/agents/finding-verifier.md).\n\n"
-                f"A review finding was reported fixed. Check the branch HEAD in {wt} (`{diff_spec}`): "
-                "does the finding still hold?\n\n"
-                f"- Finding ({f['severity']}) at {f['location']}: {f['description']}\n"
+                f"A review finding was reported fixed. Check the branch HEAD in {wt}: does the finding still hold? "
+                f"The fix is what changed since the review ({fix_diff}). Look there and at the code it touches; "
+                "code the review already covered that the fix did not touch is not re-opened, because re-reading it "
+                "spends fix rounds on things this sprint did not cause. A fix that broke something it touched leaves "
+                "the finding unresolved — say what broke.\n\n"
+                f"- Finding ({f['severity']}) at {f['location']}{also_at(f)}: {f['description']}\n"
                 f"- Originally quoted: {f['quote']}\n"
                 + (
                     f"- Re-run the reviewer's repro at HEAD: `{f['repro'].get('command', '')}` (it showed: {f['repro'].get('expected', '')})\n"
@@ -1042,8 +1068,10 @@ def method_tag(f):
 
 
 def format_record_line(f):
-    head = f"- {f['severity']} ({f['lens']}) {f['location']} — {f['description']}{method_tag(f)}"
+    head = f"- {f['severity']} ({f['lens']}) {f['location']}{also_at(f)} — {f['description']}{method_tag(f)}"
     disp = f["disposition"]
+    if disp == "pre-existing":
+        return f"{head} — pre-existing: not in this diff, not fixed here; offer to docs/TODOS.md"
     if disp == "fixed":
         return f"{head} — fixed {f.get('detail', '')}".strip()
     if disp == "refuted":
@@ -1077,11 +1105,17 @@ if reviewers:
 if unreviewed:
     review_record.append(f"- REVIEW INCOMPLETE — lens(es) that did not run: {', '.join(unreviewed)}")
 
+# Only pre-existing findings: the change itself is clean — say so ahead of them.
+if all_findings and all(f["disposition"] == "pre-existing" for f in all_findings) and not unreviewed:
+    review_record.insert(0, f"— no material issues found in this change ({', '.join(r['lens'] for r in ran_lenses)}); pre-existing code noted below")
+
 review_summary = {
     "lenses": ran_lenses,
     "rounds": rounds,
     "counts": {
-        "raised": len(all_findings),
+        # findings about this diff; pre-existing ones are information and were never put to a verifier
+        "raised": sum(1 for f in all_findings if f["disposition"] != "pre-existing"),
+        **({"pre_existing": sum(1 for f in all_findings if f["disposition"] == "pre-existing")} if any(f["disposition"] == "pre-existing" for f in all_findings) else {}),
         "confirmed": sum(1 for f in all_findings if f["disposition"] in ("fixed", "open", "overturned")),
         "fixed": sum(1 for f in all_findings if f["disposition"] == "fixed"),
         "refuted": sum(1 for f in all_findings if f["disposition"] == "refuted"),
@@ -1103,6 +1137,7 @@ review_summary = {
             "description": f["description"],
             "disposition": f["disposition"],
             "detail": f.get("detail") or "",
+            **({"also_at": f["also_at"]} if f.get("also_at") else {}),
             **({"method": f["method"]} if f.get("method") else {}),
         }
         for f in all_findings

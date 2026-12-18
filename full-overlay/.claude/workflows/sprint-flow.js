@@ -37,8 +37,12 @@
 //            except on `critical` / `risk: high`, which park. `review_record` names who reviewed.
 //   Verify   every Critical / Important finding goes to a `finding-verifier` told to
 //            refute it.
-//   Fix      the executor fixes what survived, re-gates, commits; reviewers re-check.
-//            At most two rounds; anything still standing parks the sprint.
+//   Fix      the executor fixes what survived, re-gates, commits; verifiers re-check each fix
+//            against the fix commits only (`git diff <reviewed_head>..HEAD`) — code the review
+//            already covered is not re-opened. At most two rounds; anything still standing parks
+//            the sprint. A finding tagged `pre_existing` (lines this diff did not add or change)
+//            is recorded for information: never verified, fixed or blocking, and offered to
+//            docs/TODOS.md at land.
 //
 // Agents spawned by a workflow cannot spawn children, which is why review, advice and
 // escalation live in this script and not inside the executor. This script has no shell,
@@ -221,6 +225,8 @@ const REVIEW_SCHEMA = {
           quote: { type: 'string', description: 'the verbatim line(s) that motivate the finding' },
           description: { type: 'string' },
           fix: { type: 'string' },
+          also_at: { type: 'array', items: { type: 'string' }, description: 'optional — file:line of every other place the same class of defect appears; one finding names the class' },
+          pre_existing: { type: 'boolean', description: 'true when the finding is about lines this diff did not add or change; it is recorded for information and never blocks landing' },
           repro: {
             type: 'object',
             additionalProperties: false,
@@ -231,6 +237,7 @@ const REVIEW_SCHEMA = {
         },
       },
     },
+    reviewed_head: { type: 'string', description: 'the commit the review read — added by cross-review.mjs, returned verbatim; the fix re-check starts from it' },
   },
 }
 
@@ -604,6 +611,7 @@ Not findings: in the sprint file's Completion Log, the \`### Review\` line (\`�
 You have been given nothing of the author's reasoning, on purpose. Return your findings via the structured output — every Critical/Important with its file:line and the verbatim quote that motivates it; an empty findings list when the diff is clean.`
 }
 
+let reviewedHead = '' // the commit the first review read; a fix re-check looks at what changed since
 const key = (f) => `${f.location}::${f.description}`.toLowerCase().replace(/\s+/g, ' ').slice(0, 160)
 
 async function reviewAndVerify(round) {
@@ -620,6 +628,7 @@ async function reviewAndVerify(round) {
   })
   const verified = await parallel(
     raised.map((f, i) => async () => {
+      if (f.pre_existing) return { ...f, verdict: 'not-verified-pre-existing' } // information only: it never blocks, so it is not worth a verifier
       if (f.severity === 'Minor') return { ...f, verdict: 'not-verified-minor' }
       const v = await agent(
         `You are the finding-verifier subagent. Follow your agent instructions (.claude/agents/finding-verifier.md).
@@ -627,7 +636,7 @@ async function reviewAndVerify(round) {
 A code reviewer raised this finding on \`${diffSpec}\`. Try to refute it against the code at the branch HEAD.
 
 - Severity claimed: ${f.severity} (code-review scale: Critical = correctness/security/data-loss bug; Important = will bite; Minor = note only). Map a downgrade to downgrade-major (→ Important) or downgrade-minor (→ Minor).
-- Location: ${f.location}
+- Location: ${f.location}${alsoAt(f)}
 - Quoted: ${f.quote}
 - Claim: ${f.description}
 - Proposed fix: ${f.fix}
@@ -642,13 +651,16 @@ Return your verdict via the structured output, with \`method\` (ran | read) — 
     }),
   )
   const findings = verified.map((f, i) => f || { ...raised[i], verdict: 'unverified' })
+  const head = (reviews.find((r) => r && r.reviewed_head && /^[0-9a-f]{7,64}$/i.test(r.reviewed_head)) || {}).reviewed_head
+  if (head && !reviewedHead) reviewedHead = head
   return { ran, findings }
 }
 
-const mustFix = (f) => f.verdict !== 'refuted' && (f.severity === 'Critical' || f.severity === 'Important')
+const alsoAt = (f) => (f.also_at && f.also_at.length ? ` (also at ${f.also_at.join(', ')})` : '')
+const mustFix = (f) => !f.pre_existing && f.verdict !== 'refuted' && (f.severity === 'Critical' || f.severity === 'Important')
 
 let { ran, findings } = await reviewAndVerify(1)
-const all = findings.map((f, i) => ({ ...f, id: `F${i + 1}`, disposition: f.verdict === 'refuted' ? 'refuted' : mustFix(f) ? 'open' : 'noted' }))
+const all = findings.map((f, i) => ({ ...f, id: `F${i + 1}`, disposition: f.pre_existing ? 'pre-existing' : f.verdict === 'refuted' ? 'refuted' : mustFix(f) ? 'open' : 'noted' }))
 let rounds = 0
 
 // A reviewer that never returned is a review that did not happen — never a clean pass.
@@ -662,7 +674,7 @@ while (all.some((f) => f.disposition === 'open') && rounds < MAX_FIX_ROUNDS) {
     executorPrompt(
       `An independent review of your branch raised these findings, each confirmed by a second agent (or left unverified — then check it yourself). Fix every one: change the code, re-run scripts/sprint/gate.sh --scoped --sprint ${id}, commit as \`${id}: address review — <finding>\`. Do not touch the sprint file's \`### Review\` section — the orchestrator records the review at land. If you are certain a finding is wrong, do not argue it in a commit: mark it \`disputed\` with the file:line evidence.
 
-${open.map((f) => `${f.id} [${f.severity}${f.verdict === 'unverified' ? ', unverified' : ''}] ${f.location} — ${f.description}\n    quoted: ${f.quote}\n    suggested fix: ${f.fix}`).join('\n')}
+${open.map((f) => `${f.id} [${f.severity}${f.verdict === 'unverified' ? ', unverified' : ''}] ${f.location}${alsoAt(f)} — ${f.description}\n    quoted: ${f.quote}\n    suggested fix: ${f.fix}`).join('\n')}
 
 Return status DONE with one \`fixes\` entry per finding id (fixed: the commit sha; disputed: your evidence).`,
       'fix',
@@ -693,9 +705,9 @@ Return status DONE with one \`fixes\` entry per finding id (fixed: the commit sh
       const r = await agent(
         `You are the finding-verifier subagent. Follow your agent instructions (.claude/agents/finding-verifier.md).
 
-A review finding was reported fixed. Check the branch HEAD in ${wt} (\`${diffSpec}\`): does the finding still hold?
+A review finding was reported fixed. Check the branch HEAD in ${wt}: does the finding still hold? The fix is what changed since the review${reviewedHead ? `: \`git -C "${wt}" diff ${reviewedHead}..HEAD\`` : ` (\`${diffSpec}\`)`}. Look there and at the code it touches; code the review already covered that the fix did not touch is not re-opened, because re-reading it spends fix rounds on things this sprint did not cause. A fix that broke something it touched leaves the finding unresolved — say what broke.
 
-- Finding (${f.severity}) at ${f.location}: ${f.description}
+- Finding (${f.severity}) at ${f.location}${alsoAt(f)}: ${f.description}
 - Originally quoted: ${f.quote}
 ${f.repro ? `- Re-run the reviewer's repro at HEAD: \`${f.repro.command}\` (it showed: ${f.repro.expected})\n` : ''}- The author says: ${claim ? `fixed in ${claim.detail}` : 'nothing — no fix was reported for it'}
 
@@ -716,7 +728,8 @@ Return resolved=true only if the code at HEAD no longer has the problem; quote t
 // How a finding was verified (omitted when the verifier did not say): executed, or read.
 const methodTag = (f) => (f.method === 'ran' ? ` [method: ran${f.verified_command ? ` \`${f.verified_command.slice(0, 100)}\`` : ''}${f.verified_output ? ` → ${f.verified_output.slice(0, 100)}` : ''}]` : f.method === 'read' ? ' [method: read]' : '')
 const line = (f) => {
-  const head = `- ${f.severity} (${f.lens}) ${f.location} — ${f.description}${methodTag(f)}`
+  const head = `- ${f.severity} (${f.lens}) ${f.location}${alsoAt(f)} — ${f.description}${methodTag(f)}`
+  if (f.disposition === 'pre-existing') return `${head} — pre-existing: not in this diff, not fixed here; offer to docs/TODOS.md`
   if (f.disposition === 'fixed') return `${head} — fixed ${f.detail}`.trim()
   if (f.disposition === 'refuted') return `${head} — refuted on verification: ${f.verifier_note || ''}`.trim()
   if (f.disposition === 'overturned') return `${head} — overturned by arbiter: ${f.detail}`
@@ -730,13 +743,17 @@ const review_record = all.length
 // Who actually reviewed — a degraded review (budget / quota step-down / quota fallback) is never silent.
 const reviewers = ran.filter((r) => r.reviewed_by)
 if (reviewers.length) review_record.push(`- Reviewed by: ${reviewers.map((r) => `${r.lens} — ${r.reviewed_by.model} (${r.reviewed_by.provider} via ${r.reviewed_by.via}${r.reviewed_by.reason ? `; ${r.reviewed_by.reason}` : ''})`).join('; ')}`)
+// Only pre-existing findings: the change itself is clean — say so ahead of them.
+if (all.length && all.every((f) => f.disposition === 'pre-existing') && !unreviewed.length) review_record.unshift(`— no material issues found in this change (${ran.map((r) => r.lens).join(', ')}); pre-existing code noted below`)
 if (unreviewed.length) review_record.push(`- REVIEW INCOMPLETE — lens(es) that did not run: ${unreviewed.join(', ')}`)
 
 const review = {
   lenses: ran,
   rounds,
   counts: {
-    raised: all.length,
+    // findings about this diff; pre-existing ones are information and were never put to a verifier
+    raised: all.filter((f) => f.disposition !== 'pre-existing').length,
+    ...(all.some((f) => f.disposition === 'pre-existing') ? { pre_existing: all.filter((f) => f.disposition === 'pre-existing').length } : {}),
     // confirmed = stood after verification as Critical/Important, whatever happened next
     confirmed: all.filter((f) => ['fixed', 'open', 'overturned'].includes(f.disposition)).length,
     fixed: all.filter((f) => f.disposition === 'fixed').length,
@@ -747,7 +764,7 @@ const review = {
   },
   // how the verified findings were settled: by executing a command (ran) or by reading (read)
   verified: { ran: all.filter((f) => f.method === 'ran').length, read: all.filter((f) => f.method === 'read').length },
-  findings: all.map((f) => ({ id: f.id, severity: f.severity, lens: f.lens, location: f.location, description: f.description, disposition: f.disposition, detail: f.detail || '', ...(f.method ? { method: f.method } : {}) })),
+  findings: all.map((f) => ({ id: f.id, severity: f.severity, lens: f.lens, location: f.location, description: f.description, disposition: f.disposition, detail: f.detail || '', ...(f.also_at && f.also_at.length ? { also_at: f.also_at } : {}), ...(f.method ? { method: f.method } : {}) })),
 }
 
 if (stillOpen.length || unreviewed.length) {

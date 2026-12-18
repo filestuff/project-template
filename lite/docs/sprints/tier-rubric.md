@@ -114,4 +114,10 @@ confirmed. `node scripts/sprint/tiers.mjs` (full tier) aggregates them per tier 
   over-provisioned; try the tier below on the next comparable sprint before changing a
   rule.
 
+It also prints a **review signal** — per tier, how many findings were raised and how many did
+not stand (refuted on verification, or a Minor noted without a contest). A high share with a
+real sample means the reviewer is noisy on that tier's work; the outcome line records no
+reviewer provider, so the split is per tier, and it is flagged "too few to judge" below four
+sprints or ten findings.
+
 Change the rubric or the routing on evidence from that view, not on a single bad sprint.

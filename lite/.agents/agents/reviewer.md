@@ -31,6 +31,8 @@ node <repo-root>/scripts/sprint/cross-review.mjs \
   [--model-class <sonnet|opus|fable>] \
   [--effort <low|medium|high|xhigh>] \
   [--outside-voice] \
+  [--since <reviewed_head of the earlier pass>] \
+  [--prior-findings <json file of earlier findings and dispositions>] \
   [--json]
 ```
 
@@ -38,6 +40,7 @@ Rules:
 1. If neither a base branch nor a base SHA is given AND the target checkout is on the default branch (`main`), STOP and return a single finding: `"no diff base — dispatcher must pass pre_wave_sha"`; never review an empty diff as a pass.
 2. Otherwise run `cross-review.mjs` immediately on your first step without pre-reading the diff — the Claude reviewer runs `learnings.mjs`, reads the diff and calibration docs, and verifies every claim in fresh context.
    The lens focus lives in the runner's prompt: the two-edit test for the tests lens, bug-hiders, leftover old+new APIs, inheritance used for reuse and comments that narrate code for correctness, and an optional `repro` (command + expected output) on runtime findings that the finding-verifier runs. Do not restate or edit it.
+   A pass after a fix round is dispatched with `--since` (only the fix commits are read, so reviewed code is not re-opened) and `--prior-findings` (settled findings are not raised again): pass both through as given. The rules for classes, pre-existing code and the Minor cap live in the runner's prompt and `docs/sprints/review-calibration.md` ("Bounded re-review"); do not restate them.
 3. Pass `--json` whenever structured output was requested; return the parsed JSON verbatim, `reviewed_by` included. Otherwise return the runner's output verbatim.
 4. **Fail closed**: if `cross-review.mjs` exits non-zero (exit `5` = quota exhausted, no fallback allowed), do NOT substitute a Gemini self-review. Report the exact error clearly so the caller records the review as incomplete / unreviewed.
 5. Never edit any file and never commit.

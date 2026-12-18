@@ -41,6 +41,8 @@ node <repo-root>/scripts/sprint/cross-review.mjs \
   [--model-class <sonnet|opus|fable>] \
   [--effort <low|medium|high|xhigh>] \
   [--outside-voice] \
+  [--since <reviewed_head of the earlier pass>] \
+  [--prior-findings <json file of earlier findings and dispositions>] \
   [--json]
 ```
 
@@ -51,6 +53,11 @@ your structured output (without editing, adding, or filtering the findings, and 
 explicitly by the user), do NOT substitute a Claude self-review — report the error (exit `5`
 = quota exhausted, no fallback allowed) so the review is recorded as incomplete. Only follow the in-agent procedure below if the user explicitly set
 `CROSS_REVIEW=off`.
+
+A pass after a fix round is dispatched with `--since` (it reads only the fix commits, so
+reviewed code is not re-opened) and `--prior-findings` (settled findings are not raised again
+unless the fix broke the resolution); pass both through as given. Why, and the file format:
+`docs/sprints/review-calibration.md`, "Bounded re-review".
 
 ## Scope
 
@@ -151,7 +158,14 @@ Order findings by severity and label each:
 - **Minor** — style, naming, nice-to-have refactors. Note only.
 
 Calibrate honestly — not everything is Critical, and a real Critical buried under ten Minors
-gets missed.
+gets missed. Keep at most five Minor findings — the five most useful — and end the summary with
+how many you dropped.
+
+Two more rules, reasoned in `docs/sprints/review-calibration.md` ("Bounded re-review"): when one
+defect appears in several places, report it once, naming the class (`location` the first place,
+`also_at` the rest); and a finding about lines this diff did not add or change is tagged
+`pre_existing` — reported, never blocking, unless the change makes the old defect reachable or
+worse, in which case it is a normal finding and says why.
 
 ## Return
 
@@ -161,7 +175,8 @@ gets missed.
    For a finding about runtime behaviour that one cheap command would demonstrate, add
    `repro: <command> → <expected output>` (structured output: `repro: {command, expected}`);
    the finding-verifier runs it, and a repro that does not show the failure refutes the
-   finding. No honest repro: omit it.
+   finding. No honest repro: omit it. A class finding adds `also_at: [file:line, …]`; a
+   pre-existing one adds `pre_existing: true` (in prose: `[pre-existing]`).
 2. Optionally, a trailing **Unverified observations** list for demoted low-confidence items.
 3. An explicit "no material issues found" when the diff is clean — do not invent findings to
    look thorough.
