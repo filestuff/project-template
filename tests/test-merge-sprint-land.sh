@@ -207,13 +207,14 @@ git worktree add -q "$R/.claude/worktrees/S-006-zeta" -b S-006-zeta main
 Z="$R/.claude/worktrees/S-006-zeta"
 mkdir -p "$Z/src" "$Z/docs/sprints/evidence/S-006"
 echo z >"$Z/src/zeta.txt"; echo stray >"$Z/src/stray.txt"; echo shot >"$Z/docs/sprints/evidence/S-006/out.txt"
+echo "run it with npm start" >"$Z/docs/sprints/VERIFY.md" # the run-and-check recipe: claim-exempt for every sprint
 git -C "$Z" add -A && git -C "$Z" commit -qm "S-006: zeta plus a stray file"
 prep S-006-zeta
 HEAD6=$(git rev-parse HEAD)
 set +e; out=$(bash "$MS" land S-006-zeta 2>&1); code=$?; set -e
 [[ $code -eq 6 ]] || { echo "expected land exit 6 for a path outside claims, got $code:"; echo "$out"; exit 1; }
 echo "$out" | grep -qx '  src/stray.txt' || { echo "exit 6 did not list the unclaimed path:"; echo "$out"; exit 1; }
-echo "$out" | grep -q 'src/zeta.txt\|evidence/S-006\|S-006-zeta.md' && { echo "exit 6 listed a claimed path, the evidence dir, or the sprint's own file:"; echo "$out"; exit 1; }
+echo "$out" | grep -q 'src/zeta.txt\|evidence/S-006\|S-006-zeta.md\|VERIFY.md' && { echo "exit 6 listed a claimed path, the evidence dir, VERIFY.md, or the sprint's own file:"; echo "$out"; exit 1; }
 [[ $(git rev-parse HEAD) == "$HEAD6" ]] || { echo "main moved on a failed claims check"; exit 1; }
 [[ -f docs/sprints/in-progress/S-006-zeta.md ]] || { echo "sprint file moved on a failed claims check"; exit 1; }
 bash "$R/scripts/sprint/lock.sh" continue land-S-006-zeta >/dev/null || { echo "lock not kept after exit 6"; exit 1; }

@@ -3,7 +3,11 @@
 # The lock is a directory inside the *common* git dir, so every worktree of
 # this repo resolves to the same path and `mkdir` gives atomic acquisition.
 #
-#   lock.sh acquire <label> [--wait <secs>]   # prints the release token on success
+#   lock.sh acquire <label> [--wait <secs>]   # prints the release token on success. Interrupted
+#                                             # (TERM/INT/HUP) before the owner file is written, it
+#                                             # takes the half-made lock down again; killed outright,
+#                                             # it leaves a lock with no owner file, which the next
+#                                             # acquire removes once it is a minute old.
 #   lock.sh continue <label>                  # succeed iff the lock is held with this label
 #   lock.sh release <token>
 #   lock.sh status                            # prints holder info; flags stale (>60 min)
@@ -18,6 +22,9 @@ OWNER_FILE="$LOCK_DIR/owner"
 STALE_SECS=3600
 
 print_holder() {
+  if [[ -d $LOCK_DIR && ! -f $OWNER_FILE ]]; then
+    echo "(no owner file: an acquire died after taking the lock and before recording who holds it — it clears itself after a minute, or now with 'lock.sh steal --force')"
+  fi
   if [[ -f "$OWNER_FILE" ]]; then
     grep -v '^TOKEN=' "$OWNER_FILE" # the token is the release credential — never print it
     local held_at now age
@@ -39,6 +46,18 @@ acquire)
   [[ "${3:-}" == "--wait" ]] && wait_secs=${4:?--wait needs seconds}
   deadline=$(($(date +%s) + wait_secs))
   until mkdir "$LOCK_DIR" 2>/dev/null; do
+    # A lock directory with no owner file that has not changed for a minute was left by an acquire
+    # that died between `mkdir` and writing the owner file (milliseconds apart): nobody holds it.
+    if [[ ! -f $OWNER_FILE && -n $(find "$LOCK_DIR" -maxdepth 0 -mmin +1 2>/dev/null) ]]; then
+      # rmdir, not rm -rf: between the test above and here another waiter may already have
+      # cleared this lock and taken a fresh one. rmdir fails once that holder's owner file
+      # exists, so a live lock is never deleted; removing its in-flight temp file at worst makes
+      # that acquire fail cleanly. Two holders is the outcome this must never produce.
+      echo "lock.sh: removing a half-made lock (no owner file, untouched for over a minute)" >&2
+      rm -f "$OWNER_FILE".tmp.* 2>/dev/null || true
+      rmdir "$LOCK_DIR" 2>/dev/null || true
+      continue
+    fi
     if (($(date +%s) >= deadline)); then
       echo "lock busy after ${wait_secs}s; current holder:" >&2
       print_holder >&2
@@ -46,6 +65,19 @@ acquire)
     fi
     sleep 5
   done
+  # Until the owner file is complete the lock is half-made. An interrupted acquire (TERM, INT,
+  # an error) takes it down again; one that is killed outright leaves it for the check above.
+  # It removes only what this process made: its own temp file, an owner file carrying its own
+  # token, and the directory if that leaves it empty — never a lock someone else now holds.
+  token=""
+  half_made_cleanup() {
+    rm -f "$OWNER_FILE.tmp.$$" 2>/dev/null || true
+    if [[ -n $token && -f $OWNER_FILE ]] && grep -qxF "TOKEN=$token" "$OWNER_FILE" 2>/dev/null; then rm -f "$OWNER_FILE"; fi
+    rmdir "$LOCK_DIR" 2>/dev/null || true
+  }
+  trap half_made_cleanup EXIT
+  trap 'exit 143' TERM
+  trap 'exit 130' INT HUP
   token=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
   {
     echo "LABEL=$label"
@@ -53,7 +85,9 @@ acquire)
     echo "TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     echo "EPOCH=$(date +%s)"
     echo "TOKEN=$token"
-  } >"$OWNER_FILE"
+  } >"$OWNER_FILE.tmp.$$"
+  mv "$OWNER_FILE.tmp.$$" "$OWNER_FILE" # the owner file appears whole or not at all
+  trap - EXIT TERM INT HUP
   echo "$token"
   ;;
 continue)

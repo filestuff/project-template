@@ -17,6 +17,7 @@ _Last updated: (bootstrap)._
 | Doc | Status | Last Verified | By Sprint | Notes |
 |-----|--------|---------------|-----------|-------|
 | `docs/TODOS.md` | Current | — | — | Deferred-work ledger; promote items via `/sprint create`. |
+| `docs/sprints/VERIFY.md` | Current | — | — | Project-owned run-and-check recipe (seeded, never overwritten); the agent that runs the app keeps it true. |
 
 ## History
 

@@ -271,6 +271,21 @@ for (const l of modes) {
   check(JSON.parse(read("full-overlay/scripts/sprint/routing.json")).cross_review.quota.preflight === true, "routing.json: cross_review.quota.preflight must default to true");
 }
 
+// 5b2. the run-and-check recipe (v1.32.0): docs/sprints/VERIFY.md ships in lite as a SEEDED, project-owned
+// template (never overwritten on upgrade), marked unfilled, ending on the honesty rule, and every place that
+// produces evidence points at it instead of copying it.
+{
+  const read = (rel) => readFileSync(join(REPO, rel), "utf8");
+  check((config.fileClasses?.seeded ?? []).includes("docs/sprints/VERIFY.md"), "template.config.json: docs/sprints/VERIFY.md must be a seeded file");
+  const v = read("lite/docs/sprints/VERIFY.md");
+  check(/Not yet filled in/.test(v), "VERIFY.md: the shipped file must say it is not yet filled in");
+  check(v.trimEnd().endsWith("Do not report that something works without the steps you ran and what you saw."), "VERIFY.md: the last line must be the rule about steps and observations");
+  for (const h of ["## Install and start", "## Exercise a change", "## Healthy", "## Known-flaky checks", "## Stop"]) check(v.includes(h), `VERIFY.md: missing the "${h}" section`);
+  check(!/\{\{/.test(v), "VERIFY.md: a seeded file with no placeholder entry must not contain {{…}}");
+  for (const rel of ["full-overlay/.claude/agents/sprint-executor.md", "full-overlay/.agents/agents/sprint-executor.md", "lite/docs/sprints/sprint-file-guide.md", "lite/docs/sprints/PROTOCOL.md", "full-overlay/docs/sprints/PROTOCOL.md"]) check(read(rel).includes("docs/sprints/VERIFY.md"), `${rel}: must point at docs/sprints/VERIFY.md where it describes running the app`);
+  check(read("lite/docs/DOC_HEALTH.md").includes("docs/sprints/VERIFY.md"), "lite/docs/DOC_HEALTH.md: must list VERIFY.md");
+}
+
 // 5c. the decider (v1.29.0): one agent definition per harness tree, the same duties in both; both workflows
 // drive it the same way; the policy, the orchestration doc and the arbiter all describe the same flow.
 {
