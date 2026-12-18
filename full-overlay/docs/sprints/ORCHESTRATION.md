@@ -703,6 +703,12 @@ differently than planned goes through `plan-flow` again.
 The summary you show the user at the end lists the questions the decider answered
 (`decider.mjs summary`, see "The decider") next to the taste rulings of the arbiter.
 
+Also run `node scripts/sprint/guard-blocks.mjs --since <wave start>` and put its output in
+that summary (`--wave W-<id>` narrows it when other sessions share the checkout, at the cost of
+blocks whose worktree the hook could not see). A guard block is the guard working, but an
+executor that kept hitting one (most likely an unattended run retrying something forbidden) is
+worth your look, and nothing else records it.
+
 The wave is over when no run is executing, nothing is `READY_TO_LAND` or parked, and
 `claims.mjs ready --wave W-<id>` admits nothing more (or the user stops it). After its
 sprints have all landed on `main`, dispatch one **`reviewer`** subagent
@@ -1100,7 +1106,8 @@ base — `git diff <pre_wave_sha>...HEAD` on `main`; same rule as the wave revie
 implicit branch-vs-main diff on `main` is empty; small fixes on `main` under the lock ride
 the final push, larger ones become follow-up sprints; Step 6's conditional outside-voice
 second pass applies here too, with the same `pre_wave_sha` base) → run wave Step 6's
-**proposal stage check** over the whole train's landed sprints →
+**proposal stage check** over the whole train's landed sprints → run
+`node scripts/sprint/guard-blocks.mjs --since <train start>` and put it in the closing summary (Step 6 says why) →
 `reserve-wave.sh --release W-<id>` for never-started
 members → final push per the T1 policy (auto → `push-main.sh --expect <train ids>`; otherwise
 the deploy-gate question first — under "hold" this is the train's one code-bearing push) + CI

@@ -43,6 +43,7 @@ check(text(orca, ".claude/settings.json").includes("Bash(npm run *)"), "…with 
 const cfg = JSON.parse(text(orca, "scripts/orca/config.json"));
 check(cfg.linear.project === "demo" && cfg.linear.team === "", "config.json renders with the project name and a blank team");
 check(cfg.usage?.lowPercent === 80 && cfg.usage?.exhaustedPercent === 95 && cfg.usage?.maxAgeMinutes === 30 && cfg.usage?.skipWhenLow === false, "config.json ships the usage section with the documented defaults");
+check(cfg.unattended?.maxWaveSize === 3 && cfg.unattended?.maxMinutes === 180, "config.json ships the unattended limits with the documented defaults");
 check(!orca.res.includes("unresolved"), "no unresolved placeholder in the orca render");
 for (const f of orca.files) {
   if (/\.(png|jpg|gif|ico|pdf)$/.test(f)) continue;
