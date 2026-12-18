@@ -185,4 +185,31 @@ const no = (res, re, msg) => check(res.code === 1 && /^ready-check: no — /.tes
   check(fresh.called("account", "list").length === 1, "a ready run asks orca exactly once");
 }
 
+// ---- --limits: the unattended limits the prompt reads with a command (v1.31.0)
+{
+  const r = ready();
+  r.setState({ account: usageLimits() });
+  let res = run(r, ["--limits"]);
+  check(res.code === 0 && res.line === "unattended limits: maxWaveSize=3 maxMinutes=180", `--limits prints the shipped defaults (${res.line})`);
+  check(r.called("account").length === 0, "--limits runs no check and never asks orca");
+  res = run(r, ["--limits", "--json"]);
+  check(res.code === 0 && JSON.stringify(JSON.parse(res.out)) === JSON.stringify({ maxWaveSize: 3, maxMinutes: 180 }), `--limits --json (${res.out})`);
+
+  const cfg = JSON.parse(r.read("scripts/orca/config.json"));
+  cfg.unattended = { maxWaveSize: 2, maxMinutes: 45 };
+  r.write("scripts/orca/config.json", JSON.stringify(cfg));
+  check(run(r, ["--limits"]).line === "unattended limits: maxWaveSize=2 maxMinutes=45", "config.json sets the limits");
+  cfg.unattended = { maxWaveSize: 0, maxMinutes: "soon" };
+  r.write("scripts/orca/config.json", JSON.stringify(cfg));
+  check(run(r, ["--limits"]).line === "unattended limits: maxWaveSize=3 maxMinutes=180", "a nonsense value falls back to the default");
+  cfg.unattended = { maxWaveSize: 5 };
+  r.write("scripts/orca/config.json", JSON.stringify(cfg));
+  check(run(r, ["--limits"]).line === "unattended limits: maxWaveSize=5 maxMinutes=180", "one key set, the other defaults");
+  delete cfg.unattended; // a seeded config.json written before this section existed
+  r.write("scripts/orca/config.json", JSON.stringify(cfg));
+  check(run(r, ["--limits"]).line === "unattended limits: maxWaveSize=3 maxMinutes=180", "a config.json without the section gets the defaults from the code");
+  r.write("scripts/orca/config.json", "{ not json");
+  check(run(r, ["--limits"]).code === 0 && /maxWaveSize=3/.test(run(r, ["--limits"]).line), "an unreadable config.json still works (defaults)");
+}
+
 done();

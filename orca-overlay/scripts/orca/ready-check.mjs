@@ -19,6 +19,12 @@
 //      reviews have a host-provider fallback, so it cannot stop a run.
 //
 //   ready-check.mjs [--root <repo-root>] [--json]
+//   ready-check.mjs --limits [--json] [--root <repo-root>]
+//
+// `--limits` runs no check: it prints the `unattended` limits from scripts/orca/config.json
+// (defaults when absent) and exits 0, so the unattended prompt can read them with a command.
+// The precheck runs before the session and cannot stop one mid-run — the limits are
+// instructions the session follows, not something this script enforces.
 //
 // Exit 0 ready · 1 not ready (ONE line on stdout says why). The root defaults to the repo this
 // script lives in — not the cwd — because an automation's precheck does not promise a cwd.
@@ -109,6 +115,13 @@ async function check() {
   if (gate.blocked) return { ready: false, reason: gate.blocked, ...(gate.usage ? { usage: gate.usage } : {}) };
   const reason = `${certified.length} certified, unblocked sprint${certified.length === 1 ? "" : "s"}: ${certified.map((s) => s.sprint).join(", ")}${gate.note ? ` (note: ${gate.note})` : ""}`;
   return { ready: true, reason, ready_sprints: certified.map((s) => s.sprint), ...(gate.usage ? { usage: gate.usage } : {}) };
+}
+
+if (argv.includes("--limits")) {
+  const { loadConfig } = await import("./orca-lib.mjs");
+  const u = loadConfig(root).cfg.unattended;
+  console.log(json ? JSON.stringify(u) : `unattended limits: maxWaveSize=${u.maxWaveSize} maxMinutes=${u.maxMinutes}`);
+  process.exit(0);
 }
 
 const res = await check();
