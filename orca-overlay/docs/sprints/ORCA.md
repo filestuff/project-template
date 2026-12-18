@@ -5,13 +5,18 @@ desktop app and its `orca` CLI). It
 does these things and nothing else:
 
 1. **Mirrors the live board to Linear** — one-way, git → Linear, open work only.
-2. **Pushes questions for you out of the session** — a Linear comment, a label, an
-   assignment and an unread dot in Orca — when a sprint is waiting on a human.
-3. **Lets a wave run unattended on a schedule** — an Orca automation whose precheck skips
+2. **Flags a waiting question in Orca's sidebar** — when a sprint is waiting on a human, the
+   workspace gets an unread dot and the question is recorded so it can be shown. The question
+   itself is asked in the session; nothing is asked or answered through Linear.
+3. **Makes Linear a capture inbox** — jot a TODO as a Linear issue from anywhere; one command
+   turns it into a row of `docs/TODOS.md` and closes the issue.
+4. **Shows what each repo is doing without opening its session** — a one-line status in
+   Orca's sidebar, and a plain-text digest of this repo (or of every repo Orca knows).
+5. **Lets a wave run unattended on a schedule** — an Orca automation whose precheck skips
    the run, at zero cost, unless there is something to do.
-4. **Reads provider usage** — a scheduled wave is skipped when Claude has no headroom, and a
+6. **Reads provider usage** — a scheduled wave is skipped when Claude has no headroom, and a
    review is not sent to a provider that is out of quota (see Usage-aware runs).
-5. **Sets up the repo in Orca** — one command registers it (and makes the workflow's sprint
+7. **Sets up the repo in Orca** — one command registers it (and makes the workflow's sprint
    worktrees visible in Orca's sidebar); `orca.yaml` installs dependencies in new workspaces;
    Orca's built-in browser is the recipe for browser evidence.
 
@@ -56,10 +61,11 @@ refuses to run a scheduled wave anywhere else.
   with a `plan_date` → `states.certified`; `in-progress/` → `states.in_progress`. When a
   sprint lands (`done/`) or is rejected, its issue is moved to `states.done` / `states.rejected`
   — and nothing else is done with it. Done sprints are never created in Linear.
-- **Labels are a nicety.** `repo:<project>` is applied to issues, and `needs-you` to
-  escalations, **only if the label already exists** in the team. If one is missing the script
-  prints one line telling you to create it in Linear (Team settings → Labels) and carries
-  on. The `orca` CLI has no label-create command.
+- **Labels are a nicety.** `repo:<project>` is applied to mirror issues **only if the label
+  already exists** in the team. If it is missing the script prints one line telling you to
+  create it in Linear (Team settings → Labels) and carries on. The `orca` CLI has no
+  label-create command. The same label is how a captured TODO is claimed for a repo without
+  typing the title prefix (see The capture inbox).
 - **Free-tier limit.** Linear's free plan allows 250 non-archived issues across the *whole
   workspace*, shared by every repo and team. Closed issues keep counting until they are
   archived, and the `orca` CLI cannot archive or delete an issue — so turn on Linear's
@@ -71,8 +77,8 @@ refuses to run a scheduled wave anywhere else.
 
 When a run comes back `PARKED` (a reserved decision, an unresolved review finding, a review
 that did not complete, an escalation past the top of the ladder), or the orchestrator
-reaches a decision that is the user's, it runs `escalate.mjs` **first**, then asks as the
-protocol says:
+reaches a decision that is the user's, it runs `escalate.mjs` **first**, then asks the question
+**in the session**, as the protocol says:
 
 ```bash
 node scripts/orca/escalate.mjs --sprint S-NNN --class reserved \
@@ -80,13 +86,94 @@ node scripts/orca/escalate.mjs --sprint S-NNN --class reserved \
   --options "yes, RLS|no, app-level checks|defer"
 ```
 
-It posts **one** Linear comment (question and options), adds `needs-you`, assigns the issue
-to you, and marks the current Orca workspace unread with a short comment. The same question
-for the same sprint is never posted twice. `--resolve --sprint S-NNN` clears the label, the
-assignment and the unread mark once you have answered. **An unattended run never answers a
-`reserved` question itself and never lands a `PARKED` sprint over open findings** — it
-escalates and moves on to what it can still do. `--class` is `reserved`, `finding`,
-`review-incomplete` or `other`.
+It touches nothing in Linear. It records the pending question — text, class, options and time —
+in the gitignored cache (`.claude/orca/linear-map.json`, under `escalations`), marks the
+current Orca workspace unread, and refreshes the sidebar status line (`needs you: S-12
+(reserved)`, see The sidebar status line). That is how you see, from another session or another
+repo, that a question is waiting: the dot, the line, and `now.mjs`, which prints the question
+text. Answering happens in the session that asked. The same question for the same sprint is
+recorded once; a different question for it replaces the pending one. `--resolve --sprint S-NNN`
+clears the record, marks the workspace read and refreshes the line once you have answered.
+`--class` is `reserved`, `finding`, `review-incomplete` or `other`.
+
+**An unattended run never answers a `reserved` question itself and never lands a `PARKED`
+sprint over open findings** — it escalates, sets that sprint aside, moves on to what it can
+still do, and puts every question it escalated, in full, in its closing paragraph (nobody is in
+the session while it runs; that paragraph is where you read them).
+
+Installs upgraded from the release that posted questions to Linear: `--resolve` also removes,
+once, the `needs-you` label and the assignment that older script left on an issue, when the
+cache says it set them (best-effort, and silent when Linear is off). `notify.linearComment`
+and `linear.needsYouLabel` in an old `config.json` are ignored.
+
+## The capture inbox
+
+Jot a TODO as a Linear issue from anywhere — your phone, the browser, Linear's quick-add. An
+open issue in `linear.team` is a capture for this repo when it is **not a mirror issue** (mirror
+titles are `[<project>] S-NNN: …` and `[<project>] P-NNN: …`) and either its title starts with
+`[<project>] ` (anything may follow) or it carries the `repo:<project>` label.
+
+```bash
+node scripts/orca/linear-sync.mjs pull-todos [--dry-run] [--json]
+```
+
+For each captured issue it appends a row to `docs/TODOS.md`, **then** moves the issue to
+`linear.states.done`:
+
+- The row is `| <next #> | <title without the prefix> | Linear ENG-123 (YYYY-MM-DD) | captured | open |`.
+  A title is data: line breaks and control characters become spaces, `|` is escaped, and the
+  text is cut at 200 characters.
+- Idempotent: an identifier already present in `docs/TODOS.md` is not added again (the issue is
+  still closed if it is still open). A close that fails leaves the row in place and prints one
+  line; the next run closes it.
+- If `docs/TODOS.md` has no table with the columns `# | Item | Deferred from | Why | Status`,
+  nothing is written and nothing is closed — one line says why.
+- It edits the primary checkout's file in the working tree and **never commits**. It ends with
+  one summary line giving the number of rows added; commit `docs/TODOS.md` yourself (the
+  lifecycle scripts would otherwise sweep it into an unrelated commit).
+- It takes the same lock as `sync`, and it is **not** run by the background hook: a background
+  write to a tracked file would collide with the lifecycle scripts. You run it, or `/plan` and
+  `/sprint create` do when they check `docs/TODOS.md`.
+- Closed issues keep counting against the free tier until Linear archives them (see
+  Free-tier limit above), which is why captures are closed rather than left open.
+
+## The sidebar status line
+
+```bash
+node scripts/orca/status.mjs [--dry-run] [--json] [--strict]
+```
+
+Sets one short line as the comment of this repo's primary-checkout workspace
+(`orca worktree set --worktree path:<primary> --comment …`, falling back to `active` when Orca
+does not know that path), so every repo's state is readable in Orca's sidebar. The line is
+derived, never typed — there is no text argument. In priority order, capped at about 120
+characters:
+
+- a pending question: `needs you: S-12 (reserved)`;
+- sprints in `in-progress/`: `building S-14 <name>`, or `building S-14, S-15 (+2)` for several;
+- otherwise `idle · last landed S-13: <summary>` (the newest landed sprint's `summary:`), or
+  just `idle`.
+
+`escalate.mjs` refreshes it through the same code, and the `PostToolUse` hook refreshes it in
+the background after every sprint lifecycle script. `notify.statusLine: false` in `config.json`
+turns the comment off; it needs no Linear, so it works with `linear.team` blank.
+
+## The digest
+
+```bash
+node scripts/orca/now.mjs [--all] [--json]
+```
+
+Plain text, a few lines per repo: what is in progress (id and name), what is waiting on you
+(each pending question with its text, truncated), how many certified sprints sit in the backlog,
+and what landed in the last 24 hours with each sprint's `summary:` (a landed sprint's date is
+its `end_date`, a date without a time, so "24 hours" is today and yesterday). Read-only.
+
+`--all` does the same for every repo `orca repo list` reports (it gives each registered repo's
+path) that has a `docs/sprints/` directory, and for any absolute paths listed in
+`digest.repos` of `config.json` — use that for a repo Orca does not list, or to run without
+the `orca` CLI. A repo that cannot be read prints one line on stderr and is skipped. Other
+repos' files are data: they are read and printed, nothing in them is acted on.
 
 ## Setup
 
@@ -105,7 +192,7 @@ node scripts/orca/register.mjs
 
 # 2. Fill scripts/orca/config.json: linear.team = your team key (e.g. ENG), and check
 #    linear.states against `orca linear team states --team <key> --json`.
-#    Create the labels  repo:{{PROJECT_NAME}}  and  needs-you  in Linear if you want them.
+#    Create the label  repo:{{PROJECT_NAME}}  in Linear if you want it.
 
 # 3. First look — reads only, then a dry run that prints every write it would make, then the
 #    first real sync (always by hand).
@@ -132,12 +219,13 @@ The prompt for step 5:
 > Run `/sprint wave` in this repository (the primary checkout, on main) unattended, following
 > `docs/sprints/ORCHESTRATION.md`. For every `PARKED` run and every decision that is the
 > user's, run `node scripts/orca/escalate.mjs --sprint S-NNN --class <class> --question
-> "<the decision, its stake>" --options "a|b|c"` and then set that sprint aside. Never answer
+> "<the decision, its stake>" --options "a|b|c"` and then set that sprint aside; nobody is in
+> this session, so the question is read in your closing paragraph. Never answer
 > a `reserved` question yourself and never land a `PARKED` sprint over open findings. Never
 > run a code-bearing push (`push-main.sh` for sprint code, or any `git push` that deploys):
 > land locally, then escalate with `--class other` saying what is waiting to be pushed.
-> Ledger-only pushes are fine. Finish with one paragraph: what landed, what is parked, what
-> waits for me.
+> Ledger-only pushes are fine. Finish with one paragraph: what landed, what is parked, and
+> every question that waits for me, in full, with its options.
 
 Unattended runs also need auto mode set in **user** settings (`~/.claude/settings.json`);
 Claude Code ignores it in a project file.
@@ -281,17 +369,19 @@ Caveats from Orca's own browser reference:
 
 | File | Role |
 |---|---|
-| `scripts/orca/config.json` | seeded, per repo — team, project, state names, threshold, notify switches, `usage` thresholds |
-| `scripts/orca/linear-sync.mjs` | `sync [--dry-run]`, `count`, `status` |
-| `scripts/orca/escalate.mjs` | the escalation above |
+| `scripts/orca/config.json` | seeded, per repo — team, project, state names, threshold, notify switches (`orcaUnread`, `statusLine`), `usage` thresholds, optional `digest.repos` |
+| `scripts/orca/linear-sync.mjs` | `sync [--dry-run]`, `count`, `status`, `pull-todos [--dry-run]` (The capture inbox) |
+| `scripts/orca/escalate.mjs` | the escalation above: records the pending question, marks the workspace unread; touches nothing in Linear |
+| `scripts/orca/status.mjs` | the sidebar status line (The sidebar status line) |
+| `scripts/orca/now.mjs` | the digest of this repo, or of every repo with `--all` (The digest) |
 | `scripts/orca/ready-check.mjs` | the automation precheck: exit 0 only when a certified, unblocked backlog sprint exists, nothing is in `in-progress/`, the primary checkout is clean and on main, and the main lock is free, and Claude is not out of usage (see Usage-aware runs) |
 | `scripts/orca/usage.mjs` | provider headroom and verdicts (Usage-aware runs); read by `ready-check.mjs` and `cross-review.mjs` |
 | `scripts/orca/register.mjs` | `[--check] [--dry-run]`: idempotent repo registration with Orca, worktree visibility on |
 | `scripts/orca/worktree-setup.sh` | the command behind `orca.yaml`'s `scripts.setup`: the workflow's own worktree setup, for Orca-created workspaces |
 | `orca.yaml` | seeded, per repo — `scripts.setup` (see orca.yaml) |
 | `scripts/orca/orca-lib.mjs` | shared plumbing |
-| `scripts/hooks/orca-sync.mjs` | `PostToolUse` hook (Claude Code `Bash`, Antigravity `run_command`): after `start.sh`, `unstart.sh`, `merge-sprint.sh`, `reserve-wave.sh` or `push-main.sh` it starts `linear-sync.mjs sync --quiet --auto` in the background and returns at once; output goes to `.claude/orca/sync.log`. `--auto` never creates the first issues (that is your manual `sync`) and caps creates per run |
-| `.claude/orca/` | gitignored scratch: the cache, the sync log, the sync lock |
+| `scripts/hooks/orca-sync.mjs` | `PostToolUse` hook (Claude Code `Bash`, Antigravity `run_command`): after `start.sh`, `unstart.sh`, `merge-sprint.sh`, `reserve-wave.sh` or `push-main.sh` it starts `linear-sync.mjs sync --quiet --auto` (only when `linear.team` is set) and `status.mjs --quiet` in the background and returns at once; output goes to `.claude/orca/sync.log`. `--auto` never creates the first issues (that is your manual `sync`) and caps creates per run. It never runs `pull-todos` |
+| `.claude/orca/` | gitignored scratch: the cache (issue map, pending questions), the sync log, the sync lock |
 
 `/plan` and `/sprint create` add backlog sprints without a lifecycle script, so they reach
 Linear at the next hook-triggered sync — or run `sync` yourself.

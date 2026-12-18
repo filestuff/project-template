@@ -4,6 +4,44 @@ All notable changes to the project-template payload. Downstream repos read these
 entries during `/template-upgrade` — write every bullet for the person running a
 repo that installed this template, not for template maintainers.
 
+## [1.30.0] - 2026-12-18
+
+**Questions stay in the session, and you can see what every session is building without opening
+it.** The briefs are in every tier; the rest is the orca add-on.
+
+- **Start and close briefs (all tiers).** A session starting a sprint first shows a short brief:
+  what is being built, why, what done looks like, and what it may need you for. It ends with a
+  close brief: what was built, how it was checked (and what was not), what was deferred with its
+  `docs/TODOS.md` rows, and what needs you. A wave or train shows one wave brief before launch (a
+  row per sprint) and one wave close brief at the end; the decider summary, arbiter rulings and
+  flagged review items now sit inside that brief, not beside it. The shape is defined once, in
+  `sprint-file-guide.md` §Start and close briefs. No new sprint-file fields and no new lint.
+- **Orca: escalation no longer touches Linear.** `escalate.mjs` used to post the question as a
+  Linear comment, add `needs-you` and assign the issue to you. It now records the question in the
+  gitignored cache, marks the Orca workspace unread and refreshes the sidebar status line; the
+  question is asked and answered in the session. Its flags are unchanged. After upgrading,
+  `--resolve` removes, once, a `needs-you` label or assignment the old script left behind.
+  `notify.linearComment` and `linear.needsYouLabel` in an existing `config.json` are ignored; you
+  can delete them, and the `needs-you` label in Linear.
+- **Orca: Linear as a capture inbox for TODOs.** Jot a TODO as a Linear issue titled
+  `[<project>] …` or labelled `repo:<project>`. `node scripts/orca/linear-sync.mjs pull-todos`
+  appends each as a row of `docs/TODOS.md` and then closes the issue. It never commits (commit
+  `docs/TODOS.md` yourself) and never runs from the background hook; `/plan` and `/sprint create`
+  run it where they already read that file. If your `docs/TODOS.md` table does not have the
+  template's five columns it writes nothing and says so. The mirror of open sprints is unchanged.
+- **Orca: a status line in the sidebar.** `scripts/orca/status.mjs` sets the primary checkout's
+  workspace comment to one derived line: `needs you: S-12 (reserved)`, `building S-14 <name>`, or
+  `idle · last landed S-13: <summary>`. The lifecycle hook refreshes it after `start.sh`,
+  `merge-sprint.sh` and the other lifecycle scripts, with or without a Linear team.
+  `notify.statusLine: false` turns it off.
+- **Orca: a digest.** `node scripts/orca/now.mjs` prints what is in progress, the questions
+  waiting on you, the certified backlog count and what landed today and yesterday. `--all` does
+  it for every repo Orca knows that has a sprint board, plus any paths in `digest.repos`.
+
+The status line and the unread dot were not exercised against a live Orca workspace, and
+`pull-todos` was not run against a real Linear team; both are covered by tests against a fake
+`orca`. Try `status.mjs --dry-run` and `pull-todos --dry-run` first.
+
 ## [1.29.1] - 2026-12-15
 
 **Orca add-on fixes found on the first real install.**

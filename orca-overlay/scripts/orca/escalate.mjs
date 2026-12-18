@@ -1,31 +1,32 @@
 #!/usr/bin/env node
-// Push a question for the human out of the session: when a sprint needs you (a PARKED run, a
-// reserved decision, an unresolved finding) the orchestrator runs this FIRST, so the question
-// reaches you in Linear and in Orca's sidebar instead of sitting in a terminal nobody is
-// watching. It never answers anything and never changes sprint state.
+// Flag a question for the human: when a sprint needs you (a PARKED run, a reserved decision, an
+// unresolved finding) the orchestrator runs this FIRST, then asks the question IN THE SESSION as
+// the protocol says. This script puts nothing in Linear. It records what is pending, so the
+// sidebar and `now.mjs` can show it, and marks the Orca workspace unread. It never answers
+// anything and never changes sprint state.
 //
 //   escalate.mjs --sprint S-NNN --question "<text>" [--class reserved|finding|review-incomplete|other]
 //                [--options "a|b|c"] [--dry-run] [--json] [--strict]
-//       1. posts ONE comment on the sprint's Linear issue (question + options)
-//       2. adds the `needs-you` label, if the team has it (otherwise prints how to create it)
-//       3. assigns the issue to you (`me`)
-//       4. marks the current Orca workspace unread, with a short comment
-//   escalate.mjs --resolve --sprint S-NNN [--strict]
-//       clears the label, the assignment it made, and the unread mark.
+//       1. records the pending question (text, class, options, time) in the gitignored cache,
+//          .claude/orca/linear-map.json → escalations[S-NNN]
+//       2. marks the Orca workspace unread and refreshes its status line (status.mjs:
+//          "needs you: S-NNN (reserved)")
+//   escalate.mjs --resolve --sprint S-NNN [--dry-run] [--json] [--strict]
+//       clears the pending record, marks the workspace read and refreshes the status line. For a
+//       repo upgraded from the release that DID post to Linear it also removes, once, the
+//       `needs-you` label and the assignment that older script left on the issue.
 //
-// Idempotent: what was sent is recorded in the gitignored cache (.claude/orca/linear-map.json),
-// so the same question for the same sprint is not posted twice; --resolve forgets it, so a
-// later re-ask goes out again.
+// Idempotent: the same question for the same sprint is not recorded (or re-flagged) twice;
+// --resolve forgets it, so a later re-ask is flagged again. A different question replaces the
+// pending one.
 //
-// Best-effort like everything in scripts/orca/: no `orca`, Linear not connected, or a failed
-// call → ONE line on stderr and exit 0 (--strict exits 1). Exit 2 = usage error. With
-// linear.team blank only the Orca unread mark is attempted.
+// Best-effort like everything in scripts/orca/: no `orca`, Orca not running or a failed call →
+// ONE line on stderr and exit 0 (--strict exits 1). Exit 2 = usage error.
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { runSync } from "./linear-sync.mjs";
+import { refreshStatus } from "./status.mjs";
 import {
-  acquireLock,
   describeFailure,
   issuesOf,
   loadConfig,
@@ -43,49 +44,28 @@ import {
 } from "./orca-lib.mjs";
 
 const CLASSES = ["reserved", "finding", "review-incomplete", "other"];
-const CLASS_LABEL = {
-  reserved: "a reserved decision — only you can make it",
-  finding: "an unresolved review finding",
-  "review-incomplete": "a review that did not complete",
-  other: "a question",
-};
 
 function usage(msg) {
   if (msg) console.error(`escalate: ${msg}`);
-  console.error('usage: escalate.mjs --sprint S-NNN --question "<text>" [--class reserved|finding|review-incomplete|other] [--options "a|b|c"] [--dry-run] [--json] [--strict]\n       escalate.mjs --resolve --sprint S-NNN [--strict]');
+  console.error('usage: escalate.mjs --sprint S-NNN --question "<text>" [--class reserved|finding|review-incomplete|other] [--options "a|b|c"] [--dry-run] [--json] [--strict]\n       escalate.mjs --resolve --sprint S-NNN [--dry-run] [--json] [--strict]');
   process.exit(2);
-}
-
-export function commentBody({ key, project, klass, question, options, fp }) {
-  const lines = [`**Needs you** — ${CLASS_LABEL[klass]} on ${key} (${project})`, "", question.trim()];
-  if (options.length) lines.push("", "Options:", ...options.map((o) => `- ${o}`));
-  lines.push("", "_Answer in the Orca session, or reply here. Raised by scripts/orca/escalate.mjs._", `(escalation ${fp})`);
-  return lines.join("\n");
 }
 
 export const fingerprint = (key, klass, question, options) => createHash("sha256").update(JSON.stringify([key, klass, question.trim(), options])).digest("hex").slice(0, 8);
 
-// The issue for `key` → { identifier } | { failure }. Cache first (it was verified when it was
-// written), then an exact-prefix search; a sprint that was never mirrored gets a one-key sync.
-function resolveIssue(root, cfg, key) {
+// ---- one-time cleanup for installs upgraded from the release that posted to Linear
+
+// An older escalate.mjs recorded `sent` (the comment fingerprints) and `assigned`; that is the
+// only trace it left of having labelled and assigned the issue.
+const leftBehindByOlderScript = (rec) => Object.keys(rec?.sent ?? {}).length > 0 || rec?.assigned === true;
+
+// The Linear issue of `key` → { identifier } | { failure }. Cache first, then an exact-prefix search.
+function findIssue(root, cfg, key) {
   const cached = readCache(root).issues[key]?.identifier;
   if (cached) return { identifier: cached };
-  const find = () => {
-    const r = orca(["linear", "list-issues", "--team", cfg.linear.team, "--query", titlePrefix(cfg.linear.project, key), ...wsArgs(cfg)]);
-    if (!r.ok) return { failure: r };
-    const hit = issuesOf(r.result).find((i) => parseTitle(i.title, cfg.linear.project)?.key === key);
-    return { identifier: hit?.identifier ?? null };
-  };
-  const first = find();
-  if (first.failure || first.identifier) return first;
-  const release = acquireLock(root);
-  if (!release) return first;
-  try {
-    const sync = runSync({ root, only: key });
-    return sync.ok && !sync.skipped ? find() : first;
-  } finally {
-    release();
-  }
+  const r = orca(["linear", "list-issues", "--team", cfg.linear.team, "--query", titlePrefix(cfg.linear.project, key), ...wsArgs(cfg)]);
+  if (!r.ok) return { failure: r };
+  return { identifier: issuesOf(r.result).find((i) => parseTitle(i.title, cfg.linear.project)?.key === key)?.identifier ?? null };
 }
 
 // Read-back for verbs that cannot be replayed by write id: did the change land? → true | false | null
@@ -94,15 +74,29 @@ const landedWhen = (identifier, ws, pred) => () => {
   return r.ok ? Boolean(pred(r.result?.issue ?? {})) : null;
 };
 
-function teamLabelNames(cfg) {
-  const r = orca(["linear", "team", "labels", "--team", cfg.linear.team, ...wsArgs(cfg)]);
-  return r.ok ? (r.result?.labels ?? []).map((l) => String(l.name ?? "")) : null;
-}
-
-function worktreeNote(args, notes) {
-  const r = orca(["worktree", "set", "--worktree", "active", ...args]);
-  if (!r.ok) notes.push(`Orca workspace not updated: ${describeFailure(r)}`);
-  return r.ok;
+// Removes the needs-you label and the assignment the older script left. → { done: [...], failure? }
+function undoOlderScript(root, cfg, key, rec) {
+  const done = [];
+  const found = findIssue(root, cfg, key);
+  if (found.failure) return { done, failure: found.failure };
+  const id = found.identifier;
+  if (!id) return { done };
+  const ws = wsArgs(cfg);
+  const labelWanted = cfg.linear.needsYouLabel ?? "needs-you"; // only an old config still carries this key
+  const labels = orca(["linear", "team", "labels", "--team", cfg.linear.team, ...ws]);
+  if (!labels.ok) return { done, failure: labels };
+  const real = resolveName((labels.result?.labels ?? []).map((l) => String(l.name ?? "")), labelWanted);
+  if (real) {
+    const r = orcaWrite(["linear", "label", "remove", id, "--label", real, ...ws], { landed: landedWhen(id, ws, (i) => !(i.labels ?? []).some((l) => l.name === real)) });
+    if (!r.ok) return { done, failure: r };
+    done.push(`removed the old ${real} label from ${id}`);
+  }
+  if (rec.assigned === true) {
+    const r = orcaWrite(["linear", "assignee", "clear", id, ...ws], { landed: landedWhen(id, ws, (i) => !i.assignee) });
+    if (!r.ok) return { done, failure: r };
+    done.push(`cleared the old assignment on ${id}`);
+  }
+  return { done };
 }
 
 function main() {
@@ -132,99 +126,61 @@ function main() {
     notes.push(failed);
   };
 
-  const cache = readCache(root);
-  cache.escalations[key] ??= { sent: {}, assigned: false };
-  const sent = cache.escalations[key];
-  sent.sent ??= {};
   const fp = fingerprint(key, klass, question, options);
+  const cache = readCache(root);
+  const rec = cache.escalations[key] ?? {};
+  let line = null;
 
-  // ---- Linear side
-  let identifier = null;
-  if (enabled) {
-    const found = resolveIssue(root, cfg, key);
-    if (found.failure) fail(found.failure);
-    else if (found.identifier) identifier = found.identifier;
-    else notes.push(`no Linear issue for ${key} — run \`node scripts/orca/linear-sync.mjs sync\``);
-  }
-
-  if (identifier && !failed) {
-    const ws = wsArgs(cfg);
-    const label = cfg.linear.needsYouLabel;
-    if (f.resolve) {
-      if (f["dry-run"]) done.push(`would clear label/assignment on ${identifier}`);
-      else {
-        const labels = label ? teamLabelNames(cfg) : null;
-        if (label && labels && resolveName(labels, label)) {
-          const real = resolveName(labels, label);
-          const r = orcaWrite(["linear", "label", "remove", identifier, "--label", real, ...ws], { landed: landedWhen(identifier, ws, (i) => !(i.labels ?? []).some((l) => l.name === real)) });
-          if (r.ok) done.push(`removed label ${label}`);
-          else fail(r);
-        }
-        if (sent.assigned) {
-          const r = orcaWrite(["linear", "assignee", "clear", identifier, ...ws], { landed: landedWhen(identifier, ws, (i) => !i.assignee) });
-          if (r.ok) {
-            sent.assigned = false;
-            done.push("cleared assignee");
-          } else fail(r);
-        }
-        sent.sent = {};
-      }
-    } else if (sent.sent[fp]) {
-      done.push(`already escalated (${identifier}) — nothing re-sent`);
-    } else if (f["dry-run"]) {
-      done.push(`would comment on ${identifier}, label ${label}, assign to me`);
+  if (f.resolve) {
+    if (f["dry-run"]) {
+      done.push(`would clear the pending question${leftBehindByOlderScript(rec) && enabled ? ", the old needs-you label and assignment" : ""}, mark the workspace read and refresh its status line`);
     } else {
-      if (cfg.notify.linearComment) {
-        const body = commentBody({ key, project: cfg.linear.project, klass, question, options, fp });
-        const landed = () => {
-          const r = orca(["linear", "issue", identifier, "--comments", ...ws]);
-          return r.ok ? (r.result?.comments ?? []).some((c) => String(c.body ?? "").includes(`(escalation ${fp})`)) : null;
-        };
-        const r = orcaWrite(["linear", "comment", "add", identifier, "--body-file", "-", ...ws], { input: body, landed });
-        if (r.ok) {
-          sent.sent[fp] = new Date().toISOString();
-          done.push(`commented on ${identifier}`);
-        } else fail(r);
-      } else sent.sent[fp] = new Date().toISOString();
-      if (!failed && label) {
-        const labels = teamLabelNames(cfg);
-        const real = labels ? resolveName(labels, label) : null;
-        if (real) {
-          const r = orcaWrite(["linear", "label", "add", identifier, "--label", real, ...ws], { landed: landedWhen(identifier, ws, (i) => (i.labels ?? []).some((l) => l.name === real)) });
-          if (r.ok) done.push(`labelled ${real}`);
-          else fail(r);
-        } else if (labels) notes.push(`Linear label "${label}" does not exist in team ${cfg.linear.team} — create it in Linear (Team settings → Labels) to filter on questions for you`);
+      // The older script's leftovers first: only when the cache says it set them, only with Linear on.
+      let keep = null;
+      if (enabled && leftBehindByOlderScript(rec)) {
+        const undone = undoOlderScript(root, cfg, key, rec);
+        done.push(...undone.done);
+        if (undone.failure) {
+          fail(undone.failure);
+          keep = { sent: rec.sent ?? {}, assigned: rec.assigned === true }; // retry on the next --resolve
+        }
       }
-      if (!failed) {
-        const r = orcaWrite(["linear", "assignee", "set", identifier, "--me", ...ws], { landed: landedWhen(identifier, ws, (i) => i.assignee) });
-        if (r.ok) {
-          sent.assigned = true;
-          done.push("assigned to you");
-        } else fail(r);
+      try {
+        const fresh = readCache(root); // a sync may have written meanwhile — only our entry is ours
+        if (keep) fresh.escalations[key] = keep;
+        else delete fresh.escalations[key];
+        writeCache(root, fresh);
+        done.push("pending question cleared");
+      } catch {
+        // the cache is an optimisation
       }
+      const s = refreshStatus(root, cfg, { unread: false });
+      line = s.line;
+      if (s.ok && !s.skipped) done.push("workspace marked read, status line refreshed");
+      else if (!s.ok) fail(s.failure);
     }
-  }
-
-  // ---- Orca side (independent of Linear: works with linear.team blank)
-  if (cfg.notify.orcaUnread && !f["dry-run"]) {
-    const ref = identifier ? ` (${identifier})` : "";
-    const ok = f.resolve
-      ? worktreeNote(["--read", "--comment", ""], notes)
-      : worktreeNote(["--unread", "--comment", `needs you: ${key} ${klass} question${ref}`], notes);
-    if (ok) done.push(f.resolve ? "workspace marked read" : "workspace marked unread");
-  }
-
-  if (!f["dry-run"]) {
+  } else if (rec.fp === fp && typeof rec.question === "string") {
+    done.push("already pending — nothing re-flagged");
+  } else if (f["dry-run"]) {
+    done.push("would record the question, mark the workspace unread and refresh its status line");
+  } else {
+    const at = new Date().toISOString();
     try {
-      const fresh = readCache(root); // a sync may have written meanwhile — only our entry is ours
-      fresh.escalations[key] = sent;
+      const fresh = readCache(root);
+      // carry an older script's leftovers along so --resolve can still undo them
+      fresh.escalations[key] = { ...(fresh.escalations[key] ?? {}), fp, class: klass, question, options, at };
       writeCache(root, fresh);
-    } catch {
-      // the cache is an optimisation
+      done.push("question recorded");
+    } catch (e) {
+      notes.push(`could not record the question (${safe(e.message, 80)}) — the sidebar will not show it`);
     }
+    const s = refreshStatus(root, cfg, { unread: true });
+    line = s.line;
+    if (s.ok && !s.skipped) done.push("workspace marked unread, status line refreshed");
+    else if (!s.ok) fail(s.failure);
   }
 
-  if (f.json) console.log(JSON.stringify({ ok: !failed, sprint: key, identifier, fingerprint: fp, done, notes }, null, 2));
+  if (f.json) console.log(JSON.stringify({ ok: !failed, sprint: key, fingerprint: fp, status: line, done, notes }, null, 2));
   else {
     for (const d of done) console.log(`escalate: ${key}: ${d}`);
     for (const n of notes) console.error(`escalate: ${safe(n, 300)}`);

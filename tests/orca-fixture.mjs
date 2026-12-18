@@ -118,7 +118,7 @@ export function makeRepo({ team = "ENG", project = "demo", threshold = 200, with
   execFileSync("git", ["init", "-q", "-b", "main", root]);
   git(root, "config", "user.email", "t@example.com");
   git(root, "config", "user.name", "t");
-  for (const f of ["orca-lib", "linear-sync", "escalate", "ready-check", "usage", "register"]) copy(`orca-overlay/scripts/orca/${f}.mjs`, root, `scripts/orca/${f}.mjs`);
+  for (const f of ["orca-lib", "linear-sync", "escalate", "ready-check", "usage", "register", "status", "now"]) copy(`orca-overlay/scripts/orca/${f}.mjs`, root, `scripts/orca/${f}.mjs`);
   copy("orca-overlay/scripts/hooks/orca-sync.mjs", root, "scripts/hooks/orca-sync.mjs");
   copy("lite/scripts/sprint/paths.mjs", root, "scripts/sprint/paths.mjs");
   copy("full-overlay/scripts/sprint/frontmatter.mjs", root, "scripts/sprint/frontmatter.mjs");

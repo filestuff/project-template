@@ -9,6 +9,8 @@
 //   account  the `result` of `orca account list` (tests build it with usageLimits() in
 //            tests/orca-fixture.mjs); absent = the command is unsupported (an old Orca) → an error.
 //            { "$fail": "<code>" } makes it fail with that error code.
+//   worktrees  optional: the paths `orca worktree set --worktree path:<p>` knows; a `path:` selector
+//            outside the list fails with worktree_not_found (`active` always works). Absent = any path works.
 //   repos    the registered repos `orca repo list` returns, [{ id, path, kind, displayName,
 //            externalWorktreeVisibility }]; `repo add` appends (visibility "hide", Orca's default),
 //            `repo set --repo path:<p> --external-worktree-visibility show|hide|inherit` edits.
@@ -86,6 +88,10 @@ switch (cmd) {
   case "linear list-issues": {
     let rows = state.issues.filter((i) => has("include-archived") || !i.archived);
     if (flag("state") === "open") rows = rows.filter((i) => !["completed", "canceled"].includes(i.state.type));
+    for (const name of flagAll("label")) {
+      if (!(state.labels ?? []).includes(name)) fail("linear_invalid_label", `no label ${name}`);
+      rows = rows.filter((i) => (i.labels ?? []).some((l) => (l.name ?? l) === name));
+    }
     if (has("query")) rows = state.searchBroken ? [] : rows.filter((i) => i.title.toLowerCase().includes(flag("query").toLowerCase()));
     if (has("limit") && Number(flag("limit")) > 250) fail("invalid_argument", "Too big: expected number to be <=250");
     if (has("limit")) rows = rows.slice(0, Number(flag("limit")));
@@ -194,11 +200,14 @@ switch (cmd) {
     out({ repo });
     break;
   }
-  case "worktree set":
-    state.worktree = { unread: has("unread") ? true : has("read") ? false : (state.worktree?.unread ?? false), comment: flag("comment") ?? state.worktree?.comment ?? "" };
+  case "worktree set": {
+    const sel = flag("worktree") ?? "";
+    if (sel.startsWith("path:") && state.worktrees && !state.worktrees.includes(sel.slice(5))) fail("worktree_not_found", `no worktree ${sel}`);
+    state.worktree = { selector: sel, unread: has("unread") ? true : has("read") ? false : (state.worktree?.unread ?? false), comment: flag("comment") ?? state.worktree?.comment ?? "" };
     save();
     out({ worktree: state.worktree });
     break;
+  }
   default:
     fail("unknown_command", joined);
 }

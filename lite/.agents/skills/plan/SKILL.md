@@ -36,7 +36,7 @@ Every user decision routes through `ask_question` (2–4 concrete options, recom
 
 ### Phase 2: Sprint Breakdown
 
-1. **Scope-gate**: run the decision ladder (`docs/ENGINEERING_PRINCIPLES.md`), run `search_web` for new patterns/infra, log deferrable work to `docs/TODOS.md`, flag complexity smell (>8 files in one sprint or >2 new services/stores) via `ask_question`.
+1. **Scope-gate**: run the decision ladder (`docs/ENGINEERING_PRINCIPLES.md`), run `search_web` for new patterns/infra, check `docs/TODOS.md` for items to absorb (when `scripts/orca/linear-sync.mjs` exists, run `node scripts/orca/linear-sync.mjs pull-todos` first — it appends TODOs captured in Linear — and commit that file with this step's changes), log deferrable work to `docs/TODOS.md`, flag complexity smell (>8 files in one sprint or >2 new services/stores) via `ask_question`.
 2. **Identify natural sprint boundaries**: when the repo is unfamiliar or breakdown exceeds ~5 sprints, dispatch parallel `research` subagents (`invoke_subagent`) per candidate slice to measure file regions, shared modules, and contracts before cutting.
 3. **Cut for parallelism**: disjoint vertical file regions (`touches:`), minimal `depends_on` edges, explicit `Produces` / `Consumes` contracts, boundary test.
 4. **Settle boundaries**: gated mode records taste decisions for Phase 4's approval gate; interactive mode confirms via `ask_question`.

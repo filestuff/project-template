@@ -55,6 +55,10 @@ Do NOT silently skip unmet dependencies.
 
 Work happens on the current branch by default; use a feature branch if the user prefers.
 
+Then show the user the **start brief** (shape: `sprint-file-guide.md` §Start and close
+briefs) before the long work begins. They switch between sessions and repos, and this is what
+re-orients them.
+
 ### Step 4: Doc Drift Validation (token-optimized)
 
 Two gates keep this cheap:
@@ -383,6 +387,9 @@ next reviewer acts on.
    keep waiting or say it is unverified; "no red run listed" is not evidence. Cite the run IDs
    for the pushed SHA. (No CI? skip this step.) A held push carries this check
    with it — it runs whenever the push happens.
+
+Last, show the user the **close brief** (`sprint-file-guide.md` §Start and close briefs). It
+is also the last thing a session that stops without landing shows.
 
 ---
 

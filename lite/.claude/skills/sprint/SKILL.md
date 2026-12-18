@@ -74,6 +74,9 @@ commit atomically per deliverable; run `scripts/sprint/gate.sh --scoped --sprint
 each commit — the full gate when the project set no scoped command; run the bare `gate.sh` once
 before closing).
 
+Before the long work begins, show the **start brief** (`docs/sprints/sprint-file-guide.md`
+§Start and close briefs).
+
 ### `/sprint done [S-NNN]`
 
 Execute **Phase 3: Post-Sprint** from `docs/sprints/PROTOCOL.md`: acceptance-criteria
@@ -89,7 +92,8 @@ paste commits under `### Commits`, **`node scripts/sprint/close-check.mjs <file>
 S-NNN)/`, flip frontmatter, `node scripts/sprint/ledger.mjs` (regenerates the Done rows),
 commit `sprint: complete S-NNN — [name]` → **deploy
 gate**: ask before `git push` (PROTOCOL Phase 3 Step 4 — pushing main triggers any
-connected auto-deploy).
+connected auto-deploy) → show the **close brief** (same section) as the last thing the user
+sees.
 
 ### `/sprint create [title]`
 
@@ -105,6 +109,9 @@ connected auto-deploy).
 1. `node scripts/sprint/paths.mjs next-id` — the next number (never glob for it: ids live
    in five kinds of folder, and a missed one reuses an id).
 2. **Check `docs/TODOS.md`** for deferred items this sprint could absorb; offer them.
+   When `scripts/orca/linear-sync.mjs` exists, run `node scripts/orca/linear-sync.mjs
+   pull-todos` first — it appends TODOs captured in Linear to `docs/TODOS.md` — and commit
+   that file with the rest of this step's changes.
 3. Copy `docs/sprints/SPRINT_TEMPLATE.md` → `docs/sprints/backlog/S-{NNN}-{kebab-title}.md`
    and delete its `<!-- guide: … -->` comments (rules: `docs/sprints/sprint-file-guide.md`).
 4. Fill frontmatter: sprint ID, `status: backlog`, goal from title, a concise `short:` label.

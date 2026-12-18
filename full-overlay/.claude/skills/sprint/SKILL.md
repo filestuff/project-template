@@ -137,7 +137,9 @@ mode, then install deps) →
 DOC_HEALTH-gated + tag-scoped doc validation → 2–4 architectural tradeoff questions.
 Then begin executing deliverables sequentially per **Phase 2: Execution** (commit atomically
 per deliverable, run `scripts/sprint/gate.sh --scoped --sprint S-NNN` before each commit (the full gate unless the project set a scoped command in `gate.json`; the full gate then runs at landing), and respect the
-**claims-discipline rule**: `claims.mjs check` before touching any unclaimed file).
+**claims-discipline rule**: `claims.mjs check` before touching any unclaimed file). Before
+the long work begins, show the **start brief** (`docs/sprints/sprint-file-guide.md` §Start
+and close briefs).
 
 ### `/sprint done [S-NNN]`
 
@@ -166,7 +168,8 @@ lands the code) → **deploy gate**: ask via AskUserQuestion — **Push now (dep
 `verify-ci.sh <sha> --base <old>` command it prints — exit 2 is not green; Phase 3 Step 6)
 or **Hold** (keep commits local; report that main is ahead of origin — the board surfaces
 it; push later with `push-main.sh --expect S-NNN`, which carries the CI check with it) →
-`worktree-link.sh teardown` → exit + remove the worktree and branch (Phase 3 Step 6).
+`worktree-link.sh teardown` → exit + remove the worktree and branch (Phase 3 Step 6) → show
+the **close brief** (same section) as the last thing the user sees.
 
 ### `/sprint create [title]`
 
@@ -182,6 +185,9 @@ it; push later with `push-main.sh --expect S-NNN`, which carries the CI check wi
 1. `node scripts/sprint/paths.mjs next-id` — the next number, on main (never glob for it:
    ids live in five kinds of folder, and a missed one reuses an id).
 2. **Check `docs/TODOS.md`** for deferred items this sprint could absorb; offer them.
+   When `scripts/orca/linear-sync.mjs` exists, run `node scripts/orca/linear-sync.mjs
+   pull-todos` first — it appends TODOs captured in Linear to `docs/TODOS.md` — and commit
+   that file with the rest of this step's changes.
 3. Copy `docs/sprints/SPRINT_TEMPLATE.md` → `docs/sprints/backlog/S-{NNN}-{kebab-title}.md`
    and delete its `<!-- guide: … -->` comments (rules: `docs/sprints/sprint-file-guide.md`).
 4. Fill frontmatter: sprint ID, `status: backlog`, goal from title, a concise `short:` label
@@ -338,7 +344,9 @@ Run the backlog's parallel-safe work as a **rolling wave**. **Defer to
    executes on the model and effort its `tier:` routes to (`routine` / `standard` /
    `complex` / `critical` — assigned by the planner, `docs/sprints/tier-rubric.md`), is
    reviewed independently at that tier's reviewer setting, has its findings verified and
-   fixed, and notifies you on its own when it ends.
+   fixed, and notifies you on its own when it ends. Before launching, show one **wave
+   brief** (a table, a row per sprint) instead of a start brief per sprint — shape in
+   ORCHESTRATION Step 4.
 6. **Land what is ready, in batches, while the rest still run**:
    `assemble-train.sh` → one bare (full) `gate.sh` run → `merge-sprint.sh prepare / land --sprints /
    finish` (paste each run's `review_record` into the done-file and record its `outcome`). Act on `PARKED`,
@@ -352,7 +360,9 @@ Run the backlog's parallel-safe work as a **rolling wave**. **Defer to
    member touched it), then per the push policy
    `bash scripts/sprint/push-main.sh --expect <the wave's own sprint ids>` — the wave's
    single CI-triggering push — and verify CI green once with `verify-ci.sh` (PROTOCOL
-   Phase 3 Step 6; ORCHESTRATION Step 6 for red-run recovery).
+   Phase 3 Step 6; ORCHESTRATION Step 6 for red-run recovery). The summary you show the user
+   is one **wave close brief** (`sprint-file-guide.md` §Start and close briefs), as
+   ORCHESTRATION Step 6 describes, not a second summary beside it.
 
 Optional `N` caps how many sprints are in flight at once. Without the Workflow tool, do
 the same by hand (ORCHESTRATION "Without the Workflow tool"). Keep the durable ledger in
@@ -392,7 +402,8 @@ subset with the full gate mandatory at sprint boundaries. Ledger:
 `.claude/sprint-orchestration/W-<id>/train-progress.md` (per-sprint boundary SHAs). Close:
 post-train `reviewer` over merged main (plus the conditional outside-voice second reviewer,
 ORCHESTRATION Step 6/T7), release leftovers, final `push-main.sh --expect <train ids>` (gated per the T1 policy)
-+ CI verify, remove the train worktree/branch.
++ CI verify, remove the train worktree/branch. Show one wave brief before the first run and
+one wave close brief at the end (ORCHESTRATION T5, T7).
 
 ## No Arguments
 

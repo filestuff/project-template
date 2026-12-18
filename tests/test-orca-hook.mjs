@@ -76,19 +76,27 @@ const silent = (res) => res.code === 0 && res.out === "" && res.err === "";
   r.setState({ faults: [] });
 
   // blank team / missing script / missing config: does nothing, calls nothing
+  // The status line (status.mjs) needs no Linear, so what these cases rule out is any LINEAR call.
+  const linear = (r) => r.calls().filter((c) => c.argv[0] === "linear");
   const blank = makeRepo({ team: "" });
-  check(silent(hook(blank, bash("bash scripts/sprint/start.sh S-001"))) && blank.calls().length === 0, "blank linear.team: nothing happens");
+  check(silent(hook(blank, bash("bash scripts/sprint/start.sh S-001"))) && linear(blank).length === 0, "blank linear.team: no Linear call (only the sidebar status line is refreshed)");
   const noCfg = seeded();
   rmSync(join(noCfg.root, "scripts/orca/config.json"));
+  noCfg.clearLog();
   check(silent(hook(noCfg, bash("bash scripts/sprint/start.sh S-001"))) && noCfg.calls().length === 0, "no config.json: nothing happens");
   const noScript = seeded();
   rmSync(join(noScript.root, "scripts/orca/linear-sync.mjs"));
-  check(silent(hook(noScript, bash("bash scripts/sprint/start.sh S-001"))) && noScript.calls().length === 0, "no linear-sync.mjs: nothing happens");
+  noScript.clearLog();
+  check(silent(hook(noScript, bash("bash scripts/sprint/start.sh S-001"))) && linear(noScript).length === 0, "no linear-sync.mjs: no Linear call");
+  const noStatus = seeded();
+  rmSync(join(noStatus.root, "scripts/orca/status.mjs"));
+  noStatus.clearLog();
+  check(silent(hook(noStatus, bash("bash scripts/sprint/start.sh S-001"))) && noStatus.called("worktree").length === 0 && fired(noStatus), "no status.mjs: the sync still runs, no workspace call");
 
   // before the first manual sync, --auto refuses to create anything
   const fresh = makeRepo();
   fresh.write("docs/sprints/backlog/S-001-a.md", sprintFile({ id: "S-001" }));
-  check(silent(hook(fresh, bash("bash scripts/sprint/start.sh S-001"))) && fresh.state().issues.length === 0 && fresh.calls().length === 0, "before the first manual sync the hook creates nothing");
+  check(silent(hook(fresh, bash("bash scripts/sprint/start.sh S-001"))) && fresh.state().issues.length === 0 && linear(fresh).length === 0, "before the first manual sync the hook creates nothing");
 }
 
 // ---- default mode: detached, returns at once, the sync still happens
@@ -102,6 +110,8 @@ const silent = (res) => res.code === 0 && res.out === "" && res.err === "";
   const deadline = Date.now() + 15_000;
   while (!fired(r) && Date.now() < deadline) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
   check(fired(r), "…and the background sync ran");
+  while (r.called("worktree", "set").length === 0 && Date.now() < deadline) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+  check(r.called("worktree", "set").length === 1, "…and so did the sidebar status refresh");
   check(existsSync(join(r.root, ".claude/orca/sync.log")) && existsSync(join(r.root, ".claude/orca/.gitignore")), "its output goes to the gitignored .claude/orca/sync.log");
 }
 

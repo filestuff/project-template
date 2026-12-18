@@ -15,6 +15,11 @@
 //       Non-archived issues in the whole Linear workspace vs linear.issueWarnThreshold.
 //   linear-sync.mjs status [--json]
 //       Config, whether `orca` and Linear are reachable, and the key → issue mapping.
+//   linear-sync.mjs pull-todos [--dry-run] [--json] [--strict]
+//       The capture inbox: an open issue in the team that belongs to this repo ("[<project>] …"
+//       or labelled repo:<project>) and is NOT a mirror issue becomes a row of docs/TODOS.md,
+//       then is moved to the done state. Edits the working-tree file only, never commits.
+//       Run by a person or by /plan and /sprint create — never from the background hook.
 //
 // Identity without write-back: an issue belongs to a sprint by its TITLE —
 // "[<project>] S-NNN: <sprint name>" (proposals: "[<project>] P-NNN: <title>"). Issues are
@@ -24,7 +29,7 @@
 //
 // Best-effort: no `orca` on PATH, Linear not connected, or a failed call → ONE line on stderr
 // and exit 0 (--strict exits 1 instead). Exit 2 is a usage error.
-import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseFrontmatter } from "../sprint/frontmatter.mjs";
@@ -75,10 +80,11 @@ const asList = (v) => (Array.isArray(v) ? v.map(String) : []);
 
 // Open sprints (backlog/, in-progress/) with the fields the mirror needs. A file whose
 // frontmatter does not parse is skipped with a warning — one bad file never stops the sync.
-function readOpenSprints(root, warnings) {
+// `states` narrows it (status.mjs and now.mjs only want "in-progress", or "backlog").
+export function readOpenSprints(root, warnings, states = ["backlog", "in-progress"]) {
   const out = [];
   for (const f of listSprintFiles(root)) {
-    if (f.state !== "backlog" && f.state !== "in-progress") continue;
+    if (!states.includes(f.state)) continue;
     try {
       const text = readFileSync(f.file, "utf8");
       const { fields, lines, bodyStart } = parseFrontmatter(text);
@@ -92,6 +98,27 @@ function readOpenSprints(root, warnings) {
     }
   }
   return out;
+}
+
+// The most recently landed sprints, newest first: { key, num, end (YYYY-MM-DD | null), name,
+// summary (string | null) }. Cheap on purpose — only the `scan` highest-numbered files of done/
+// are opened (a sprint that landed lately almost always has one of the highest numbers), so a
+// board with hundreds of finished sprints costs a directory listing and a few small reads.
+export function readLanded(root, { scan = 60 } = {}) {
+  const files = listSprintFiles(root).filter((f) => f.state === "done").sort((a, b) => b.num - a.num).slice(0, scan);
+  const out = [];
+  for (const f of files) {
+    try {
+      const { fields } = parseFrontmatter(readFileSync(f.file, "utf8"));
+      const end = /^\d{4}-\d{2}-\d{2}/.exec(String(fields.end_date ?? ""))?.[0] ?? null;
+      const summary = String(fields.summary ?? "").trim();
+      const name = String(fields.short ?? "").trim() || f.name.replace(/^S-\d+-/, "").replace(/\.md$/, "").replace(/-/g, " ");
+      out.push({ key: f.id, num: f.num, end, name, summary: summary || null });
+    } catch {
+      // an unreadable file is simply not a candidate
+    }
+  }
+  return out.sort((a, b) => String(b.end ?? "").localeCompare(String(a.end ?? "")) || b.num - a.num);
 }
 
 // Proposals that carry a header. One without a `status:` (a plan filed as-is, or pre-header)
@@ -443,6 +470,7 @@ export function runSync({ root = rootDir(), dryRun = false, auto = false, only =
       cache.team = loaded.cfg.linear.team;
       cache.project = loaded.cfg.linear.project;
       cache.syncedAt = new Date().toISOString();
+      cache.escalations = readCache(root).escalations; // escalate.mjs may have written meanwhile — its records are not ours to overwrite
       writeCache(root, cache);
     }
   } catch (e) {
@@ -451,6 +479,7 @@ export function runSync({ root = rootDir(), dryRun = false, auto = false, only =
     out.failure = e.failure;
     if (out.executed) {
       try {
+        cache.escalations = readCache(root).escalations;
         writeCache(root, cache);
       } catch {
         // best effort
@@ -497,10 +526,131 @@ function statusReport(root) {
   return rep;
 }
 
+// ---------------------------------------------------------------- pull-todos (the capture inbox)
+
+const TODOS_FILE = "docs/TODOS.md";
+const TODOS_COLUMNS = ["#", "item", "deferred from", "why", "status"];
+const TODO_ITEM_MAX = 200;
+const IDENTIFIER = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
+
+// Cells of a markdown table row; `\|` stays inside its cell.
+const cellsOf = (line) => line.trim().replace(/^\|/, "").replace(/\|$/, "").split(/(?<!\\)\|/).map((c) => c.trim());
+
+// The `| # | Item | Deferred from | Why | Status |` table: { lines, insertAt (just past its last
+// row), next (the next #) } — or null when the file has no table with exactly these columns.
+export function findTodosTable(text) {
+  const lines = text.split("\n");
+  for (let i = 0; i + 1 < lines.length; i++) {
+    if (!lines[i].trim().startsWith("|")) continue;
+    const head = cellsOf(lines[i]).map((c) => c.toLowerCase());
+    if (head.length !== TODOS_COLUMNS.length || head.some((c, n) => c !== TODOS_COLUMNS[n])) continue;
+    if (!/^\|[\s:|-]+$/.test(lines[i + 1].trim())) continue;
+    let end = i + 2;
+    let max = 0;
+    while (end < lines.length && lines[end].trim().startsWith("|")) {
+      const n = Number.parseInt(cellsOf(lines[end])[0], 10);
+      if (Number.isFinite(n)) max = Math.max(max, n);
+      end++;
+    }
+    return { lines, insertAt: end, next: max + 1 };
+  }
+  return null;
+}
+
+// A Linear title is data: control characters and line breaks become spaces, the length is
+// capped, and `|` is escaped so it cannot end the cell (a backslash before it would undo the
+// escape, so those go).
+export function todoItem(title) {
+  const t = safe(String(title ?? "").replace(/[\u2028\u2029]/g, " "), TODO_ITEM_MAX).replace(/\\*\|/g, "\\|");
+  return t || "(untitled)";
+}
+
+const localDate = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+// Open issues of the team that belong to this repo and are not mirror issues:
+// [{ identifier, item }]. Belongs = title starts with "[<project>] ", or the issue carries the
+// repo:<project> label (asked of Linear with --label, since list rows need not carry labels) and
+// does not start with another repo's "[prefix] ".
+function capturedIssues(cfg, warnings) {
+  const { team, project } = cfg.linear;
+  const ws = wsArgs(cfg);
+  const prefix = `[${project}] `;
+  const found = new Map();
+  const take = (result, byLabel) => {
+    if (result?.truncated || result?.meta?.hasMore) warnings.push("Linear held some issues back — run pull-todos again for the rest");
+    for (const i of issuesOf(result)) {
+      const identifier = String(i.identifier ?? "");
+      const title = String(i.title ?? "");
+      if (!IDENTIFIER.test(identifier) || isClosed(i) || found.has(identifier) || parseTitle(title, project)) continue;
+      if (title.startsWith(prefix)) found.set(identifier, { identifier, item: title.slice(prefix.length) });
+      else if (byLabel && !/^\[[\w.-]+\] /.test(title)) found.set(identifier, { identifier, item: title });
+    }
+  };
+  take(readOrAbort(["linear", "list-issues", "--team", team, "--state", "open", "--query", `[${project}]`, ...ws], { timeoutMs: 120_000 }), false);
+  const label = resolveName(teamNames({ cfg }, "labels"), `repo:${project}`);
+  if (label) take(readOrAbort(["linear", "list-issues", "--team", team, "--state", "open", "--label", label, ...ws], { timeoutMs: 120_000 }), true);
+  return [...found.values()];
+}
+
+// Turns each captured issue into a TODOS.md row, THEN closes it (a failed close leaves the row;
+// a row already there is not added again). Edits the working-tree file only — the caller
+// commits it. Returns { ok, skipped?, failure?, added, present, closed, failed, warnings }.
+// Never throws, never exits.
+export function pullTodos({ root = rootDir(), dryRun = false } = {}) {
+  const out = { ok: true, dryRun, added: [], present: [], closed: [], failed: [], warnings: [] };
+  const loaded = loadConfig(root);
+  if (!loaded.enabled) return { ...out, skipped: "linear.team is blank in scripts/orca/config.json — nothing to pull" };
+  const file = join(root, TODOS_FILE);
+  let text;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch {
+    return { ...out, skipped: `${TODOS_FILE} not found — nothing written, nothing closed` };
+  }
+  const table = findTodosTable(text);
+  if (!table) return { ...out, skipped: `${TODOS_FILE} has no | # | Item | Deferred from | Why | Status | table — nothing written, nothing closed` };
+  const { cfg } = loaded;
+  const ws = wsArgs(cfg);
+  const cr = text.includes("\r\n") ? "\r" : "";
+  try {
+    const done = resolveName(teamNames({ cfg }, "states"), cfg.linear.states.done);
+    if (!done) return { ...out, skipped: `Linear team ${cfg.linear.team} has no state "${cfg.linear.states.done}" (linear.states.done) — nothing written, nothing closed` };
+    for (const issue of capturedIssues(cfg, out.warnings)) {
+      const there = new RegExp(`(?<![A-Za-z0-9-])${issue.identifier}(?![A-Za-z0-9-])`).test(text);
+      if (there) out.present.push(issue.identifier);
+      else {
+        const row = { number: table.next, identifier: issue.identifier, item: todoItem(issue.item) };
+        out.added.push(row);
+        if (!dryRun) {
+          table.lines.splice(table.insertAt, 0, `| ${row.number} | ${row.item} | Linear ${row.identifier} (${localDate()}) | captured | open |${cr}`);
+          table.insertAt++;
+          table.next++;
+          text = table.lines.join("\n");
+          const tmp = `${file}.${process.pid}.tmp`;
+          writeFileSync(tmp, text);
+          renameSync(tmp, file);
+        }
+      }
+      if (dryRun) continue;
+      const r = orcaWrite(["linear", "status", "set", issue.identifier, "--to", done, ...ws], { landed: stateLanded({ cfg }, issue.identifier, done) });
+      if (r.ok) out.closed.push(issue.identifier);
+      else {
+        out.failed.push({ identifier: issue.identifier, error: describeFailure(r) });
+        if (r.unconfirmed) throw new SyncAbort(r);
+      }
+    }
+  } catch (e) {
+    if (!(e instanceof SyncAbort)) throw e;
+    out.ok = false;
+    out.failure = e.failure;
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------- CLI
 
 function usage() {
-  console.error("usage: linear-sync.mjs sync [--dry-run] [--json] [--quiet] [--auto] [--strict] [--only S-NNN] [--max-creates N] [--deadline SECS]\n       linear-sync.mjs count [--json] [--strict]\n       linear-sync.mjs status [--json]");
+  console.error("usage: linear-sync.mjs sync [--dry-run] [--json] [--quiet] [--auto] [--strict] [--only S-NNN] [--max-creates N] [--deadline SECS]\n       linear-sync.mjs count [--json] [--strict]\n       linear-sync.mjs status [--json]\n       linear-sync.mjs pull-todos [--dry-run] [--json] [--strict]");
   process.exit(2);
 }
 
@@ -542,6 +692,39 @@ function main() {
       console.log(`mapping:  ${entries.length === 0 ? "(empty)" : entries.map(([k, v]) => `${k}=${v}`).join("  ")}`);
     }
     process.exit(0);
+  }
+
+  if (cmd === "pull-todos") {
+    const dryRun = Boolean(f["dry-run"]);
+    let release = null;
+    if (!dryRun) {
+      release = acquireLock(root);
+      if (!release) return bail("another sync is running — run pull-todos again in a moment", { strict, tag });
+    }
+    let res;
+    try {
+      res = pullTodos({ root, dryRun });
+    } catch (e) {
+      res = { ok: false, dryRun, added: [], present: [], closed: [], failed: [], warnings: [], failure: { code: "internal", message: safe(e.message) } };
+    } finally {
+      release?.();
+    }
+    if (res.skipped) return f.json ? console.log(JSON.stringify({ skipped: res.skipped })) : bail(res.skipped, { strict, tag });
+    const summary = dryRun
+      ? `pull-todos: dry run — would add ${res.added.length} row(s) to docs/TODOS.md and close ${res.added.length + res.present.length} issue(s); nothing written`
+      : res.added.length
+        ? `pull-todos: ${res.added.length} row(s) added to docs/TODOS.md, ${res.closed.length} issue(s) closed — commit docs/TODOS.md (this command never commits)`
+        : `pull-todos: 0 rows added, ${res.closed.length} issue(s) closed — nothing to commit`;
+    if (f.json) {
+      console.log(JSON.stringify({ ok: res.ok, dryRun, added: res.added, present: res.present, closed: res.closed, failed: res.failed, warnings: res.warnings, error: res.failure ? describeFailure(res.failure) : null, summary }, null, 2));
+    } else {
+      for (const w of res.warnings) console.error(`${tag}: warning: ${w}`);
+      for (const a of res.added) console.log(`${dryRun ? "would add" : "added"} #${a.number} ${a.identifier}: ${a.item}`);
+      for (const x of res.failed) console.error(`${tag}: could not close ${x.identifier} (its row is in docs/TODOS.md): ${x.error}`);
+      console.log(`${tag}: ${summary}`);
+    }
+    if (res.failure) return bail(describeFailure(res.failure), { strict, tag });
+    process.exit(strict && res.failed.length > 0 ? 1 : 0);
   }
 
   if (cmd !== "sync") usage();

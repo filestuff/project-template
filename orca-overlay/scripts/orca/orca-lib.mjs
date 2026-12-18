@@ -36,11 +36,16 @@ export const DEFAULTS = {
       rejected: "Canceled",
     },
     repoLabel: true,
-    needsYouLabel: "needs-you",
     setEstimate: false,
     issueWarnThreshold: 200,
   },
-  notify: { orcaUnread: true, linearComment: true },
+  // orcaUnread: escalate.mjs marks the workspace unread. statusLine: status.mjs writes the one-line
+  // board summary into the workspace's Orca comment. (`linearComment` / `linear.needsYouLabel` of
+  // earlier releases are ignored if an old config still carries them; only escalate --resolve
+  // reads needsYouLabel, to undo what an older escalate.mjs did.)
+  notify: { orcaUnread: true, statusLine: true },
+  // Other repos `now.mjs --all` reads in addition to the ones `orca repo list` reports.
+  digest: { repos: [] },
   // Provider usage (usage.mjs, ready-check.mjs). Percentages are "used", 0-100, for EITHER window
   // (session or weekly). A reading older than maxAgeMinutes is "unknown", not a verdict.
   usage: { lowPercent: 80, exhaustedPercent: 95, maxAgeMinutes: 30, skipWhenLow: false },
@@ -88,6 +93,7 @@ export function loadConfig(root) {
     linear: { ...DEFAULTS.linear, ...(raw?.linear ?? {}) },
     notify: { ...DEFAULTS.notify, ...(raw?.notify ?? {}) },
     usage: usageConfig(raw?.usage),
+    digest: { repos: Array.isArray(raw?.digest?.repos) ? raw.digest.repos.filter((p) => typeof p === "string" && p.startsWith("/")) : [] },
   };
   cfg.linear.states = { ...DEFAULTS.linear.states, ...(raw?.linear?.states ?? {}) };
   cfg.linear.team = String(cfg.linear.team ?? "").trim();
@@ -230,6 +236,16 @@ export function readCache(root) {
   const c = readJson(join(cacheDir(root), "linear-map.json"), null);
   const base = { version: 1, team: "", project: "", issues: {}, escalations: {} };
   return c && typeof c === "object" ? { ...base, ...c } : base;
+}
+
+// The questions waiting on the human: the cache's escalations that carry a question. Records
+// left by an older escalate.mjs (a posted comment, an assignment) have none and are not pending.
+//   → [{ key, class, question, options, at }], oldest first
+export function pendingEscalations(cache) {
+  return Object.entries(cache?.escalations ?? {})
+    .filter(([, e]) => e && typeof e.question === "string" && e.question !== "")
+    .map(([key, e]) => ({ key, class: String(e.class ?? "other"), question: e.question, options: Array.isArray(e.options) ? e.options.map(String) : [], at: String(e.at ?? "") }))
+    .sort((a, b) => a.at.localeCompare(b.at) || a.key.localeCompare(b.key));
 }
 
 export function writeCache(root, cache) {
