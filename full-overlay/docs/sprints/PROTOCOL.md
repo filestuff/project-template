@@ -78,7 +78,8 @@ touches:
   instead of silently becoming an exact-path claim that overlaps nothing.
 - **What to claim:** files the sprint will *modify*, plus its likely doc-sync targets.
   Always exempt: the sprint's own file, its own `docs/sprints/evidence/S-NNN/` directory,
-  and the three generated docs.
+  `docs/sprints/VERIFY.md` (the project's run-and-check recipe, which any sprint that runs the
+  app may correct), and the three generated docs.
 - Claims are **enforced twice**. While a sprint runs, `scripts/hooks/guard.mjs` refuses an
   Edit/Write inside the sprint's worktree to a path outside its `touches:` — early
   feedback, with the way out in the message (a subagent returns NEEDS_CLAIM; the main
@@ -99,7 +100,13 @@ exits 75 with the holder's info (label, worktree, age) — show it to the user a
 `status` flags locks older than 60 minutes as probably stale (sized to survive a build-gate
 re-run during a completion). **Never steal silently**: show `lock.sh status` to the user,
 get confirmation, then `lock.sh steal --force` — it prints the recovery checklist (restore
-the lifecycle paths if a transaction died mid-flight; abort any in-progress merge).
+the lifecycle paths if a transaction died mid-flight; abort any in-progress merge). The one
+lock that needs no confirmation is a directory with no owner file: an `acquire` that was killed
+between taking the lock and recording its owner. It clears itself once a minute old. A locked
+transaction that is merely interrupted (TERM, a failing step) rolls back and releases the lock
+through its EXIT trap; `merge-sprint.sh` holds the lock on purpose from `prepare` to `finish`, so
+a `land` that died is undone with `merge-sprint.sh abort <branch>` (re-running `land` over its own
+half-done work refuses and says so), and a `finish` that died is simply run again.
 
 Two guarantees the scripts already enforce, stated for multi-session operation: every locked
 transaction **pulls `--ff-only` before mutating and pushes before releasing the lock** —
@@ -439,6 +446,11 @@ automated criterion, ask via AskUserQuestion:
 - C: "Spin out into a follow-up sprint": `/plan amend NNN "<gap>"` when this sprint
   cites a proposal (it anchors the new sprint to the proposal and records it);
   `/sprint create` only for standalone work
+
+To run the app for `[reproduced]` evidence, read `docs/sprints/VERIFY.md` first — the
+project's recipe for installing, starting, exercising and stopping it. If it is unfilled, or a
+step is wrong and you have just worked out the real one, fix it in the same sprint; do not
+report that something works without the steps you ran and what you saw.
 
 Artifacts that don't fit a line — screenshots, smoke transcripts, measurement or
 investigation reports, operator runbooks — go in

@@ -24,9 +24,10 @@ uses the diff-base (duty 6).
 - Work ONLY inside your worktree, via `git -C "<worktree>"` and absolute paths. Never
   use EnterWorktree/ExitWorktree.
 - Never touch `main`, another sprint's files, or any file under `docs/sprints/` except
-  this sprint's own in-progress file and its own `docs/sprints/evidence/S-NNN/` directory
+  this sprint's own in-progress file, its own `docs/sprints/evidence/S-NNN/` directory
   (artifacts too big for an Evidence line: screenshots, smoke transcripts, measurement
-  reports). Never edit `INDEX.md` / `ROADMAP.md` / `DOC_HEALTH.md`.
+  reports) and `docs/sprints/VERIFY.md` (the project's run-and-check recipe, below).
+  Never edit `INDEX.md` / `ROADMAP.md` / `DOC_HEALTH.md`.
 - Never run lifecycle scripts (`start.sh`, `unstart.sh`, `merge-sprint.sh`, `lock.sh`,
   `claims.mjs add`, `reserve-wave.sh`). The orchestrator owns every `main` mutation.
 - The one file you write outside the worktree is your report, in the wave ledger
@@ -99,7 +100,10 @@ uses the diff-base (duty 6).
    under its Evidence line, or `- Failing-first: none — <why no cheap honest test path>`.
    When the brief's `## Verification` carries a `- Browser-visible:` line, back the affected
    criteria with `[reproduced]` evidence you actually produced: start the app from your
-   worktree, drive the page with the browser tool this project or the user's instructions
+   worktree (`docs/sprints/VERIFY.md` says how this project installs, starts and is
+   exercised — read it first; if it is unfilled or a step is wrong and you worked out the
+   real one, fix it there in the same branch), drive the page with the browser tool this
+   project or the user's instructions
    name (none named: your harness's default), save a screenshot and/or the observed text
    under `docs/sprints/evidence/S-NNN/` and cite that path on the Evidence line. If you
    cannot (no runnable app in the worktree, no browser tool), write `[unproven]` with the

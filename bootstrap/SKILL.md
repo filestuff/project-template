@@ -267,6 +267,11 @@ Scan `README.md` and `docs/*.md` (top level only) for pre-existing documentation
 - If the repo has established conventions (an `AGENTS.md`, a style doc), seed the
   "Project-Specific Checks" section of `.claude/skills/review/SKILL.md` with 3–5 concrete,
   checkable rules; otherwise leave its `_(none yet)_` stub.
+- `docs/sprints/VERIFY.md` (seeded, project-owned): leave the unfilled template as it is
+  unless the repo already says how to install, start and test itself (a README, `package.json`
+  scripts, a Makefile). Then fill the sections from what is written there, names and commands
+  only, and delete the "Not yet filled in" notice. Never guess a command that is not written down:
+  the first agent that runs the app writes the real steps.
 - Show the user the tables for confirmation.
 
 ## Step 8: settings.json & .agents/hooks.json merge
