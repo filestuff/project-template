@@ -33,7 +33,7 @@ const orca = render("orca");
 
 check([...lite.files].every((f) => full.files.has(f)) && [...full.files].every((f) => orca.files.has(f)), "each tier is a superset of the one below it");
 const extra = [...orca.files].filter((f) => !full.files.has(f)).sort();
-check(extra.join() === ["docs/sprints/ORCA.md", "orca.yaml", "scripts/hooks/orca-sync.mjs", "scripts/orca/config.json", "scripts/orca/escalate.mjs", "scripts/orca/linear-sync.mjs", "scripts/orca/orca-lib.mjs", "scripts/orca/ready-check.mjs", "scripts/orca/register.mjs", "scripts/orca/usage.mjs", "scripts/orca/worktree-setup.sh"].join(), `the orca tier adds exactly the add-on's files (got ${extra.join(", ")})`);
+check(extra.join() === ["docs/sprints/ORCA.md", "orca.yaml", "scripts/hooks/orca-sync.mjs", "scripts/orca/config.json", "scripts/orca/escalate.mjs", "scripts/orca/linear-sync.mjs", "scripts/orca/now.mjs", "scripts/orca/orca-lib.mjs", "scripts/orca/ready-check.mjs", "scripts/orca/register.mjs", "scripts/orca/status.mjs", "scripts/orca/usage.mjs", "scripts/orca/worktree-setup.sh"].join(), `the orca tier adds exactly the add-on's files (got ${extra.join(", ")})`);
 check([...lite.files, ...full.files].every((f) => !f.includes("orca")), "lite and full renders contain no Orca file at all");
 
 const text = (r, rel) => readFileSync(join(r.out, rel), "utf8");

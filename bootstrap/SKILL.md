@@ -295,8 +295,9 @@ Scan `README.md` and `docs/*.md` (top level only) for pre-existing documentation
   `scripts/hooks/agent-log.mjs` records subagent start/stop times (full tier). Orca tier:
   `scripts/hooks/orca-sync.mjs` runs after each Bash call and acts only after a sprint
   lifecycle script (`start`, `unstart`, `merge-sprint`, `reserve-wave`, `push-main`): it
-  starts a background Linear sync and returns at once — and does nothing at all while
-  `scripts/orca/config.json` has no `linear.team`. Off-switch for an emergency:
+  starts a background Linear sync (only while `scripts/orca/config.json` has a `linear.team`)
+  and a background refresh of the Orca sidebar status line (`status.mjs`; switch it off with
+  `notify.statusLine: false`), and returns at once. Off-switch for an emergency:
   `SPRINT_GUARD=off` in the environment (the guard) — or blank `linear.team` (the sync).
 - Unattended wave/train runs need auto mode, and Claude Code ignores
   `permissions.defaultMode: "auto"` in a project settings file — tell the user to set it in
@@ -339,7 +340,8 @@ Scan `README.md` and `docs/*.md` (top level only) for pre-existing documentation
     `node scripts/orca/ready-check.mjs` prints one `ready-check: no — …` line (empty board)
   - `bash -n scripts/orca/worktree-setup.sh`; `node scripts/orca/usage.mjs` exits 0 (any
     verdict, `unknown` included); `node scripts/orca/register.mjs --check` exits 0 and prints
-    one line (it writes nothing)
+    one line (it writes nothing); `node scripts/orca/status.mjs --dry-run` and
+    `node scripts/orca/now.mjs` exit 0 and write nothing
   - with the `orca` CLI absent — `PATH=/nonexistent "$(command -v node)"
     scripts/orca/linear-sync.mjs sync --dry-run`, run with a non-blank `linear.team` — it
     prints one line and exits 0 (restore `linear.team` afterwards)

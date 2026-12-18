@@ -186,7 +186,9 @@ only when that file exists). Separately, the optional `- Browser-visible:` brief
 | | orca add-on |
 |---|---|
 | One-way Linear mirror of **open** work (`linear-sync.mjs`: backlog + in-progress sprints, one parent issue per unfinished proposal; landed/rejected sprints just close; identity by title `[<project>] S-NNN: <name>`, so nothing is written back into a sprint file) | ✅ |
-| Escalation (`escalate.mjs`: a `PARKED` or reserved question becomes a Linear comment + `needs-you` + assignment + an Orca unread dot) | ✅ |
+| Escalation (`escalate.mjs`: a `PARKED` or reserved question is recorded and the Orca workspace gets an unread dot; the question itself is asked in the session — nothing goes to Linear) | ✅ |
+| Capture inbox (`linear-sync.mjs pull-todos`: a TODO jotted as a Linear issue becomes a `docs/TODOS.md` row and the issue is closed; run by you, `/plan` or `/sprint create`, never by the hook) | ✅ |
+| Sidebar status line (`status.mjs`: `needs you: S-12 (reserved)` / `building S-14 …` / `idle · last landed …` in Orca's workspace comment, refreshed after each lifecycle script) and a digest (`now.mjs [--all]`: in progress, waiting on you, certified backlog, landed in 24 h — per repo) | ✅ |
 | Scheduled unattended waves (`ready-check.mjs` as an Orca automation precheck: skips at zero cost unless there is certified, unblocked work, a clean primary checkout on main, and a free lock) | ✅ |
 | `PostToolUse` hook that syncs in the background after the sprint lifecycle scripts (Claude Code and Antigravity) | ✅ |
 | Free-tier guard: `linear-sync.mjs count` warns past a configurable issue count (default 200 of the plan's 250) | ✅ |
@@ -207,8 +209,8 @@ Operator guide: `docs/sprints/ORCA.md` (installed with the tier).
   (`docs/sprints/PROTOCOL.md`, `.claude/skills/sprint/SKILL.md`, `docs/sprints/INDEX.md`)
   and adds the agents, scripts, `ORCHESTRATION.md` + `ROADMAP.md`.
 - `orca-overlay/` — the **optional orca tier**, copied on top of `lite/` + `full-overlay/`:
-  `scripts/orca/` (Linear mirror, escalation, automation precheck, usage, registration,
-  worktree setup, per-repo `config.json`), a seeded `orca.yaml`,
+  `scripts/orca/` (Linear mirror and capture inbox, escalation, sidebar status line, digest,
+  automation precheck, usage, registration, worktree setup, per-repo `config.json`), a seeded `orca.yaml`,
   `scripts/hooks/orca-sync.mjs`, `docs/sprints/ORCA.md`, and its own copies of
   `.claude/settings.json` and `.agents/hooks.json` (lite's, plus the one Orca hook; a test
   keeps them from drifting). Never installed unless the user picks the tier.

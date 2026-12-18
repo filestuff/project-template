@@ -462,7 +462,7 @@ at land; `tiers.mjs` calibrates the rubric on it). Act on the status; record one
 | Status | Meaning | You |
 |---|---|---|
 | `READY_TO_LAND` | executed, reviewed, findings fixed or refuted | land it — Step 5 |
-| `PARKED` | a decision that is the user's (`question.class: reserved`; or a taste question the decider handed back — `question.from: decider`, with its `kind` (reserved | disagreement | preference | review), `reason`, `referral_reason` and both `positions`), an unresolved review finding, a review that did not complete, or an escalation past the top of the ladder | put `question` to the user (AskUserQuestion, with its stake and options) — when `scripts/orca/escalate.mjs` exists, run it first (`--sprint S-NNN --class <question.class> --question … --options …`) so the question reaches the user outside this session, then ask as before — then re-launch the sprint's run with `resume: "<the answer>"` |
+| `PARKED` | a decision that is the user's (`question.class: reserved`; or a taste question the decider handed back — `question.from: decider`, with its `kind` (reserved | disagreement | preference | review), `reason`, `referral_reason` and both `positions`), an unresolved review finding, a review that did not complete, or an escalation past the top of the ladder | put `question` to the user (AskUserQuestion, with its stake and options) — when `scripts/orca/escalate.mjs` exists, run it first (`--sprint S-NNN --class <question.class> --question … --options …`) so the workspace is flagged in Orca's sidebar, then ask in this session as before — then re-launch the sprint's run with `resume: "<the answer>"` |
 | `NEEDS_CLAIM` | the sprint needs a file outside its `touches:` | `claims.mjs add S-NNN <path> --no-push` under the lock, then re-launch with `resume: "claim granted for <path> — mirror the touches: addition in your branch copy and proceed"`. Exit 2 from `claims.mjs add` = another sprint holds it: a real conflict — re-launch with `resume` telling the executor to do without the file, or sequence the sprints (re-cutting a seam is the user's call) |
 | `PLAN_GAP` | the brief is wrong | Failure handling → PLAN_GAP, then re-launch |
 | `DIED` | the executor died twice | read `git -C <worktree> log`; re-launch once, or surface it |
@@ -515,8 +515,9 @@ for the user. Nothing about the decider changes that — it runs inside a sprint
    `PARKED` with `question.from: decider` and `question.kind` (`reserved`, `disagreement`,
    `preference` or `review`); put it to the user like any parked question, and **start the
    question text with the kind** ("Preference question: …", "Review requested: …",
-   "Disagreement: …") so they know why it reached them. `escalate.mjs` first as always
-   (`--class reserved` for kind `reserved`, `other` for the rest — it needed no new class).
+   "Disagreement: …") so they know why it reached them. `escalate.mjs` first as always (it flags the workspace in
+   Orca's sidebar; the question itself is asked in the session) (`--class reserved` for kind
+   `reserved`, `other` for the rest — it needed no new class).
 
 Every admit and settle is logged to `<ledger-dir>/decider.jsonl`. At the wave close (Step 6)
 run `node scripts/sprint/decider.mjs summary --ledger-dir <ledger dir>` and put its
@@ -1059,8 +1060,8 @@ in train-progress.md.
    precondition holds) and re-launch with `resume`; `PARKED` with a `reserved` question is
    hard stop (4); `PARKED` on review findings that survived two fix rounds is a hard stop
    too — a train never lands over an open Critical. At either hard stop, when
-   `scripts/orca/escalate.mjs` exists, run it before stopping so the question reaches the
-   user outside this session.
+   `scripts/orca/escalate.mjs` exists, run it before stopping so the workspace is flagged in
+   Orca's sidebar; the question itself is asked in the session.
 5. **On `READY_TO_LAND`:** evidence check via `close-check.mjs --json` on the worktree's
    in-progress file (structured output only, never the diff; `ok:false` → re-launch with
    the failure list as `resume`); record the boundary SHA (`git -C <wt> rev-parse HEAD`) +
