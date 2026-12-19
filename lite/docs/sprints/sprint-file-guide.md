@@ -67,6 +67,10 @@ A single `---` rule, after Production notes, divides the file.
   - After the sprint starts, the tier only goes up (ESCALATE).
   - A file with none of these keys (pre-1.11 sprints) is read as `risk: low`,
     `tier: standard`.
+- **`kind:`** is NOT in the template. The only value is `spike`, and a sprint with no
+  `kind:` key is an ordinary build sprint: never write `kind: build`, and never add the key
+  to existing files. `/plan` sets `kind: spike` when it cuts a spike (§Spikes). `plan-check.mjs`
+  rejects any other value.
 - **`outcome:`** is NOT in the template. The orchestrator writes it when a wave or train
   lands the sprint: assigned and final tier, escalations, fix rounds, findings.
   `scripts/sprint/tiers.mjs` reads it to calibrate the rubric. Never set it by hand.
@@ -90,6 +94,32 @@ A single `---` rule, after Production notes, divides the file.
   - A body that cites `docs/proposals/NNN` with `proposal:` null draws a
     `proposal-unlinked` warning. Link it, or remove the citation if the sprint only
     shares a lineage with the proposal.
+
+## Spikes
+
+A spike (`kind: spike`) answers one named question with a measurement and uses the answer to
+decide something. Its output is the number and the decision, not a feature. Everything else in
+this guide applies unchanged: it is a sprint file with a goal, deliverables, criteria and a
+Completion Log.
+
+- **When to cut one.** Only when the measurement needs code that does not exist yet.
+  `/plan` and `/proposal` try the measurement first, during planning: read-only, minutes of
+  work, a command run or a file counted. A measurement that can be taken that way is taken
+  there and recorded in the Plan record or the proposal, with no sprint.
+- **`goal:`** names the question and what it decides, for example
+  `Measure p95 latency of the export query to decide whether it needs a cache`.
+- **Deliverables:** the measurement itself (the command or script that produces the number)
+  and, in the Completion Log's `### Outcome`, the answer and the decision in one line each:
+  `Answer: <the number, with units>` and `Decision: <what changes because of it>`. A criterion
+  that the number is recorded and the decision stated is **Automated** when a command prints
+  the number, otherwise **Manual**. Raw output goes under `docs/sprints/evidence/S-NNN/`
+  (`<date>-measure-<slug>.<ext>`, verdict first).
+- **Not a spike:** work that builds part of the product, or a tool the stage's `Delivers:`
+  line does not name. A spike that grows deliverables beyond the measurement is a build sprint
+  and should be cut as one.
+- **Size.** A spike may be under 5 points without a recorded reason; the 5-point floor in
+  `/plan` does not apply to it. It still counts toward the stage's `Estimate:`.
+- **Review.** How a spike is reviewed is set by the review workflow, not by this key.
 
 ## Context
 

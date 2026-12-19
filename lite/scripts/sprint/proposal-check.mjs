@@ -53,6 +53,16 @@
 //                          or `if deferred:`
 //   stage-gate-missing     in ## Stages, a non-last `### Stage` lacks `Gate:` with
 //                          `Options:` and `Evidence:` beneath, or any stage lacks `Status:`
+//   estimate-malformed     (v1.33) a stage block's `Estimate:` is not `N–M sprints` / `N sprints`
+//                          with 1 <= N <= M
+//   estimate-missing       (v1.33) a stage block has an `Evidence cost:` line but no `Estimate:`
+//   evidence-cost-missing  (v1.33) a stage block with an `Estimate:` and a gate (it is not the
+//                          last stage) has no `Evidence cost:` line
+//   evidence-cost-invalid  (v1.33) `Evidence cost:` does not start with a whole number of sprints,
+//                          or the number is larger than the estimate's upper bound
+//                          The three v1.33 stage rules bind a stage block only once it carries an
+//                          `Estimate:` or an `Evidence cost:` line, so proposals and stages written
+//                          before v1.33 — which have neither — pass unchanged.
 //   prior-decisions-missing  ## References has no `Prior decisions consulted:` line with content
 //   review-missing         Status is not draft/rejected and ## Review record is absent or
 //                          its last non-blank line is not `REVIEW: PASS` / `REVIEW: OPEN — …`
@@ -413,7 +423,9 @@ if (!legacy) {
     for (let i = s.start; i < s.end; i++) if (!isBlank(i)) idx.push(i);
     return (re, from = -1) => idx.find((i) => i > from && re.test(lines[i]));
   };
+  const gated = new Set(); // stage blocks that carry a gate (every stage but the last)
   const needGate = (s, find) => {
+    gated.add(s);
     const g = find(/^\s*(?:[-*]\s*)?Gate:/);
     if (g === undefined) fail("stage-gate-missing", s.heading, `### ${s.title} has no Gate: line (only the last stage may omit it)`);
     else {
@@ -472,6 +484,36 @@ if (!legacy) {
     if (stages) for (let i = stages.start; i < stages.end; i++) {
       if (!fence[i] && /\bAmended\b[^\n]{0,24}\d{4}-\d{2}-\d{2}/i.test(lines[i])) warn("amended-in-place", i, "an \"Amended <date>\" block under ## Stages — edit the stage to current truth and add a D-n entry to ## Decisions");
     }
+  }
+
+  // estimate / evidence cost (v1.33) — the sprint estimate a stage commits to, and how many of
+  // its sprints exist only to produce the gate's evidence. A stage block binds only once it
+  // carries one of the two lines, so a pre-v1.33 proposal never fails here.
+  for (const s of stageSubs) {
+    const find = stageLines(s);
+    const estLine = find(/^\s*(?:[-*]\s*)?(?:\*\*)?Estimate(?:\*\*)?:/i);
+    const costLine = find(/^\s*(?:[-*]\s*)?(?:\*\*)?Evidence cost(?:\*\*)?:/i);
+    if (estLine === undefined && costLine === undefined) continue;
+    let hi = null;
+    if (estLine === undefined) fail("estimate-missing", costLine, `### ${s.title} has an Evidence cost: line but no Estimate: line — the cost is counted against the stage's sprint estimate`);
+    else {
+      const v = lines[estLine].replace(/^\s*(?:[-*]\s*)?(?:\*\*)?Estimate(?:\*\*)?:\s*/i, "");
+      const m = /^~?\s*(\d+)(?:\s*[–-]\s*(\d+))?\s+sprints?\b/i.exec(v);
+      const lo = m ? Number(m[1]) : 0;
+      hi = m ? (m[2] === undefined ? lo : Number(m[2])) : 0;
+      if (!m || lo < 1 || hi < lo) {
+        fail("estimate-malformed", estLine, `Estimate: ${v.trim()}  ← write \`N–M sprints\` (or \`N sprints\`), spikes included, 5–8 points each`);
+        hi = null;
+      }
+    }
+    if (costLine === undefined) {
+      if (estLine !== undefined && gated.has(s)) fail("evidence-cost-missing", estLine, `### ${s.title} has an Estimate but no Evidence cost: line under its Gate — say how many of its sprints exist only to produce the gate's evidence (0 when the gate session collects it)`);
+      continue;
+    }
+    const cv = lines[costLine].replace(/^\s*(?:[-*]\s*)?(?:\*\*)?Evidence cost(?:\*\*)?:\s*/i, "");
+    const cm = /^(\d+)\b/.exec(cv);
+    if (!cm) fail("evidence-cost-invalid", costLine, `Evidence cost: ${cv.trim()}  ← start with the number of the stage's sprints that exist only to produce gate evidence (0 is fine)`);
+    else if (hi !== null && Number(cm[1]) > hi) fail("evidence-cost-invalid", costLine, `Evidence cost: ${cm[1]} is more than the stage's whole estimate (${hi} sprints)`);
   }
 
   // decisions-malformed (v2)
