@@ -24,7 +24,8 @@
 // Reads every .md in each sprint folder (scripts/sprint/paths.mjs: backlog/, in-progress/,
 // done/<bucket>/ and the legacy done/ + done/archive/, rejected/) and docs/proposals/. A decision line is
 //   - YYYY-MM-DD (<mode>[, <class>[, <decider>]]): <decision> [— principle: …] [— rejected: …] [— undo: …]
-// A proposal's register numbers its entries and may wrap them over indented lines:
+// Any decision line may wrap over indented lines (tags on a later line are read).
+// A proposal's register numbers its entries:
 //   - D-7 YYYY-MM-DD (<mode>, <class>, <decider>): <decision> — changes: <section> […] [— supersedes: D-4]
 // `owner` is read as the decider `user`.
 // A question the `decider` agent answered (full tier) has decider `decider` and ends
@@ -105,8 +106,10 @@ for (const dir of DIRS) {
       const mode = tags.filter((t) => MODES.includes(t)).join(", ") || "unknown";
       const id = m[1] ? `D-${m[1]}` : null;
       let text = m[4].trim();
-      // A numbered register entry may wrap: indented lines up to the next item belong to it.
-      if (id) for (let j = i + 1; j < lines.length && /^\s+\S/.test(lines[j]) && !/^\s*[-*]\s/.test(lines[j]); j++) text += ` ${lines[j].trim()}`;
+      // Any decision may wrap — a register entry or a sprint file's Decisions line: indented lines
+      // up to the next item belong to it, so its `— rejected:` / `— proposal:` tags on a later line
+      // are read (a wrapped `— proposal: pending` was once invisible to the write-back sweep).
+      for (let j = i + 1; j < lines.length && /^\s+\S/.test(lines[j]) && !/^\s*[-*]\s/.test(lines[j]); j++) text += ` ${lines[j].trim()}`;
       const decision = text.split(new RegExp(`\\s+—\\s*(?:${KEYS}):`, "i"))[0].trim();
       const sprint = (name.match(/^S-\d+/) ?? [null])[0];
       const where = sprint ?? name.replace(/\.md$/, "");

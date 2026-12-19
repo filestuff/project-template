@@ -4,6 +4,22 @@ All notable changes to the project-template payload. Downstream repos read these
 entries during `/template-upgrade` — write every bullet for the person running a
 repo that installed this template, not for template maintainers.
 
+## [1.35.1] - 2026-12-19
+
+**The write-back sweep sees wrapped sprint decisions.** All tiers. Before this release,
+`decisions.mjs` joined indented continuation lines only for a proposal's numbered `D-n` entries.
+A sprint file's Decisions line that wrapped was read as its first line alone, so tags on a later
+line were lost. Found in mail-clean-lab: a wave close's write-back sweep reported `0 pending`
+while a sprint still ended `— proposal: pending.` on its third line, and the proposal's contract
+went unchanged. No migrations.
+
+- **A wrapped `— proposal: pending` now shows as `PENDING`**, so `/sprint wave` close,
+  `/sprint train` close and the `/proposal` Gate flow write it back.
+- **Fewer false `THIN` flags.** A wrapped taste decision's `— rejected:` and `— undo:` are read.
+  In the repo where this was found, `THIN` went from 21 to 2. Re-run
+  `node scripts/sprint/decisions.mjs` after upgrading: a `PENDING` line it shows now may be a
+  write-back an earlier close missed.
+
 ## [1.35.0] - 2026-12-19
 
 **Review is sized to real risk, the Gemini reviewer runs on the Hydrogen class, and you can see
