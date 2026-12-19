@@ -245,7 +245,8 @@ export const flowArgs = (wave, s, worktree) => ({
   ledgerDir: `${ledgerDir(wave)}/`,
   mode: "wave",
   autonomy: planField(wave, "autonomy") ?? "gated",
-  sprint: { id: s.sprint, worktree, risk: s.risk ?? "low", tier: s.tier ?? "standard" },
+  // `kind: spike` selects the single spike review lens; omitted for every other sprint.
+  sprint: { id: s.sprint, worktree, risk: s.risk ?? "low", tier: s.tier ?? "standard", ...(s.kind === "spike" ? { kind: "spike" } : {}) },
 });
 
 // ------------------------------------------------------------------ output + step runner

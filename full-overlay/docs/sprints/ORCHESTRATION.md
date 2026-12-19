@@ -57,7 +57,7 @@ returns).
 | `sprint-planner`, `brief-auditor`, `wave-planner` | verify and deepen a sprint file; cold-read it as its future executor; reshape across sprints |
 | `arbiter`, `decider` | classify and decide what a planner or executor may not (`docs/DECISION_POLICY.md`) |
 | `sprint-executor`, `doc-sync` | implement test-first inside the worktree and write the Completion Log; sync docs |
-| `reviewer`, `finding-verifier` | independent review (cross-provider, via `cross-review.mjs`); refute one finding |
+| `reviewer`, `finding-verifier` | independent review (cross-provider, via `cross-review.mjs`): one pass, three lenses for `risk: high`, one `spike` lens for `kind: spike`; refute a Critical finding, or up to 6 Important ones |
 
 Every role has an agent definition under `.claude/agents/` and `.agents/agents/`. Full table, models and
 tiers: `orchestration/roles-and-models.md`.

@@ -264,9 +264,12 @@ file from `docs/sprints/SPRINT_TEMPLATE.md` in `docs/sprints/backlog/` — delet
 - **Frontmatter**: sprint ID, `status: backlog`, goal, a concise `short:` label,
   `depends_on`, `blocks`, `tags`, `story_points`, `risk`, `tier`. **`risk: high`** when
   the sprint's Files touch a surface in the risk-tier table of
-  `docs/sprints/review-calibration.md` (auth/permissions, schema/migrations, public or
-  cross-sprint contracts, secrets, payment or irreversible mutation, trust-boundary
-  parsing) — decided per sprint from its own files, so a `critical` proposal usually
+  `docs/sprints/review-calibration.md` (auth/permissions, schema/migrations, public API
+  contracts, secrets, payment or irreversible mutation, trust-boundary parsing). That
+  file is the definition of when a `Produces` counts: only a changed contract that
+  already exists with consumers, or a new one that crosses a trust boundary, is public
+  or defines stored data. A new internal interface only later sprints consume does not
+  raise risk. Decided per sprint from its own files, so a `critical` proposal usually
   yields a few high-risk sprints and several low ones, not all-high. **`tier:`** is how
   hard the work is (`docs/sprints/tier-rubric.md`), and here it is only **provisional**:
   `complex` when the source plan describes the sprint as introducing a new boundary,

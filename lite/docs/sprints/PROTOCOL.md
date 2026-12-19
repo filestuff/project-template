@@ -298,7 +298,9 @@ payment/irreversible mutation, trust-boundary parsing). **High-risk** → run a 
 — Gemini 4 when running in Claude Code; Claude when running in Antigravity; pass
 `--risk high`, so a quota limit stops the review for you to decide instead of falling back
 to a host-provider reviewer); fix Critical/Important findings and re-run the gate. **Not high-risk** → skip — do not add a review
-pass to every sprint; depth scales with blast radius. Record the outcome under `### Review`:
+pass to every sprint; depth scales with blast radius. A sprint with `kind: spike` gets one review
+whatever its `risk:`: the single `spike` lens (`--lens spike`; the four questions in
+`review-calibration.md`, "Spike review"), never the deep pass. Record the outcome under `### Review`:
 findings by severity with disposition (`— fixed <sha>` / `— declined: <why>`), or the literal
 `— not run: low risk (Step 3.5)`. A finding the reviewer tags `pre_existing` (lines this diff did
 not add or change) does not block and is not fixed here: record it `— pre-existing: TODOS #N` and

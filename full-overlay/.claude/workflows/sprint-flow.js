@@ -13,7 +13,7 @@
 //                       continues from the branch with the answer; a reserved decision
 //                       parks the sprint for the user. A taste question goes to ONE `decider`
 //                       call after `decider.mjs admit` (routing.json `decider`; docs/sprints/
-//                       ORCHESTRATION.md "The decider"); critical-tier and risk: high sprints
+//                       orchestration/run-returns.md "The decider"); critical-tier and risk: high sprints
 //                       keep the arbiter's own taste ruling; any other denial parks.
 //            ESCALATE → the next tier in routing.escalation continues from the branch.
 //            died     → one re-dispatch.
@@ -26,7 +26,7 @@
 //            is dispatched once more (`stage: "close"`) to make those edits on its branch,
 //            tick `Docs synced` / `New docs registered` / `ADR check` with the REAL outcomes,
 //            and pass the full close-check. Rows are never ticked "pending", and never by the
-//            orchestrator — doc-sync no longer waits for land (ORCHESTRATION.md Step 5).
+//            orchestrator — doc-sync no longer waits for land (docs/sprints/orchestration/landing.md).
 //   Review   independent of the author, chosen here and not by the executor: one
 //            `reviewer` always; three focused lenses when the sprint is `risk: high`; and ONE
 //            `spike` lens, whatever the risk, when the sprint is `kind: spike` (a measurement
@@ -51,7 +51,7 @@
 // Agents spawned by a workflow cannot spawn children, which is why review, advice and
 // escalation live in this script and not inside the executor. This script has no shell,
 // clock or file access; it never runs lifecycle scripts — it returns, and the orchestrator
-// lands (ORCHESTRATION.md Step 5).
+// lands (docs/sprints/orchestration/landing.md).
 //
 // Invoke as:
 //   Workflow({ name: "sprint-flow", args: {
@@ -82,7 +82,7 @@
 export const meta = {
   name: 'sprint-flow',
   description: 'Run one started sprint: execute, arbitrate or escalate as needed, review independently, verify findings, fix',
-  whenToUse: 'Launched by /sprint wave and /sprint train, one run per started sprint (ORCHESTRATION.md Step 4)',
+  whenToUse: 'Launched by /sprint wave and /sprint train, one run per started sprint (docs/sprints/orchestration/start-and-launch.md Step 4)',
   phases: [
     { title: 'Execute', detail: 'sprint-executor on the routed tier; arbiter (and, for taste, the decider) on BLOCKED, next tier on ESCALATE' },
     { title: 'Doc-sync', detail: 'doc-sync pass over the branch; the executor applies its edits and ticks the Close rows' },

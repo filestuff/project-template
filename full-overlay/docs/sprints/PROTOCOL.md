@@ -518,7 +518,9 @@ payment/irreversible mutation, trust-boundary parsing). **High-risk** → run a 
 when running in Antigravity; a quota limit stops the review for you to decide — it never
 falls back to a host-provider reviewer here) before preparing the merge; fix Critical/Important findings and re-run
 `gate.sh`. **Not high-risk** → skip — review depth scales with blast radius; do not add a pass
-to every sprint. Record the outcome under `### Review`: findings by severity with disposition
+to every sprint. A sprint with `kind: spike` gets one review
+whatever its `risk:`: the single `spike` lens (`--lens spike`; the four questions in
+`review-calibration.md`, "Spike review"), never the deep pass. Record the outcome under `### Review`: findings by severity with disposition
 (`— fixed <sha>` / `— declined: <why>`), or the literal `— not run: low risk (Step 3.5)`. A
 finding the reviewer tags `pre_existing` (lines this diff did not add or change) does not block
 and is not fixed here: record it `— pre-existing: TODOS #N` and add the `docs/TODOS.md` row

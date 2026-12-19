@@ -26,9 +26,13 @@ order and the rules are identical; only the dispatcher changes:
   dispatch a fresh `sprint-executor` on the next routing tier with the handover block.
 - **Review**: when an executor returns DONE, dispatch the `reviewer`(s) yourself —
   worktree path, the diff to review, the sprint file path, **nothing of the executor's
-  reasoning**; three lenses for `risk: high`. Dispatch a `finding-verifier` per
-  Critical/Important finding that is not tagged `pre_existing`. Send the surviving findings
-  to the executor (SendMessage) as a fix round; re-check each fix with a `finding-verifier`
+  reasoning**; three lenses for `risk: high`; a `kind: spike` sprint gets the single
+  `spike` lens (`--lens spike`) whatever its risk, never the three. Dispatch a
+  `finding-verifier` for each Critical finding that is not tagged `pre_existing`, one each,
+  and one for the Important ones together (at most 6 to a verifier, one verdict per
+  finding). Send the surviving findings to the executor (SendMessage) as a fix round;
+  re-check the fixes the same way (a Critical alone, Important findings in groups of at
+  most 6) with a `finding-verifier`
   handed `git diff <reviewed_head>..HEAD` (the `reviewed_head` the review returned) as the
   fix. Two rounds at most, then it is the user's. A reviewer you dispatch again takes
   `--since <reviewed_head>` and `--prior-findings <file>`.
