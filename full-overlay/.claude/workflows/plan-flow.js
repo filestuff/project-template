@@ -2,9 +2,18 @@
 // (A Workflow-tool script, not a Node module: top-level await and return. It must keep its
 // .js extension — saved workflows are not discovered as .mjs.)
 //
-// Each member flows on its own — a pipeline, no barrier between stages:
+// Each member flows on its own — a pipeline, no barrier between stages. Its `route`
+// (from scripts/sprint/plan-route.mjs; absent means `plan`) picks the order of the first two:
+//   route `plan`   Plan, then Audit — a stale or thin brief needs the planner first.
+//   route `audit`  Audit, then Plan only if the audit finds the brief insufficient — a fresh
+//                  /plan brief is cold-read first. A SUFFICIENT audit certifies it with no
+//                  planner run at all; the auditor has then also done the planner's
+//                  verification (citations, touches, tier), and the orchestrator stamps
+//                  plan_date (the `certified_by_audit` list in the return).
 //   Plan    `sprint-planner` verifies and deepens the sprint file against current code.
-//   Audit   `brief-auditor` cold-reads it; INSUFFICIENT → one planner repair → re-audit.
+//   Audit   `brief-auditor` cold-reads it; INSUFFICIENT → one planner repair → re-audit
+//           (on the audit route: INSUFFICIENT → the planner's full pass, given the
+//           auditor's blocking list → one re-audit).
 //           A planner cannot certify its own brief: only a SUFFICIENT audit lets
 //           plan_date stand (the orchestrator resets it for `uncertified` members).
 //           A planner's PROPOSAL_DRIFT (the brief departs from its proposal) is never
@@ -24,11 +33,14 @@
 //     rosterSummary: "S-AAA touches [...]; S-BBB touches [...]",
 //     members: [{ sprint: "S-NNN",
 //                 file: "/abs/…/.claude/worktrees/wave-W-…-plan/docs/sprints/backlog/S-NNN-….md",
-//                 landedSince: "S-CCC (docs/sprints/done/…), …" }],   // or "none"
+//                 landedSince: "S-CCC (docs/sprints/done/…), …",   // or "none"
+//                 route: "audit" | "plan" }],   // from plan-route.mjs; absent = "plan"
 //     routing: <contents of scripts/sprint/routing.json>               // optional
 //   } })
 //
-// Returns { waveId, verdicts: [{ sprint, verdict, …, audit, questions: [{ …, ruling }] }],
+// Returns { waveId, verdicts: [{ sprint, verdict, …, audit, route, planner_ran, questions: [{ …, ruling }] }],
+//           routes: [{ sprint, route, planner_ran, outcome }],      // outcome: planned | audit-only | audit-then-planned
+//           certified_by_audit: [{ sprint, tier, tier_reason }],    // SUFFICIENT with no planner: stamp plan_date
 //           missing, uncertified, decided: [{ sprint, id, class, decision, record }],
 //           ask: [{ sprint, id, question, stake, options, recommended }] }
 export const meta = {
@@ -87,6 +99,23 @@ const AUDIT_SCHEMA = {
   },
 }
 
+// The audit route's verdict also stands in for the planner's verification: it must name the
+// tier it confirmed, hand back the decision-ready open questions it found (the decision
+// round needs them, and no planner is going to harvest them), and report the cross-sprint
+// signals a planner would have (contract_drift, cross_sprint), which Step 2c reads.
+const AUDIT_ROUTE_SCHEMA = {
+  ...AUDIT_SCHEMA,
+  required: [...AUDIT_SCHEMA.required, 'tier', 'tier_reason', 'questions', 'contract_drift', 'cross_sprint'],
+  properties: {
+    ...AUDIT_SCHEMA.properties,
+    tier: { enum: ['routine', 'standard', 'complex', 'critical'], description: 'the tier in the file, confirmed against tier-rubric.md; when you could not confirm it, the tier the brief reads as and a blocking item' },
+    tier_reason: { type: 'string', description: 'one line: the signal or the pattern that confirms the tier' },
+    questions: VERDICT_SCHEMA.properties.questions,
+    contract_drift: { type: 'string', description: '"none" or where this brief expects something of a dependency\'s Produces that the dependency\'s own file does not state — reported, not resolved' },
+    cross_sprint: VERDICT_SCHEMA.properties.cross_sprint,
+  },
+}
+
 const RULING_SCHEMA = {
   type: 'object',
   additionalProperties: false,
@@ -118,9 +147,12 @@ const autonomy = args.autonomy || 'gated'
 if (!Array.isArray(members) || members.length === 0) throw new Error('args.members must be a non-empty array')
 const roles = (routing && routing.roles) || {}
 const pick = (r) => (r ? { ...(r.model ? { model: r.model } : {}), ...(r.effort ? { effort: r.effort } : {}) } : {})
+// The audit route's first read stands in for the planner, so it runs at `high` effort: the
+// `brief-auditor-first` role in routing.json, else the `brief-auditor` model at `high`.
+const firstAuditRole = roles['brief-auditor-first'] || { ...(roles['brief-auditor'] || {}), effort: 'high' }
 log(`planning ${members.length} member(s) of ${waveId} (${autonomy})`)
 
-const plannerPrompt = (m, repair) =>
+const plannerPrompt = (m, repair, findings) =>
   `You are the sprint-planner subagent for **${m.sprint}**. Follow your agent instructions (.claude/agents/sprint-planner.md).
 
 - Sprint file (edit ONLY this file, do not commit — it lives in the wave's planning worktree): ${m.file}
@@ -133,39 +165,93 @@ ${
 **Audit-repair mode.** A brief-auditor cold-read this file and could not execute it without guessing. Fix exactly these gaps in the file, re-run the lint, and return your report again:
 ${repair.map((b) => `  - ${b}`).join('\n')}`
     : `
-Verify and deepen the sprint file against the CURRENT code, set plan_date if it reaches the readiness bar, and return your findings via the structured output (same fields as your instructions' report format).`
+Verify and deepen the sprint file against the CURRENT code, set plan_date if it reaches the readiness bar, and return your findings via the structured output (same fields as your instructions' report format).${
+        findings
+          ? `
+
+**A cold-read audit came first.** No planner had verified this brief; a brief-auditor read it and found it insufficient. Do your full duties, and make sure each of these blocking gaps is fixed in the file:
+${findings.map((b) => `  - ${b}`).join('\n')}`
+          : ''
+      }`
 }`
 
-const auditPrompt = (m) =>
+const auditPrompt = (m, onAuditRoute) =>
   `You are the brief-auditor subagent. Follow your agent instructions (.claude/agents/brief-auditor.md).
 
 - Sprint file: ${m.file}
 - Repo root: ${repoRoot}
-
+${
+  onAuditRoute
+    ? `- Wave roster: ${rosterSummary}
+- Route: audit — no sprint-planner has verified this brief; your cold read stands in for the planner's verification. Do the "Audit route" checks in your agent instructions as well (citations and symbols, touches against Files, the tier, the cross-sprint signals against the roster above), and return tier, tier_reason, questions, contract_drift and cross_sprint.
+`
+    : ''
+}
 Cold-read the brief as the agent that must execute it and return your verdict via the structured output.`
 
-const audit = (m, round) =>
-  agent(auditPrompt(m), { agentType: 'brief-auditor', schema: AUDIT_SCHEMA, label: `audit:${m.sprint}${round > 1 ? ' (re-audit)' : ''}`, phase: 'Audit', ...pick(roles['brief-auditor']) })
+const audit = (m, round, onAuditRoute) =>
+  agent(auditPrompt(m, onAuditRoute), { agentType: 'brief-auditor', schema: onAuditRoute ? AUDIT_ROUTE_SCHEMA : AUDIT_SCHEMA, label: `audit:${m.sprint}${round > 1 ? ' (re-audit)' : ''}`, phase: 'Audit', ...pick(onAuditRoute ? firstAuditRole : roles['brief-auditor']) })
 
 const certifiable = (v) => v.verdict === 'READY' || v.verdict === 'READY_WITH_QUESTIONS'
 
+const onAuditRoute = (m) => m.route === 'audit'
+
+// The audit route's SUFFICIENT audit, shaped as the verdict a planner would have returned.
+const certifiedByAudit = (a) => ({
+  verdict: (a.questions || []).length ? 'READY_WITH_QUESTIONS' : 'READY',
+  tier: a.tier,
+  tier_reason: a.tier_reason,
+  lint: a.lint,
+  touches_delta: 'unchanged',
+  staleness: [],
+  contract_drift: a.contract_drift || 'none',
+  proposal_drift: 'none',
+  questions: a.questions || [],
+  cross_sprint: a.cross_sprint || 'none',
+})
+
 const results = await pipeline(
   members,
-  // Stage 1 — plan.
-  (m) => agent(plannerPrompt(m), { agentType: 'sprint-planner', schema: VERDICT_SCHEMA, label: `plan:${m.sprint}`, phase: 'Plan', ...pick(roles.planner) }),
-  // Stage 2 — cold read; one repair round when the brief is insufficient.
-  async (v, m) => {
-    if (!v) return null
-    if (!certifiable(v)) return { sprint: m.sprint, ...v, audit: null }
-    let a = await audit(m, 1)
-    if (a && a.verdict === 'INSUFFICIENT') {
-      log(`${m.sprint}: brief insufficient (${a.blocking.length} blocking) — one planner repair round`)
-      const repaired = await agent(plannerPrompt(m, a.blocking), { agentType: 'sprint-planner', schema: VERDICT_SCHEMA, label: `repair:${m.sprint}`, phase: 'Plan', ...pick(roles.planner) })
-      if (repaired) v = repaired
-      if (certifiable(v)) a = (await audit(m, 2)) || a
+  // Stage 1 — plan; or, on the audit route, the cold read first, and the planner only when it
+  // finds the brief insufficient. A dead auditor falls back to the planner: unaudited and
+  // unplanned is not a brief anyone has read.
+  async (m) => {
+    if (!onAuditRoute(m)) {
+      const v = await agent(plannerPrompt(m), { agentType: 'sprint-planner', schema: VERDICT_SCHEMA, label: `plan:${m.sprint}`, phase: 'Plan', ...pick(roles.planner) })
+      return v ? { v, plannerRan: true, firstAudit: null } : null
+    }
+    const first = await audit(m, 1, true)
+    if (first && first.verdict === 'SUFFICIENT') {
+      log(`${m.sprint}: audit route — SUFFICIENT, no planner run`)
+      return { v: certifiedByAudit(first), plannerRan: false, firstAudit: first }
+    }
+    log(first ? `${m.sprint}: audit route — insufficient (${first.blocking.length} blocking): planner runs with the auditor's list` : `${m.sprint}: audit route — the auditor did not return: planner runs`)
+    const v = await agent(plannerPrompt(m, null, first ? first.blocking : null), { agentType: 'sprint-planner', schema: VERDICT_SCHEMA, label: `plan:${m.sprint}`, phase: 'Plan', ...pick(roles.planner) })
+    return v ? { v, plannerRan: true, firstAudit: first } : null
+  },
+  // Stage 2 — cold read; one repair round when the brief is insufficient. On the audit route
+  // the first read has happened already: the planner's pass was the repair, so one re-audit.
+  async (st, m) => {
+    if (!st) return null
+    let { v } = st
+    const route = onAuditRoute(m) ? 'audit' : 'plan'
+    const stamped = (aud) => ({ sprint: m.sprint, ...v, audit: aud, route, planner_ran: st.plannerRan })
+    if (!st.plannerRan) return stamped(st.firstAudit)
+    if (!certifiable(v)) return stamped(null)
+    let a
+    if (st.firstAudit) {
+      a = (await audit(m, 2)) || st.firstAudit
+    } else {
+      a = await audit(m, 1)
+      if (a && a.verdict === 'INSUFFICIENT') {
+        log(`${m.sprint}: brief insufficient (${a.blocking.length} blocking) — one planner repair round`)
+        const repaired = await agent(plannerPrompt(m, a.blocking), { agentType: 'sprint-planner', schema: VERDICT_SCHEMA, label: `repair:${m.sprint}`, phase: 'Plan', ...pick(roles.planner) })
+        if (repaired) v = repaired
+        if (certifiable(v)) a = (await audit(m, 2)) || a
+      }
     }
     // audit === null means the auditor never returned: unaudited, which is not SUFFICIENT.
-    return { sprint: m.sprint, ...v, audit: a || { verdict: 'INSUFFICIENT', lint: '', blocking: ['brief-auditor did not return — brief is unaudited'], assumptions: [] } }
+    return stamped(a || { verdict: 'INSUFFICIENT', lint: '', blocking: ['brief-auditor did not return — brief is unaudited'], assumptions: [] })
   },
   // Stage 3 — rulings on open questions. A question is never silently dropped: without a
   // ruling (interactive run, or an arbiter that did not return) it is the user's.
@@ -178,7 +264,7 @@ const results = await pipeline(
         agent(
           `You are the arbiter subagent. Follow your agent instructions (.claude/agents/arbiter.md) and docs/DECISION_POLICY.md.
 
-A sprint-planner left this question open while planning **${m.sprint}**. Classify it and, if it is mechanical or taste, decide it.
+${v.planner_ran === false ? 'A brief-auditor found this question open in the brief of' : 'A sprint-planner left this question open while planning'} **${m.sprint}**. Classify it and, if it is mechanical or taste, decide it.
 
 - Sprint file: ${m.file}
 - Repo root: ${repoRoot}
@@ -186,7 +272,7 @@ A sprint-planner left this question open while planning **${m.sprint}**. Classif
 - Mode tag for your RECORD line (one word, exactly): wave
 - Question ${q.id}: ${q.question}
 - Options: ${(q.options || []).join(' | ')}
-- The planner recommends: ${q.recommended}
+- ${v.planner_ran === false ? 'The brief recommends' : 'The planner recommends'}: ${q.recommended}
 
 Return via the structured output.`,
           { agentType: 'arbiter', schema: RULING_SCHEMA, label: `decide:${m.sprint}:${q.id}`, phase: 'Decide', ...pick(roles.arbiter) },
@@ -202,6 +288,15 @@ if (missing.length) log(`planner(s) died for: ${missing.join(', ')} — re-dispa
 const verdicts = results.filter(Boolean)
 const uncertified = verdicts.filter((v) => certifiable(v) && v.audit && v.audit.verdict !== 'SUFFICIENT').map((v) => v.sprint)
 if (uncertified.length) log(`audit INSUFFICIENT after repair: ${uncertified.join(', ')} — reset their plan_date (ORCHESTRATION 2c)`)
+
+// What each member's route cost, so the saving is visible: which ran a planner and which did not.
+const routes = verdicts.map((v) => ({ sprint: v.sprint, route: v.route, planner_ran: v.planner_ran, outcome: v.route !== 'audit' ? 'planned' : v.planner_ran ? 'audit-then-planned' : 'audit-only' }))
+const countOf = (o) => routes.filter((r) => r.outcome === o).length
+log(`routes: ${countOf('audit-only')} audit-only (no planner), ${countOf('audit-then-planned')} audit then planner, ${countOf('planned')} planner first`)
+// Certified by the audit alone: no planner wrote plan_date, so the orchestrator stamps it.
+const certified_by_audit = verdicts
+  .filter((v) => !v.planner_ran && v.audit && v.audit.verdict === 'SUFFICIENT')
+  .map((v) => ({ sprint: v.sprint, tier: v.tier, tier_reason: v.tier_reason }))
 
 // What the orchestrator writes into sprint files as decided, and what it must ask.
 const decided = []
@@ -221,4 +316,4 @@ for (const v of verdicts) {
   if (d && !/^none\b/i.test(d)) ask.unshift({ sprint: v.sprint, id: 'PROPOSAL', class: 'reserved', question: `${v.sprint} departs from its proposal: ${d}`, stake: 'the sprint would build against what the proposal says, and the next sprint cut from the proposal would not know', options: ['Change the brief to match the proposal', 'Change the proposal — the planner writes it back as a D-n (`— source: S-NNN`)'], recommended: 'Change the brief, unless execution evidence shows the proposal is wrong' })
 }
 log(`decisions: ${decided.length} decided by the arbiter (${decided.filter((d) => d.class === 'taste').length} taste), ${ask.length} for the user`)
-return { waveId, verdicts, missing, uncertified, decided, ask }
+return { waveId, verdicts, routes, certified_by_audit, missing, uncertified, decided, ask }
