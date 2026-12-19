@@ -84,7 +84,7 @@ Execute **Phase 3: Post-Sprint** from `docs/sprints/PROTOCOL.md`: acceptance-cri
 checked box without an Evidence line does not count; Manual criteria are user-confirmed) →
 fill the **Completion Log** (Outcome / Review / Deviations / Deferred / Learnings + annotated
 Close checklist) → doc sync via `git diff` → **`/adr check` (mandatory; `ADR check` row)** →
-risk-tiered review (Step 3.5 — high-risk diffs only; `### Review`) → Step 3.7 learnings →
+risk-tiered review (Step 3.5 — high-risk diffs, or the one `spike` lens on a `kind: spike` sprint; `### Review`) → Step 3.7 learnings →
 paste commits under `### Commits`, **`node scripts/sprint/close-check.mjs <file>` until exit
 0** (it requires the one-sentence frontmatter `summary:` — the narrative is in `### Outcome`)
 → `node scripts/sprint/timings.mjs fold S-NNN` (phase timings into the file; never fails)

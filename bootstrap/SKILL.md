@@ -36,8 +36,10 @@ Detect before asking:
   ask).
 - Gate commands: propose from `package.json` scripts (lint/test/typecheck) or the stack's
   conventional commands; the user edits/confirms.
-- Scoped gate command (optional — see Step 5): from the test runner you detect, *suggest* one of
-  the verified forms below; never preselect it, never apply it without the user's yes.
+- Scoped gate command (see Step 5): `node scripts/sprint/gate-scope.mjs suggest` detects the test
+  runner and proposes a concrete command. It is offered with yes as the default, and it is only
+  written after the user has been shown the command and has not said no (setting it is the user's
+  decision — `docs/DECISION_POLICY.md`).
 - Default branch: `git symbolic-ref --short refs/remotes/origin/HEAD` (fallback: current
   branch). Only surface it if ≠ `main`.
 
@@ -113,28 +115,37 @@ placeholder is a bootstrap bug, not a cosmetic issue.
 
 - `scripts/sprint/gate.sh` already received `{{GATE_COMMANDS}}` in step 4 — verify it runs
   (`bash -n scripts/sprint/gate.sh`).
-- **Scoped gate (optional, all tiers — ask once, default no).** `gate.sh --scoped` can run a
-  *narrow* command against the files a sprint changed while it is being built, with the full gate
-  run once at landing instead of before every commit. It is off until `scripts/sprint/gate.json`
-  (seeded blank) names a command — a blank file means `--scoped` IS the full gate. Offer it
-  for the detected runner, show the exact command and the `include` globs, and write it only on a
-  yes (setting it is the user's decision — `docs/DECISION_POLICY.md`):
-  `node scripts/sprint/gate-scope.mjs configure --command "<cmd with {files}>" --include "<globs>"`.
-  Suggestions — each flag checked against the tool's current docs, and none a default:
-  - pytest: `pytest {files}`, `--include "tests/**"` (test paths are positional arguments;
-    pytest exits 5 when it collects nothing, so `include` must select test files only — a
-    source-only change then falls back to the full gate, by design).
-  - Vitest: `./node_modules/.bin/vitest related --run {files}` (`related` runs the tests that
-    import the listed source files; `--run` keeps it from entering watch mode); `include` the
-    source and test directories.
-  - Jest: `./node_modules/.bin/jest --passWithNoTests --findRelatedTests {files}`; `include` the
-    source and test directories. The documented form is `--findRelatedTests <file> <file>…`, so
-    keep `{files}` last (`--passWithNoTests` is what lets a changed file with no related test
-    pass instead of failing the run).
-  Not suggested because the flag was not verified here: any other runner (go, cargo, rspec, …) —
-  ask the user for their command rather than guessing. In *link mode* worktrees the reduced
-  worktree gate decides and `--scoped` never applies. Leave `alwaysFull` at the template's list
-  (lockfiles, CI, migrations, shared config) unless the user asks to change it.
+- **Scoped gate (all tiers — propose once, default yes).** `gate.sh --scoped` runs a *narrow*
+  command against the files a sprint changed while it is being built, and the full gate runs once
+  at landing instead of before every commit. It is off until `scripts/sprint/gate.json` (seeded
+  blank) names a command — and a blank file means `--scoped` IS the full gate, so a repo that never
+  sets it pays for the full gate on every commit. Do not leave it blank by accident:
+  1. Run `node scripts/sprint/gate-scope.mjs suggest --json` in the target repo. It looks for the
+     repo's test runner at the root — pytest, Vitest, Jest, `go test`, `cargo test` — and answers
+     with a `status`:
+     - `proposal`: one runner found. The JSON carries `runner`, `evidence` (what it found),
+       `command`, `include` and a `note`. Show the user the runner, the exact command, the include
+       globs and the note, and ask with **yes as the default** ("Turn on the scoped gate for
+       `<runner>`? The full gate still runs once at landing, and a `critical` or `risk: high`
+       sprint, a deleted file, a lockfile or CI change, or a change no include glob covers still
+       gets the full gate."). On yes (or when the user just continues) run
+       `node scripts/sprint/gate-scope.mjs suggest --apply`. On no run
+       `node scripts/sprint/gate-scope.mjs suggest --decline`, so `/template-upgrade` does not ask
+       again.
+     - `multiple` (more than one language's runner): one scoped command covers one runner, so a
+       change in the other language would go untested until landing. Say so, show each entry of
+       `candidates` (runner, command, include), and ask which single runner to scope, if any.
+       The pick is written with `node scripts/sprint/gate-scope.mjs suggest --apply --runner <runner>`.
+       Neither: `suggest --decline`.
+     - `none` (no recognised runner): ask for the repo's own test command and write it with
+       `configure` only if they give one; otherwise leave it blank (`--scoped` stays the full gate).
+  2. The commands were checked against each tool's own docs: `vitest related --run
+     --passWithNoTests`, `jest --passWithNoTests --findRelatedTests`, `pytest <test files>`, `go
+     test <package dirs>`, `cargo test --manifest-path <crate>`. pytest gets test files only
+     (`include` selects `tests/**` and `test_*.py`), because it exits 5 when it collects nothing:
+     a change to source alone then runs the full gate, by design. In *link mode* worktrees the
+     reduced worktree gate decides and `--scoped` never applies. Leave `alwaysFull` at the
+     template's list (lockfiles, CI, migrations, shared config) unless the user asks to change it.
 - `scripts/sprint/pre-push-gate.sh` already received `{{PREPUSH_GATE_COMMANDS}}` in step 4 (if
   the user said "none", replace the placeholder with `:` so the gate stays valid and runs
   gitleaks only). Then **wire it up as an actual pre-push hook**, by stack:

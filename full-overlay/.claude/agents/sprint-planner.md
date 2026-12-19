@@ -85,7 +85,10 @@ against the code — its premises are claims to check, not facts to transcribe.
 7. **Risk, then tier.** Re-check the frontmatter `risk:` against what the deepened Files
    lists now touch: `risk: high` when they reach a surface in the risk-tier table of
    `docs/sprints/review-calibration.md` (then `## Production notes` is mandatory — fill
-   Rollback / Observability / Security concretely). Raise risk, never lower it.
+   Rollback / Observability / Security concretely). A new internal `Produces` that only later
+   sprints consume is not such a surface; one that changes an existing contract with
+   consumers, crosses a trust boundary, is a public API or defines stored data is. Raise
+   risk, never lower it.
    For `risk: high`, also read `.claude/skills/blast-radius/SKILL.md` and add a fourth
    bullet to `## Production notes`: `- Safe because: [level] <the single fact the change
    is safe because of> — <how it was established, file:line or command → output>`.
@@ -103,7 +106,9 @@ against the code — its premises are claims to check, not facts to transcribe.
    - `complex` / `critical` — only on a signal from the rubric's lists that the brief
      itself shows. **`risk: high` is not a signal**: risk buys review depth (three lenses
      on the stronger model), not a stronger executor. A sprint that follows an existing
-     pattern and adds a `Produces` is high-risk and `standard`.
+     pattern and changes a contract that already has consumers is high-risk and `standard`;
+     one that adds a new internal `Produces` only later sprints consume is low-risk and
+     `standard`.
    - `standard` — everything else, and whenever you are unsure between it and a higher
      tier. Its reviewer runs on the stronger model and an executor out of its depth
      returns ESCALATE, so a wrong `standard` costs one cheap run; a wrong `complex` is

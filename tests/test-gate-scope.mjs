@@ -304,6 +304,137 @@ const verdict = (root, rev = "HEAD") => spawnSync("node", [join(root, "scripts/s
   check(spawnSync("bash", ["-n", join(dir, "local.sh")]).status === 0, "the merged gate is valid bash");
 }
 
+// 13. suggest: the runner a repo has → one concrete scoped command (v1.33.0)
+{
+  const suggestIn = (files, ...args) => {
+    const root = fixture();
+    for (const [rel, body] of Object.entries(files)) write(root, rel, body);
+    const r = spawnSync("node", [join(root, "scripts/sprint/gate-scope.mjs"), "suggest", "--root", root, ...args], { cwd: root, encoding: "utf8" });
+    return { root, status: r.status, out: r.stdout, err: r.stderr, json: args.includes("--json") && r.stdout ? JSON.parse(r.stdout) : null };
+  };
+  const pkg = (o) => JSON.stringify(o);
+  const cases = [
+    ["vitest", { "package.json": pkg({ devDependencies: { vitest: "^2.0.0" } }) }, "./node_modules/.bin/vitest related --run --passWithNoTests {files}", "**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}"],
+    ["vitest (config file only)", { "package.json": "{}", "vitest.config.ts": "export default {}" }, "./node_modules/.bin/vitest related --run --passWithNoTests {files}", null],
+    ["jest", { "package.json": pkg({ devDependencies: { jest: "^29" } }) }, "./node_modules/.bin/jest --passWithNoTests --findRelatedTests {files}", "**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}"],
+    ["jest (key in package.json)", { "package.json": pkg({ jest: { preset: "ts-jest" } }) }, "./node_modules/.bin/jest --passWithNoTests --findRelatedTests {files}", null],
+    ["pytest (pytest.ini)", { "pytest.ini": "[pytest]\n" }, "pytest {files}", "tests/**"],
+    ["pytest (pyproject)", { "pyproject.toml": "[tool.pytest.ini_options]\ntestpaths = ['tests']\n" }, "pytest {files}", null],
+    ["pytest (requirements)", { "requirements-dev.txt": "ruff\npytest>=8\n" }, "pytest {files}", null],
+    ["pytest (conftest)", { "tests/conftest.py": "" }, "pytest {files}", null],
+    ["go test", { "go.mod": "module x\ngo 1.21\n" }, "go test $(for f in {files}; do dirname \"$f\"; done | sort -u | sed 's|^|./|')", "**/*.go"],
+    ["cargo test", { "Cargo.toml": "[package]\nname = \"x\"\n" }, null, "**/*.rs"],
+  ];
+  for (const [name, files, command, include] of cases) {
+    const r = suggestIn(files, "--json");
+    check(r.json?.status === "proposal" && (command === null ? /cargo test --manifest-path/.test(r.json.command) : r.json.command === command), `suggest ${name}: proposes ${command ?? "a cargo --manifest-path loop"}, got ${JSON.stringify(r.json)}`);
+    check(r.json?.command.includes("{files}") && r.json.include.length > 0 && (!include || r.json.include.includes(include)) && r.json.evidence && r.json.note, `suggest ${name}: carries {files}, include globs, the evidence and a note`);
+  }
+  // vitest wins over jest when both are present, and says so
+  let r = suggestIn({ "package.json": pkg({ devDependencies: { vitest: "1", jest: "29" } }) }, "--json");
+  check(r.json?.runner === "vitest" && JSON.stringify(r.json.alsoFound) === '["jest"]', "suggest: vitest wins over jest and names it");
+  // two languages: no single command covers them, so it asks instead of proposing
+  r = suggestIn({ "package.json": pkg({ devDependencies: { vitest: "1" } }), "go.mod": "module x\n" }, "--json");
+  check(r.json?.status === "multiple" && JSON.stringify(r.json.candidates.map((c) => c.runner)) === '["vitest","go test"]' && r.json.candidates.every((c) => c.command.includes("{files}") && c.include.length) && !r.json.command, `suggest: two runners → multiple, each candidate carries its command, no top-level command: ${JSON.stringify(r.json)}`);
+  {
+    const root = fixture();
+    write(root, "package.json", pkg({ devDependencies: { vitest: "1" } }));
+    write(root, "go.mod", "module x\n");
+    const sg = (...a) => spawnSync("node", [join(root, "scripts/sprint/gate-scope.mjs"), "suggest", "--root", root, ...a], { cwd: root, encoding: "utf8" });
+    check(sg("--apply").status === 1 && /--runner/.test(sg("--apply").stderr), "suggest --apply with two runners asks for --runner");
+    check(sg("--apply", "--runner", "nope").status === 1, "suggest --apply --runner <unknown> applies nothing");
+    check(sg("--apply", "--runner", "go test").status === 0 && JSON.parse(readFileSync(join(root, "scripts/sprint/gate.json"), "utf8")).scoped.command.startsWith("go test "), "suggest --apply --runner <name> writes that candidate");
+  }
+  // nothing recognised
+  r = suggestIn({ "README.md": "x" }, "--json");
+  check(r.json?.status === "none", "suggest: no runner → none");
+  // a package.json that is not JSON never crashes the read
+  r = suggestIn({ "package.json": "{ not json" }, "--json");
+  check(r.status === 0 && r.json?.status === "none", "suggest: an unreadable package.json is just no runner");
+  // human output names the command and how to apply it
+  r = suggestIn({ "pytest.ini": "[pytest]\n" });
+  check(r.status === 0 && /command: pytest \{files\}/.test(r.out) && /suggest --apply/.test(r.out), `suggest: text output: ${r.out}`);
+
+  // --apply writes the command and include globs and leaves the rest of gate.json alone; a second look says already-set
+  const root = fixture();
+  write(root, "package.json", pkg({ devDependencies: { vitest: "1" } }));
+  const sg = (...a) => spawnSync("node", [join(root, "scripts/sprint/gate-scope.mjs"), "suggest", "--root", root, ...a], { cwd: root, encoding: "utf8" });
+  write(root, "scripts/sprint/gate.json", gateJson({ command: "", alwaysFull: ["keep/**"] }));
+  const ap = sg("--apply");
+  const saved = JSON.parse(readFileSync(join(root, "scripts/sprint/gate.json"), "utf8")).scoped;
+  check(ap.status === 0 && saved.command.startsWith("./node_modules/.bin/vitest related") && saved.include[0].includes("{js,jsx,ts") && JSON.stringify(saved.alwaysFull) === '["keep/**"]', `suggest --apply writes command and include (brace globs intact), keeps other keys: ${JSON.stringify(saved)}`);
+  check(JSON.parse(sg("--json").stdout).status === "already-set" && sg("--apply").status === 1, "suggest: once a command is set the offer is already-set and --apply has nothing to do");
+  // …and what it wrote is a working scoped gate: a changed source file runs the command on exactly that file
+  write(root, "scripts/sprint/gate.json", gateJson({ command: "echo SCOPED-RAN {files}", include: saved.include }));
+  // the configuration lands on main first: editing gate.json inside a sprint always runs the full gate
+  git(root, "stash", "push", "-u", "-q", "-m", "gate-scope-test-config");
+  git(root, "checkout", "-q", "main");
+  git(root, "stash", "pop", "-q");
+  git(root, "add", "-A");
+  git(root, "commit", "-qm", "configure");
+  git(root, "checkout", "-q", "S-001-thing");
+  git(root, "merge", "-q", "main");
+  write(root, "src/a.ts", "export const a = 1;\n");
+  const gr = gate(root, "--scoped", "--sprint", "S-001");
+  check(gr.code === 0 && /SCOPED-RAN src\/a\.ts/.test(gr.out) && !gr.ran, `the include globs a suggestion writes select a changed .ts file: ${gr.out}`);
+
+  // --decline: recorded in gate.json, the next suggest says declined, --apply still works if the owner changes their mind
+  const root2 = fixture();
+  write(root2, "pytest.ini", "[pytest]\n");
+  const sg2 = (...a) => spawnSync("node", [join(root2, "scripts/sprint/gate-scope.mjs"), "suggest", "--root", root2, ...a], { cwd: root2, encoding: "utf8" });
+  check(sg2("--decline").status === 0, "suggest --decline succeeds");
+  const dj = JSON.parse(readFileSync(join(root2, "scripts/sprint/gate.json"), "utf8"));
+  check(dj.scopedGateOffer === "declined" && dj.scoped?.command === undefined, `--decline records the answer without setting a command: ${JSON.stringify(dj)}`);
+  check(JSON.parse(sg2("--json").stdout).status === "declined", "a declined offer is not made again");
+  check(sg2("--apply").status === 0 && JSON.parse(readFileSync(join(root2, "scripts/sprint/gate.json"), "utf8")).scoped.command === "pytest {files}", "…but --apply (the owner changed their mind) still applies it");
+  check(JSON.parse(readFileSync(join(root2, "scripts/sprint/gate.json"), "utf8")).scopedGateOffer === "declined", "the record survives a later configure");
+  // a gate.json with the marker is still a valid, blank scoped config: --scoped is the full gate
+  const root3 = fixture();
+  write(root3, "scripts/sprint/gate.json", `${JSON.stringify({ scopedGateOffer: "declined", scoped: { command: "" } })}\n`);
+  write(root3, "src/a.ts", "x\n");
+  check(gate(root3, "--scoped", "--sprint", "S-001").ran, "a declined, blank gate.json still means --scoped is the full gate");
+
+  // the go and cargo commands do what they say. go: only the changed packages are tested.
+  const have = (bin, ...a) => spawnSync(bin, a, { stdio: "ignore" }).status === 0;
+  const runCmd = (command, files, cwd, env = {}) => spawnSync("bash", ["-c", command.replaceAll("{files}", files.map((f) => `'${f}'`).join(" "))], { cwd, encoding: "utf8", env: { ...process.env, ...env } });
+  const goCmd = cases.find((c) => c[0] === "go test")[2];
+  if (have("go", "version")) {
+    const mod = join(tmp, "gomod");
+    write(mod, "go.mod", "module ex.com/m\ngo 1.21\n");
+    write(mod, "root.go", "package m\nfunc One() int { return 1 }\n");
+    write(mod, "root_test.go", 'package m\nimport "testing"\nfunc TestRoot(t *testing.T) { if One() != 1 { t.Fatal("x") } }\n');
+    write(mod, "a/a.go", "package a\nfunc A() int { return 2 }\n");
+    write(mod, "a/a_test.go", 'package a\nimport "testing"\nfunc TestA(t *testing.T) { t.Log("a") }\n');
+    write(mod, "b/b_test.go", 'package b\nimport "testing"\nfunc TestB(t *testing.T) { t.Fatal("b must not run") }\n');
+    const g = runCmd(goCmd, ["root.go", "a/a.go"], mod, { GOFLAGS: "-mod=mod", GOCACHE: join(tmp, "gocache") });
+    check(g.status === 0 && /ex\.com\/m\s/.test(g.stdout) && /ex\.com\/m\/a/.test(g.stdout) && !/m\/b/.test(g.stdout), `go: tests the packages of the changed files (root and a), not b: ${g.stdout}${g.stderr}`);
+    const gb = runCmd(goCmd, ["b/b_test.go"], mod, { GOFLAGS: "-mod=mod", GOCACHE: join(tmp, "gocache") });
+    check(gb.status !== 0, "go: a failing package in the changed set fails the scoped gate");
+  } else console.log("note: go not installed — go command not executed");
+  // cargo: a stand-in `cargo` logs its arguments; each changed file goes to its nearest crate, once, and a failure stops the run
+  {
+    const ws = join(tmp, "cargows");
+    for (const f of ["Cargo.toml", "crates/a/Cargo.toml", "crates/b/Cargo.toml"]) write(ws, f, "[package]\n");
+    for (const f of ["crates/a/src/lib.rs", "crates/a/src/x/deep.rs", "crates/b/src/lib.rs", "src/main.rs"]) write(ws, f, "");
+    const bin = join(tmp, "cargobin");
+    write(bin, "cargo", '#!/bin/sh\necho "$@" >> "$CARGO_LOG"\n[ "${CARGO_FAIL:-}" ] && [ "$3" = "$CARGO_FAIL" ] && exit 101\nexit 0\n');
+    spawnSync("chmod", ["+x", join(bin, "cargo")]);
+    const log = join(tmp, "cargo.log");
+    const env = { PATH: `${bin}:${process.env.PATH}`, CARGO_LOG: log };
+    const rc = cases.find((c) => c[0] === "cargo test");
+    const cmd = suggestIn(rc[1], "--json").json.command;
+    writeFileSync(log, "");
+    const c1 = runCmd(cmd, ["crates/a/src/lib.rs", "crates/a/src/x/deep.rs", "crates/b/src/lib.rs"], ws, env);
+    check(c1.status === 0 && readFileSync(log, "utf8") === "test --manifest-path crates/a/Cargo.toml\ntest --manifest-path crates/b/Cargo.toml\n", `cargo: each changed crate once, via its own manifest: ${readFileSync(log, "utf8")}`);
+    writeFileSync(log, "");
+    runCmd(cmd, ["src/main.rs"], ws, env);
+    check(readFileSync(log, "utf8") === "test --manifest-path ./Cargo.toml\n", `cargo: a file at the root belongs to the root crate: ${readFileSync(log, "utf8")}`);
+    writeFileSync(log, "");
+    const c3 = runCmd(cmd, ["crates/a/src/lib.rs", "crates/b/src/lib.rs"], ws, { ...env, CARGO_FAIL: "crates/a/Cargo.toml" });
+    check(c3.status !== 0 && readFileSync(log, "utf8") === "test --manifest-path crates/a/Cargo.toml\n", "cargo: a failing crate fails the scoped gate and stops the run");
+  }
+}
+
 if (failed) {
   console.error(`test-gate-scope: ${failed} check(s) failed`);
   process.exit(1);

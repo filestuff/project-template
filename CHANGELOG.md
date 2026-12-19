@@ -4,6 +4,54 @@ All notable changes to the project-template payload. Downstream repos read these
 entries during `/template-upgrade` — write every bullet for the person running a
 repo that installed this template, not for template maintainers.
 
+## [1.35.0] - 2026-12-19
+
+**Review is sized to real risk, the Gemini reviewer runs on the Hydrogen class, and you can see
+where tokens and waiting time go.** All tiers unless noted. Every sprint still gets an independent
+review and every blocking finding is still verified.
+
+- **A `Produces` alone no longer makes a sprint `risk: high`.** It raises risk only when it
+  changes a contract that already exists on `main` and has consumers, or when the contract
+  crosses a trust boundary, is a public API, or defines stored data. A new internal interface
+  that only later sprints consume does not: the wave-close review of the merged result checks
+  those seams. `docs/sprints/review-calibration.md` holds the definition. In one measured repo 30
+  of 32 sprints were high-risk for this reason alone, and each got three reviewers where one
+  would do. Sprints already in your backlog keep the `risk:` they have; re-run `/sprint plan` on
+  one to re-assess it.
+- **One verifier per review round (full tier).** Each Critical finding keeps its own
+  `finding-verifier`. The Important findings of a round share one verifier, in batches of at
+  most 6, which returns a verdict per finding; the re-check after a fix is batched the same way.
+  A finding with no verdict is `unverified`, as before. Trade-off: Important findings in one
+  batch are judged by the same agent, told to weigh each on its own evidence.
+- **Spikes get one review lens.** A `kind: spike` sprint (1.33.0) is reviewed on four questions
+  whatever its risk: is the question answered, is the method sound, can the numbers be
+  reproduced from a committed command, and is production behaviour unchanged. A spike that
+  changes a production path or switches behaviour on gets a Critical finding.
+- **The Gemini code reviewer runs on `gemini-4-hydrogen` at every tier**, keeping each tier's
+  effort. It was `gemini-4-neon` from `standard` up. This is `providers.gemini.role_models` in
+  `scripts/sprint/routing.json`; set `reviewer` to `null` there to go back. The design-review
+  panel and the decider's second opinion stay on Neon; add `"design-reviewer"` or `"opinion"` to
+  the same map to move them. Hydrogen has no smaller model to step down to, so on a quota error
+  the review retries and then runs on the host provider, except on a `critical` or `risk: high`
+  sprint, which parks for you as before. **If your `routing.json` is customised**, the upgrade
+  merges the new key; without it the built-in default is also Hydrogen.
+- **Scoped gate setup.** `gate-scope.mjs suggest` detects vitest, jest, pytest, `go test` or
+  `cargo test` and proposes a scoped gate command. Bootstrap proposes it with yes as the default,
+  and `/template-upgrade` offers it once when your `gate-scope` is still blank (a blank file means
+  `gate.sh --scoped` runs the full gate every time). A repo with several test runners gets the
+  candidates listed. The full gate at landing is unchanged.
+- **`scripts/sprint/usage.mjs [--since YYYY-MM-DD] [--by-sprint] [--json]`.** Tokens by agent
+  role, read from Claude Code's local session transcripts for the repo: runs, calls, input,
+  cache and output tokens, median context per call, and models. It prints no message text and no
+  cost figure. On another host, or with transcripts cleaned up, it says so and exits 0. It reads
+  whole transcripts, so a long history takes about a minute.
+- **Waiting time is counted apart.** `timings.mjs` takes `wait` and `resume` stamps (the wave
+  driver sets them when a run parks and is re-launched), and `timings.mjs report` shows waiting
+  on its own line, so a sprint parked overnight no longer inflates the review phase. Older
+  timing lines report as before.
+- **Not verified against a live provider:** the Hydrogen routing and the spike lens are tested
+  through the script's routing logic, not by a real Gemini review.
+
 ## [1.34.0] - 2026-12-19
 
 **Running a wave costs fewer tokens: one command per mechanical phase, a short run card, and the

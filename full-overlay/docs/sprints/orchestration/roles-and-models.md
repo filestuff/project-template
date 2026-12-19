@@ -21,8 +21,8 @@ file paths.
 | **Wave-planning subagent** (`wave-planner`, conditional) | Cross-sprint constraint check when planner reports signal it (shared foundations, contract misalignment) | the wave's wave-plan.md only |
 | **Execution subagent** (`sprint-executor`, one per sprint) | PROTOCOL **Phase 2 only** — verify the brief, implement deliverables test-first, gate, commit atomically, write the Completion Log — inside its assigned worktree; fixes review findings when handed them; returns BLOCKED for a decision it may not make and ESCALATE for work beyond it. It never reviews its own work | its worktree branch only + its report file |
 | **Doc-sync subagent** (`doc-sync`, one per sprint, inside its run) | After execution, before review: run PROTOCOL Phase 3's doc-sync pass and `/adr check` over the branch diff; return the doc edits and the three Close-row annotations, which the executor applies and ticks | nothing — docs/ADR signal only |
-| **Reviewer subagent** (`reviewer`) | Per-sprint branch review — dispatched by the orchestration layer, never by the author: one pass, or three focused lenses for a `risk: high` sprint — and the post-wave broad review over merged `main` | nothing — findings list only |
-| **Finding verifier** (`finding-verifier`) | Tries to refute one Critical/Important review finding before anyone acts on it; re-checks a "fixed" finding against the new HEAD | nothing — verdict only |
+| **Reviewer subagent** (`reviewer`) | Per-sprint branch review — dispatched by the orchestration layer, never by the author: one pass, three focused lenses for a `risk: high` sprint, or the single `spike` lens for a `kind: spike` sprint at any risk — and the post-wave broad review over merged `main` | nothing — findings list only |
+| **Finding verifier** (`finding-verifier`) | Tries to refute review findings before anyone acts on them — each Critical alone, the Important findings together in batches of at most 6, one verdict per finding; re-checks "fixed" findings against the new HEAD the same way | nothing — verdict only |
 
 Every subagent role — including `doc-sync` — has an agent definition under `.claude/agents/`
 (Claude Code) and `.agents/agents/` (Antigravity) that pins its model and effort — **never
@@ -41,7 +41,7 @@ orchestrated in Claude Code (`agy -p`), and **Claude** when orchestrated in Anti
 
 **The alternate provider's quota is limited, so the runner budgets it** (the `cross_review`
 key in `scripts/sprint/routing.json`; the script carries the same defaults when the key is
-absent). The single-pass lens (`review`) and `correctness` always go cross-provider;
+absent). The single-pass lens (`review`), `correctness` and the `spike` lens always go cross-provider;
 `security` and `tests` only when the sprint's tier is `critical`, otherwise they run on the
 **host** provider in a fresh context — and in a design panel only the first lens does. On a
 quota or rate-limit error the runner retries once (~20 s), steps down to the next smaller
@@ -84,8 +84,17 @@ keeps it alive across a whole wave.
 Subagents run on the model **and reasoning effort** their work needs.
 `scripts/sprint/routing.json` is the single table for both harnesses (`providers.claude` for
 Claude Code; `providers.gemini` for Antigravity, trading `sonnet` → `gemini-4-hydrogen` /
-`flash` and `opus`/`fable` → `gemini-4-neon` / `pro` with the same effort levels). Fixed
-roles are pinned in their agent definitions under `.claude/agents/` and `.agents/agents/`:
+`flash` and `opus`/`fable` → `gemini-4-neon` / `pro` with the same effort levels). One role is
+pinned across that mapping: `providers.gemini.role_models.reviewer` is `gemini-4-hydrogen`,
+so the Gemini **code reviewer** runs on the Hydrogen class at every tier and keeps the
+tier's effort (the `(CC)` reviewer column below). It pins only that role on the Gemini
+provider: the design-reviewer panel and the decider's second opinion stay on Neon, the
+Claude provider is untouched, and a pinned model has no smaller step-down, so a quota
+limit goes straight to the host fallback (or parks, on `critical` / `risk: high`). To move
+the panel or the second opinion to Hydrogen too, add `"design-reviewer"` or `"opinion"`
+with `gemini-4-hydrogen` to `role_models`; to put the code reviewer back on the tier's own
+class, set `reviewer` to `null` there. Fixed roles are pinned in their agent definitions
+under `.claude/agents/` and `.agents/agents/`:
 
 | Role | Claude Code | Antigravity (Gemini 4 peer) | Why |
 |---|---|---|---|
@@ -102,9 +111,9 @@ recorded reason. **Reviewers execute cross-provider** (within the quota budget a
 | `tier:` | The work is… | Executor (Host) | Reviewer (Cross-provider) |
 |---|---|---|---|
 | `routine` | mechanical — repeats an existing pattern | sonnet / medium (`gemini-4-hydrogen` / `flash`) | `gemini-4-hydrogen-high` (CC) · `claude sonnet / high` (AGY) |
-| `standard` | ordinary engineering within one module | sonnet / high (`gemini-4-hydrogen` / `flash`) | `gemini-4-neon-high` (CC) · `claude opus / high` (AGY) |
-| `complex` | design under constraints, subtle state, cross-module | opus / high (`gemini-4-neon` / `pro`) | `gemini-4-neon-high` (CC) · `claude opus / high` (AGY) |
-| `critical` | hard and unforgiving — data loss, security, irreversible | opus / xhigh (`gemini-4-neon` / `pro`) | `gemini-4-neon-xhigh` (CC) · `claude opus / xhigh` (AGY) |
+| `standard` | ordinary engineering within one module | sonnet / high (`gemini-4-hydrogen` / `flash`) | `gemini-4-hydrogen-high` (CC) · `claude opus / high` (AGY) |
+| `complex` | design under constraints, subtle state, cross-module | opus / high (`gemini-4-neon` / `pro`) | `gemini-4-hydrogen-high` (CC) · `claude opus / high` (AGY) |
+| `critical` | hard and unforgiving — data loss, security, irreversible | opus / xhigh (`gemini-4-neon` / `pro`) | `gemini-4-hydrogen-xhigh` (CC) · `claude opus / xhigh` (AGY) |
 
 Three properties of this table are deliberate. **A tier fixes effort as well as model** —
 effort is the cheaper lever, and running everything at the same effort either overpays for

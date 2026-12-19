@@ -13,7 +13,7 @@
 //                       continues from the branch with the answer; a reserved decision
 //                       parks the sprint for the user. A taste question goes to ONE `decider`
 //                       call after `decider.mjs admit` (routing.json `decider`; docs/sprints/
-//                       ORCHESTRATION.md "The decider"); critical-tier and risk: high sprints
+//                       orchestration/run-returns.md "The decider"); critical-tier and risk: high sprints
 //                       keep the arbiter's own taste ruling; any other denial parks.
 //            ESCALATE → the next tier in routing.escalation continues from the branch.
 //            died     → one re-dispatch.
@@ -26,19 +26,23 @@
 //            is dispatched once more (`stage: "close"`) to make those edits on its branch,
 //            tick `Docs synced` / `New docs registered` / `ADR check` with the REAL outcomes,
 //            and pass the full close-check. Rows are never ticked "pending", and never by the
-//            orchestrator — doc-sync no longer waits for land (ORCHESTRATION.md Step 5).
+//            orchestrator — doc-sync no longer waits for land (docs/sprints/orchestration/landing.md).
 //   Review   independent of the author, chosen here and not by the executor: one
-//            `reviewer` always; three focused lenses when the sprint is `risk: high`.
+//            `reviewer` always; three focused lenses when the sprint is `risk: high`; and ONE
+//            `spike` lens, whatever the risk, when the sprint is `kind: spike` (a measurement
+//            sprint — docs/sprints/review-calibration.md, "Spike review").
 //            The reviewer's model and effort follow the tier the sprint FINISHED on —
 //            a sprint that escalated is reviewed at the level that completed it.
 //            Cross-provider quota is budgeted by cross-review.mjs: correctness / the single pass
 //            always go cross-provider, security / tests only on a `critical` sprint (else the
 //            host, fresh context), and a quota limit steps down then falls back to the host —
 //            except on `critical` / `risk: high`, which park. `review_record` names who reviewed.
-//   Verify   every Critical / Important finding goes to a `finding-verifier` told to
-//            refute it.
-//   Fix      the executor fixes what survived, re-gates, commits; verifiers re-check each fix
-//            against the fix commits only (`git diff <reviewed_head>..HEAD`) — code the review
+//   Verify   every Critical / Important finding is put to a `finding-verifier` told to refute
+//            it: each Critical gets a verifier of its own; the Important findings of the round go
+//            together, at most 6 to a verifier, which returns one verdict per finding and judges
+//            each on its own evidence. A finding the verifier returns no verdict for is unverified.
+//   Fix      the executor fixes what survived, re-gates, commits; verifiers re-check the fixes
+//            (a Critical alone, Important findings in groups of at most 6) against the fix commits only (`git diff <reviewed_head>..HEAD`) — code the review
 //            already covered is not re-opened. At most two rounds; anything still standing parks
 //            the sprint. A finding tagged `pre_existing` (lines this diff did not add or change)
 //            is recorded for information: never verified, fixed or blocking, and offered to
@@ -47,7 +51,7 @@
 // Agents spawned by a workflow cannot spawn children, which is why review, advice and
 // escalation live in this script and not inside the executor. This script has no shell,
 // clock or file access; it never runs lifecycle scripts — it returns, and the orchestrator
-// lands (ORCHESTRATION.md Step 5).
+// lands (docs/sprints/orchestration/landing.md).
 //
 // Invoke as:
 //   Workflow({ name: "sprint-flow", args: {
@@ -55,6 +59,7 @@
 //     mode: "wave" | "train", autonomy: "gated" | "interactive" | "unattended",
 //     sprint: { id: "S-NNN", worktree: "/abs/repo/.claude/worktrees/S-NNN-…",
 //               risk: "low" | "high",
+//               kind: "spike",                // optional: frontmatter `kind:`; absent = an ordinary sprint
 //               tier: "routine" | "standard" | "complex" | "critical",   // where to start
 //               assignedTier: "standard",     // re-launch only: the frontmatter tier, when
 //                                             //   `tier` is the rung the last run reached
@@ -77,13 +82,13 @@
 export const meta = {
   name: 'sprint-flow',
   description: 'Run one started sprint: execute, arbitrate or escalate as needed, review independently, verify findings, fix',
-  whenToUse: 'Launched by /sprint wave and /sprint train, one run per started sprint (ORCHESTRATION.md Step 4)',
+  whenToUse: 'Launched by /sprint wave and /sprint train, one run per started sprint (docs/sprints/orchestration/start-and-launch.md Step 4)',
   phases: [
     { title: 'Execute', detail: 'sprint-executor on the routed tier; arbiter (and, for taste, the decider) on BLOCKED, next tier on ESCALATE' },
     { title: 'Doc-sync', detail: 'doc-sync pass over the branch; the executor applies its edits and ticks the Close rows' },
-    { title: 'Review', detail: 'independent reviewer(s), chosen by risk' },
-    { title: 'Verify', detail: 'one finding-verifier per Critical/Important finding' },
-    { title: 'Fix', detail: 'executor fixes surviving findings; reviewers re-check (max 2 rounds)' },
+    { title: 'Review', detail: 'independent reviewer(s), chosen by risk (one spike lens for kind: spike)' },
+    { title: 'Verify', detail: 'a finding-verifier per Critical finding; the Important findings together, at most 6 to a verifier' },
+    { title: 'Fix', detail: 'executor fixes surviving findings; verifiers re-check the fixes (max 2 rounds)' },
   ],
 }
 
@@ -259,11 +264,14 @@ const DOCSYNC_SCHEMA = {
   },
 }
 
-const VERDICT_SCHEMA = {
+// One verdict per finding handed to a verifier — a single Critical, or a batch of Important
+// findings; `id` is the finding id the prompt gave (F1, F2, …).
+const VERDICT_ITEM_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['verdict', 'evidence', 'note'],
+  required: ['id', 'verdict', 'evidence', 'note'],
   properties: {
+    id: { type: 'string', description: 'the finding id you were given, e.g. F2' },
     verdict: { enum: ['confirmed', 'refuted', 'downgrade-major', 'downgrade-minor', 'unverified'] },
     evidence: { type: 'string' },
     note: { type: 'string' },
@@ -272,16 +280,33 @@ const VERDICT_SCHEMA = {
     output: { type: 'string', description: 'when method is ran: the decisive output line' },
   },
 }
-
-const RECHECK_SCHEMA = {
+const VERDICT_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['resolved', 'evidence'],
+  required: ['verdicts'],
+  properties: { verdicts: { type: 'array', description: 'exactly one verdict per finding id you were given', items: VERDICT_ITEM_SCHEMA } },
+}
+
+const RECHECK_ITEM_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['id', 'resolved', 'evidence'],
   properties: {
+    id: { type: 'string', description: 'the finding id you were given, e.g. F2' },
     resolved: { type: 'boolean', description: 'true iff the finding no longer holds at the branch HEAD' },
     evidence: { type: 'string', description: 'file:line "quoted text" at HEAD that decides it' },
   },
 }
+const RECHECK_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['results'],
+  properties: { results: { type: 'array', description: 'exactly one result per finding id you were given', items: RECHECK_ITEM_SCHEMA } },
+}
+
+// A Critical finding keeps a verifier of its own; the Important findings of a round go to one
+// verifier together, in batches of at most this many.
+const VERIFY_BATCH_MAX = 6
 
 // ------------------------------------------------------------------ arguments
 const { waveId, repoRoot, ledgerDir, sprint, routing, resume } = args
@@ -292,6 +317,9 @@ if (!repoRoot || !routing || !routing.roles || !Array.isArray(routing.escalation
 const id = sprint.id
 const wt = sprint.worktree
 const highRisk = sprint.risk === 'high'
+// `kind: spike` (sprint frontmatter) — a measurement sprint, reviewed by one lens whatever its risk.
+// Read from sprint.kind; a top-level args.kind is accepted too. Anything else is an ordinary sprint.
+const isSpike = (sprint.kind || args.kind) === 'spike'
 
 const role = (path) => path.split('.').reduce((o, k) => (o ? o[k] : undefined), routing.roles)
 const pick = (r) => (r ? { ...(r.model ? { model: r.model } : {}), ...(r.effort ? { effort: r.effort } : {}) } : {})
@@ -583,10 +611,13 @@ ${docSync.doc_edits.length ? docSync.doc_edits.map((e) => `   - ${e.path}: ${e.c
 }
 
 // ------------------------------------------------------------------ Review → Verify → Fix
-const LENSES = highRisk
+const SPIKE_FOCUS = 'a measurement spike (kind: spike) — the one question it answers is named in the sprint file. Judge four things: is the question answered (or does the result say plainly that it could not be); is the method sound (it measures what the question asks, on enough representative input, with the comparison it needs); can every number the result quotes be reproduced from a committed command in the diff (a number with no such command is a finding); and does the diff leave production behaviour unchanged. If the diff changes a production code path or switches behaviour on, report that as a Critical finding: then it is not a spike.'
+const LENSES = isSpike
+  ? [{ key: 'spike', focus: SPIKE_FOCUS }]
+  : highRisk
   ? [
       { key: 'correctness', focus: 'correctness and logic — high-risk: deep pass. Trace the callers of changed shared code; run the failure-modes check per new codepath. Name any bug-hider the diff adds — a guard for a state that should never exist, a retry, a swallowed error, a clamp, discarded state (docs/principles/fix-root-causes.md) — and any leftover compatibility shim or parallel old+new API with no external users (docs/principles/migrate-callers-then-delete-legacy-apis.md). Also flag inheritance used for reuse and comments that narrate code (docs/ENGINEERING_PRINCIPLES.md, Shape limits).' },
-      { key: 'security', focus: 'security and data — auth and permissions, input crossing a trust boundary, secrets, irreversible data mutation, migrations, and any cross-sprint or public contract this diff changes. High-risk: deep pass.' },
+      { key: 'security', focus: 'security and data — auth and permissions, input crossing a trust boundary, secrets, irreversible data mutation, migrations, and any public contract, or existing contract that has consumers, this diff changes. High-risk: deep pass.' },
       { key: 'tests', focus: 'tests — do they assert the observable behaviour the change introduces; was any test loosened, skipped or deleted to make the diff pass; is each acceptance criterion actually demonstrated. Apply the two-edit test (docs/principles/test-behavior-not-implementation.md): break the behaviour and the test must fail; change only internals and it must keep passing. Flag a test whose expected value is computed by the code under test, or that asserts on data the test built itself.' },
     ]
   : [{ key: 'review', focus: 'the standard pass across correctness, security, tests and quality. Two things in brief: tests must fail when the behaviour breaks and survive an internals-only change (docs/principles/test-behavior-not-implementation.md); and flag bug-hiders the diff adds (guards for impossible states, retries, swallowed errors, clamps — docs/principles/fix-root-causes.md) and compatibility shims or parallel old+new APIs with no external users (docs/principles/migrate-callers-then-delete-legacy-apis.md). Also flag inheritance used for reuse and comments that narrate code (docs/ENGINEERING_PRINCIPLES.md, Shape limits).' }]
@@ -614,6 +645,32 @@ You have been given nothing of the author's reasoning, on purpose. Return your f
 let reviewedHead = '' // the commit the first review read; a fix re-check looks at what changed since
 const key = (f) => `${f.location}::${f.description}`.toLowerCase().replace(/\s+/g, ' ').slice(0, 160)
 
+// How findings are grouped for a verifier: each Critical alone, the Important ones together in
+// batches of at most VERIFY_BATCH_MAX. `items` are { f, n, fid } (fid = the id the fix prompt uses).
+const verifierGroups = (items) => {
+  const groups = items.filter((x) => x.f.severity === 'Critical').map((x) => ({ items: [x], batch: 0 }))
+  const rest = items.filter((x) => x.f.severity !== 'Critical')
+  for (let i = 0; i < rest.length; i += VERIFY_BATCH_MAX) groups.push({ items: rest.slice(i, i + VERIFY_BATCH_MAX), batch: groups.filter((g) => g.batch).length + 1 })
+  return groups
+}
+
+const verifyBlock = ({ f, fid }) => `${fid}
+- Severity claimed: ${f.severity} (code-review scale: Critical = correctness/security/data-loss bug; Important = will bite; Minor = note only). Map a downgrade to downgrade-major (→ Important) or downgrade-minor (→ Minor).
+- Location: ${f.location}${alsoAt(f)}
+- Quoted: ${f.quote}
+- Claim: ${f.description}
+- Proposed fix: ${f.fix}
+${f.repro ? `- Reviewer's repro (run it in the worktree — see your agent instructions; a repro that does not show the claimed failure refutes the finding): \`${f.repro.command}\` → expected: ${f.repro.expected}\n` : ''}`
+
+const verifyPrompt = (items) => `You are the finding-verifier subagent. Follow your agent instructions (.claude/agents/finding-verifier.md).
+
+${items.length === 1 ? 'A code reviewer raised this finding' : `A code reviewer raised these ${items.length} findings`} on \`${diffSpec}\`. Try to refute ${items.length === 1 ? 'it' : 'each one'} against the code at the branch HEAD.${items.length === 1 ? '' : ' Judge each finding on its own evidence: one that stands, or one that falls, says nothing about the others. Return exactly one verdict per finding id; a finding you return no verdict for is treated as unverified.'}
+
+${items.map(verifyBlock).join('\n')}
+- Worktree: ${wt}
+
+Return your verdict${items.length === 1 ? '' : 's'} via the structured output: a \`verdicts\` entry per finding id, each with \`method\` (ran | read) — and \`command\` and the decisive \`output\` line when you ran something.`
+
 async function reviewAndVerify(round) {
   const reviews = await parallel(LENSES.map((lens) => () => agent(reviewPrompt(lens), { agentType: 'reviewer', schema: REVIEW_SCHEMA, label: `review:${id}:${lens.key}${round > 1 ? ` r${round}` : ''}`, phase: 'Review', ...pick(lensRole(lens)) })))
   const ran = LENSES.map((lens, i) => ({ lens: lens.key, ok: Boolean(reviews[i]), summary: reviews[i] ? reviews[i].summary : 'reviewer did not return', ...(reviews[i] && reviews[i].reviewed_by ? { reviewed_by: reviews[i].reviewed_by } : {}) }))
@@ -626,31 +683,37 @@ async function reviewAndVerify(round) {
       raised.push({ ...f, lens: LENSES[i].key })
     }
   })
-  const verified = await parallel(
-    raised.map((f, i) => async () => {
-      if (f.pre_existing) return { ...f, verdict: 'not-verified-pre-existing' } // information only: it never blocks, so it is not worth a verifier
-      if (f.severity === 'Minor') return { ...f, verdict: 'not-verified-minor' }
-      const v = await agent(
-        `You are the finding-verifier subagent. Follow your agent instructions (.claude/agents/finding-verifier.md).
-
-A code reviewer raised this finding on \`${diffSpec}\`. Try to refute it against the code at the branch HEAD.
-
-- Severity claimed: ${f.severity} (code-review scale: Critical = correctness/security/data-loss bug; Important = will bite; Minor = note only). Map a downgrade to downgrade-major (→ Important) or downgrade-minor (→ Minor).
-- Location: ${f.location}${alsoAt(f)}
-- Quoted: ${f.quote}
-- Claim: ${f.description}
-- Proposed fix: ${f.fix}
-${f.repro ? `- Reviewer's repro (run it in the worktree — see your agent instructions; a repro that does not show the claimed failure refutes the finding): \`${f.repro.command}\` → expected: ${f.repro.expected}\n` : ''}- Worktree: ${wt}
-
-Return your verdict via the structured output, with \`method\` (ran | read) — and \`command\` and the decisive \`output\` line when you ran something.`,
-        { agentType: 'finding-verifier', schema: VERDICT_SCHEMA, label: `verify:${id}#${i + 1}`, phase: 'Verify', ...pick(role('finding-verifier')) },
-      )
-      if (!v) return { ...f, verdict: 'unverified' }
-      const severity = v.verdict === 'downgrade-major' ? 'Important' : v.verdict === 'downgrade-minor' ? 'Minor' : f.severity
-      return { ...f, severity, raised_as: f.severity, verdict: v.verdict, verifier_note: v.note, ...(v.method ? { method: v.method, ...(v.method === 'ran' ? { verified_command: v.command || '', verified_output: v.output || '' } : {}) } : {}) }
-    }),
+  // Findings that go to a verifier: not pre-existing (information only, never blocks) and not Minor.
+  // Each carries the id the fix prompt will use later (F<position in the round>).
+  const items = raised.map((f, i) => ({ f, n: i + 1, fid: `F${i + 1}` }))
+  const toVerify = items.filter((x) => !x.f.pre_existing && x.f.severity !== 'Minor')
+  const groups = verifierGroups(toVerify)
+  const returned = await parallel(
+    groups.map((g) => () =>
+      agent(verifyPrompt(g.items), {
+        agentType: 'finding-verifier',
+        schema: VERDICT_SCHEMA,
+        label: g.batch ? `verify:${id}#batch${g.batch}` : `verify:${id}#${g.items[0].n}`,
+        phase: 'Verify',
+        ...pick(role('finding-verifier')),
+      }),
+    ),
   )
-  const findings = verified.map((f, i) => f || { ...raised[i], verdict: 'unverified' })
+  // One verdict per finding id; the first for an id wins, an id nobody asked about is ignored,
+  // and a finding the verifier returned nothing for (or a verifier that died) is unverified.
+  const verdictOf = new Map()
+  groups.forEach((g, gi) => {
+    const asked = new Set(g.items.map((x) => x.fid))
+    for (const v of (returned[gi] && returned[gi].verdicts) || []) if (v && asked.has(v.id) && !verdictOf.has(v.id)) verdictOf.set(v.id, v)
+  })
+  const findings = items.map(({ f, fid }) => {
+    if (f.pre_existing) return { ...f, verdict: 'not-verified-pre-existing' } // information only: it never blocks, so it is not worth a verifier
+    if (f.severity === 'Minor') return { ...f, verdict: 'not-verified-minor' }
+    const v = verdictOf.get(fid)
+    if (!v) return { ...f, verdict: 'unverified' }
+    const severity = v.verdict === 'downgrade-major' ? 'Important' : v.verdict === 'downgrade-minor' ? 'Minor' : f.severity
+    return { ...f, severity, raised_as: f.severity, verdict: v.verdict, verifier_note: v.note, ...(v.method ? { method: v.method, ...(v.method === 'ran' ? { verified_command: v.command || '', verified_output: v.output || '' } : {}) } : {}) }
+  })
   const head = (reviews.find((r) => r && r.reviewed_head && /^[0-9a-f]{7,64}$/i.test(r.reviewed_head)) || {}).reviewed_head
   if (head && !reviewedHead) reviewedHead = head
   return { ran, findings }
@@ -689,38 +752,52 @@ Return status DONE with one \`fixes\` entry per finding id (fixed: the commit sh
   last = { ...last, commits: fix.commits && fix.commits.length ? fix.commits : last.commits, gate: fix.gate || last.gate, close_check: fix.close_check || last.close_check }
   const byId = new Map((fix.fixes || []).map((x) => [x.id, x]))
 
-  // Re-check each handed finding against the new HEAD — the author's "fixed" is a claim.
-  const rechecked = await parallel(
-    open.map((f) => async () => {
-      const claim = byId.get(f.id)
-      if (claim && claim.disposition === 'disputed') {
-        // A disputed Critical is not the executor's call, nor this script's.
-        const a = autonomy === 'interactive' ? null : await askArbiter(`An executor disputes a review finding. Decide on the evidence whether the finding stands.\n- Finding (${f.severity}) at ${f.location}: ${f.description}\n- Quoted by the reviewer: ${f.quote}\n- The executor's rebuttal: ${claim.detail}\nDECISION must begin with the word STANDS or OVERTURNED.`, `- Review diff: \`${diffSpec}\``)
-        if (a && a.class !== 'reserved' && /^\s*OVERTURNED/i.test(a.decision)) {
-          if (a.record) decisions.push(a.record)
-          return { id: f.id, disposition: 'overturned', detail: a.principle }
-        }
-        return { id: f.id, disposition: 'open', detail: a ? `arbiter: finding stands — ${a.principle}` : 'disputed; not arbitrated' }
-      }
-      const r = await agent(
-        `You are the finding-verifier subagent. Follow your agent instructions (.claude/agents/finding-verifier.md).
-
-A review finding was reported fixed. Check the branch HEAD in ${wt}: does the finding still hold? The fix is what changed since the review${reviewedHead ? `: \`git -C "${wt}" diff ${reviewedHead}..HEAD\`` : ` (\`${diffSpec}\`)`}. Look there and at the code it touches; code the review already covered that the fix did not touch is not re-opened, because re-reading it spends fix rounds on things this sprint did not cause. A fix that broke something it touched leaves the finding unresolved — say what broke.
-
+  // Re-check each handed finding against the new HEAD — the author's "fixed" is a claim. A disputed
+  // finding is the arbiter's call; the rest go to a verifier: a Critical alone, the Important ones
+  // together in batches of at most VERIFY_BATCH_MAX, one result per finding.
+  const settleDispute = async (f, claim) => {
+    // A disputed Critical is not the executor's call, nor this script's.
+    const a = autonomy === 'interactive' ? null : await askArbiter(`An executor disputes a review finding. Decide on the evidence whether the finding stands.\n- Finding (${f.severity}) at ${f.location}: ${f.description}\n- Quoted by the reviewer: ${f.quote}\n- The executor's rebuttal: ${claim.detail}\nDECISION must begin with the word STANDS or OVERTURNED.`, `- Review diff: \`${diffSpec}\``)
+    if (a && a.class !== 'reserved' && /^\s*OVERTURNED/i.test(a.decision)) {
+      if (a.record) decisions.push(a.record)
+      return { id: f.id, disposition: 'overturned', detail: a.principle }
+    }
+    return { id: f.id, disposition: 'open', detail: a ? `arbiter: finding stands — ${a.principle}` : 'disputed; not arbitrated' }
+  }
+  const recheckBlock = (f) => {
+    const claim = byId.get(f.id)
+    return `${f.id}
 - Finding (${f.severity}) at ${f.location}${alsoAt(f)}: ${f.description}
 - Originally quoted: ${f.quote}
-${f.repro ? `- Re-run the reviewer's repro at HEAD: \`${f.repro.command}\` (it showed: ${f.repro.expected})\n` : ''}- The author says: ${claim ? `fixed in ${claim.detail}` : 'nothing — no fix was reported for it'}
+${f.repro ? `- Re-run the reviewer's repro at HEAD: \`${f.repro.command}\` (it showed: ${f.repro.expected})\n` : ''}- The author says: ${claim ? `fixed in ${claim.detail}` : 'nothing — no fix was reported for it'}`
+  }
+  const recheckPrompt = (fs) => `You are the finding-verifier subagent. Follow your agent instructions (.claude/agents/finding-verifier.md).
 
-Return resolved=true only if the code at HEAD no longer has the problem; quote the line that decides it.`,
-        { agentType: 'finding-verifier', schema: RECHECK_SCHEMA, label: `recheck:${id}:${f.id}`, phase: 'Fix', ...pick(role('finding-verifier')) },
-      )
-      if (r && r.resolved) return { id: f.id, disposition: 'fixed', detail: claim ? claim.detail : '' }
-      return { id: f.id, disposition: 'open', detail: r ? r.evidence : 're-check did not return' }
+${fs.length === 1 ? 'A review finding was reported fixed' : `${fs.length} review findings were reported fixed`}. Check the branch HEAD in ${wt}: ${fs.length === 1 ? 'does the finding still hold' : 'does each finding still hold'}? The fix is what changed since the review${reviewedHead ? `: \`git -C "${wt}" diff ${reviewedHead}..HEAD\`` : ` (\`${diffSpec}\`)`}. Look there and at the code it touches; code the review already covered that the fix did not touch is not re-opened, because re-reading it spends fix rounds on things this sprint did not cause. A fix that broke something it touched leaves the finding unresolved — say what broke.${fs.length === 1 ? '' : ' Judge each finding on its own evidence and return exactly one result per finding id; a finding you return no result for stays open.'}
+
+${fs.map(recheckBlock).join('\n')}
+
+Return resolved=true only if the code at HEAD no longer has the problem; quote the line that decides it. Results go in a \`results\` entry per finding id.`
+  const disputed = open.filter((f) => (byId.get(f.id) || {}).disposition === 'disputed')
+  const regroup = verifierGroups(open.filter((f) => !disputed.includes(f)).map((f) => ({ f, n: 0, fid: f.id })))
+  const checks = await parallel([
+    ...disputed.map((f) => async () => [await settleDispute(f, byId.get(f.id))]),
+    ...regroup.map((g) => async () => {
+      const fs = g.items.map((x) => x.f)
+      const r = await agent(recheckPrompt(fs), { agentType: 'finding-verifier', schema: RECHECK_SCHEMA, label: g.batch ? `recheck:${id}:batch${g.batch}` : `recheck:${id}:${fs[0].id}`, phase: 'Fix', ...pick(role('finding-verifier')) })
+      const got = new Map()
+      for (const x of (r && r.results) || []) if (x && fs.some((f) => f.id === x.id) && !got.has(x.id)) got.set(x.id, x)
+      return fs.map((f) => {
+        const x = got.get(f.id)
+        const claim = byId.get(f.id)
+        if (x && x.resolved) return { id: f.id, disposition: 'fixed', detail: claim ? claim.detail : '' }
+        return { id: f.id, disposition: 'open', detail: x ? x.evidence : 're-check did not return' }
+      })
     }),
-  )
-  for (const [i, r] of rechecked.entries()) {
-    const f = all.find((x) => x.id === open[i].id)
-    if (r) Object.assign(f, { disposition: r.disposition, detail: r.detail })
+  ])
+  for (const upd of checks.flat().filter(Boolean)) {
+    const f = all.find((x) => x.id === upd.id)
+    if (f) Object.assign(f, { disposition: upd.disposition, detail: upd.detail })
   }
 }
 
@@ -739,7 +816,7 @@ const line = (f) => {
 const stillOpen = all.filter((f) => f.disposition === 'open')
 const review_record = all.length
   ? all.map(line)
-  : [`— no material issues found (${ran.map((r) => r.lens).join(', ')}; independent review, ${highRisk ? 'high-risk deep pass' : 'standard pass'})`]
+  : [`— no material issues found (${ran.map((r) => r.lens).join(', ')}; independent review, ${isSpike ? 'spike review' : highRisk ? 'high-risk deep pass' : 'standard pass'})`]
 // Who actually reviewed — a degraded review (budget / quota step-down / quota fallback) is never silent.
 const reviewers = ran.filter((r) => r.reviewed_by)
 if (reviewers.length) review_record.push(`- Reviewed by: ${reviewers.map((r) => `${r.lens} — ${r.reviewed_by.model} (${r.reviewed_by.provider} via ${r.reviewed_by.via}${r.reviewed_by.reason ? `; ${r.reviewed_by.reason}` : ''})`).join('; ')}`)

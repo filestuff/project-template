@@ -47,9 +47,11 @@ A single `---` rule, after Production notes, divides the file.
 - **`risk:`** is `low` or `high`. `/plan` sets it; `/sprint plan` may raise it but never
   lowers it.
   - `high` means the sprint touches a surface in the risk-tier table of
-    `docs/sprints/review-calibration.md`: auth/permissions, schema/migrations, public or
-    cross-sprint contracts, secrets, payment or irreversible mutation, or trust-boundary
-    parsing.
+    `docs/sprints/review-calibration.md`: auth/permissions, schema/migrations, public API
+    contracts, a `Produces` that changes a contract already on `main` with consumers (or
+    that crosses a trust boundary or defines stored data), secrets, payment or
+    irreversible mutation, or trust-boundary parsing. A new internal `Produces` that only
+    later sprints consume is **not** high-risk.
   - `high` makes `## Production notes` mandatory (including its `Safe because:` line) and
     deepens the review.
 - **`tier:`** is `routine`, `standard`, `complex` or `critical`. It measures how HARD the
@@ -75,7 +77,7 @@ A single `---` rule, after Production notes, divides the file.
   lands the sprint: assigned and final tier, escalations, fix rounds, findings.
   `scripts/sprint/tiers.mjs` reads it to calibrate the rubric. Never set it by hand.
 - **`timings:`** is NOT in the template either: one line of JSON (phase seconds, fix rounds, gate
-  time) that `scripts/sprint/timings.mjs fold` writes when the sprint closes, from stamps kept
+  time, and waiting time when the sprint was parked) that `scripts/sprint/timings.mjs fold` writes when the sprint closes, from stamps kept
   outside git. `timings.mjs report` reads it. Absent on any sprint older than v1.28.0 — that is
   never an error. Never set it by hand.
 - **`summary:`** is the sprint's one-sentence row in the Done ledger (≤200 chars,
@@ -119,7 +121,10 @@ Completion Log.
   and should be cut as one.
 - **Size.** A spike may be under 5 points without a recorded reason; the 5-point floor in
   `/plan` does not apply to it. It still counts toward the stage's `Estimate:`.
-- **Review.** How a spike is reviewed is set by the review workflow, not by this key.
+- **Review.** A spike gets ONE review lens, `spike`, whatever its `risk:` — never the three
+  lenses (`review-calibration.md`, "Spike review"). The review workflows read it from this
+  key (`wave.mjs` passes it in the `sprint-flow` args) and the solo close (PROTOCOL Step 3.5)
+  runs it too, so a sprint that is not a spike must not carry the key.
 
 ## Context
 

@@ -33,7 +33,7 @@ Execute **Phase 1: Pre-Sprint** (`docs/sprints/PROTOCOL.md`): frontmatter parse 
 Execute **Phase 3: Post-Sprint** (`docs/sprints/PROTOCOL.md`):
 1. Record `- Evidence:` lines and Completion Log in the worktree sprint file, commit `S-NNN: completion log`, lint with `node scripts/sprint/close-check.mjs <file> --awaiting-doc-sync`.
 2. Doc sync on branch + mandatory `/adr check` → re-lint with `close-check.mjs <file>` (no flag).
-3. **Step 3.5 Risk-Tiered Review (cross-provider Claude model)**: for high-risk diffs, run `node scripts/sprint/cross-review.mjs --role reviewer --host gemini --tier <tier> --risk high --lens review --worktree "<wt>" --diff-spec "git -C \"<wt>\" diff main...HEAD" --sprint-file "<wt>/docs/sprints/in-progress/S-NNN-*.md" --repo-root "$(pwd)"`, fix findings, re-gate.
+3. **Step 3.5 Risk-Tiered Review (cross-provider Claude model)**: for high-risk diffs, run `node scripts/sprint/cross-review.mjs --role reviewer --host gemini --tier <tier> --risk high --lens review --worktree "<wt>" --diff-spec "git -C \"<wt>\" diff main...HEAD" --sprint-file "<wt>/docs/sprints/in-progress/S-NNN-*.md" --repo-root "$(pwd)"`, fix findings, re-gate. A `kind: spike` sprint is reviewed whatever its `risk:`, with the single spike lens (`--lens spike`, `--risk` as its frontmatter says).
 4. `merge-sprint.sh prepare` → `merge-sprint.sh land` → author semantic docs on `main` → `merge-sprint.sh finish` → deploy gate via `ask_question` (`push-main.sh --expect S-NNN` + `verify-ci.sh`) → `worktree-link.sh teardown` → remove worktree and branch → show the **close brief** (`docs/sprints/sprint-file-guide.md` §Start and close briefs) as the last thing the user sees.
 
 ### `/sprint create [title]`

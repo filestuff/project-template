@@ -160,6 +160,9 @@ Batch 3: src/utils/* (2 files)
 Batches touching a risk-tier surface (`docs/sprints/review-calibration.md`: auth,
 migrations, public contracts, test loosening, secrets, payments, trust-boundary parsing)
 get the deep pass — trace callers of changed shared code, run the failure-modes check.
+A diff from a `kind: spike` sprint gets neither depth: review it against the four questions
+of "Spike review" in that file (question answered, method sound, numbers reproducible from
+a committed command, production behaviour unchanged).
 
 **Output:** `Found X files in Y batches`
 

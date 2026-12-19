@@ -45,7 +45,7 @@ Execute **Phase 3: Post-Sprint** from `docs/sprints/PROTOCOL.md`:
      --worktree "$(pwd)" --diff-spec "git diff <start-sha>..HEAD" \
      --sprint-file "<path to in-progress sprint file>" --repo-root "$(pwd)"
    ```
-   (or dispatch `.agents/agents/reviewer.md` via `invoke_subagent`, which runs the same command). Fix Critical/Important findings and re-run `scripts/sprint/gate.sh`. Low-risk diffs skip Step 3.5 (`— not run: low risk (Step 3.5)`).
+   (or dispatch `.agents/agents/reviewer.md` via `invoke_subagent`, which runs the same command). Fix Critical/Important findings and re-run `scripts/sprint/gate.sh`. A `kind: spike` sprint is reviewed whatever its `risk:`, with the single spike lens: the same command with `--lens spike` (and `--risk` as the sprint's frontmatter says), never the deep pass (`docs/sprints/review-calibration.md`, "Spike review"). Other low-risk diffs skip Step 3.5 (`— not run: low risk (Step 3.5)`).
 5. Step 3.6 proposal stage/write-back check + Step 3.7 learnings.
 6. Paste commits under `### Commits`, run `node scripts/sprint/close-check.mjs <file>` until exit 0, run `node scripts/sprint/timings.mjs fold S-NNN` (phase timings into the file; never fails), `git mv` to `$(node scripts/sprint/paths.mjs done-home S-NNN)/`, flip frontmatter, run `node scripts/sprint/ledger.mjs`, commit `sprint: complete S-NNN — [name]`, then ask the **deploy gate** via `ask_question` before `git push` + CI verification. Last, show the **close brief** (`docs/sprints/sprint-file-guide.md` §Start and close briefs).
 

@@ -51,7 +51,10 @@ Do NOT silently skip unmet dependencies.
 3. Update the In Progress / Backlog tables in `docs/sprints/INDEX.md` by hand.
 4. Commit: `sprint: start S-NNN — [name]`.
 5. Start the sprint's clock: `node scripts/sprint/timings.mjs stamp S-NNN start` (silent; it never fails
-   a step — see Phase 3 Step 4 for what the stamps become).
+   a step — see Phase 3 Step 4 for what the stamps become). When a sprint is parked on something that is not
+   work (a question waiting for the user, an overnight pause), stamp `wait` as it parks and `resume` as it
+   picks up (`node scripts/sprint/timings.mjs stamp S-NNN wait`); that stretch is reported as waiting, not as
+   review time.
 
 Work happens on the current branch by default; use a feature branch if the user prefers.
 
@@ -289,13 +292,15 @@ on the Close checklist's `ADR check` row either way (`— ADR-NNN` or `— none:
 ### Step 3.5: Risk-Tiered Review
 
 Check the sprint's diff against the risk-tier table in `docs/sprints/review-calibration.md`
-(auth/permissions, schema/migrations, public contracts, test deletion/loosening, secrets,
+(auth/permissions, schema/migrations, public contracts or a changed contract that already has consumers, test deletion/loosening, secrets,
 payment/irreversible mutation, trust-boundary parsing). **High-risk** → run a fresh-context
 **cross-provider** `reviewer` pass over the diff before closing (`scripts/sprint/cross-review.mjs`
 — Gemini 4 when running in Claude Code; Claude when running in Antigravity; pass
 `--risk high`, so a quota limit stops the review for you to decide instead of falling back
 to a host-provider reviewer); fix Critical/Important findings and re-run the gate. **Not high-risk** → skip — do not add a review
-pass to every sprint; depth scales with blast radius. Record the outcome under `### Review`:
+pass to every sprint; depth scales with blast radius. A sprint with `kind: spike` gets one review
+whatever its `risk:`: the single `spike` lens (`--lens spike`; the four questions in
+`review-calibration.md`, "Spike review"), never the deep pass. Record the outcome under `### Review`:
 findings by severity with disposition (`— fixed <sha>` / `— declined: <why>`), or the literal
 `— not run: low risk (Step 3.5)`. A finding the reviewer tags `pre_existing` (lines this diff did
 not add or change) does not block and is not fixed here: record it `— pre-existing: TODOS #N` and

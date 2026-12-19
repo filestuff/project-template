@@ -87,15 +87,46 @@ A diff (or sprint) is **high-risk** when it touches any of:
 
 - auth, permissions, or session logic
 - schema or migrations
-- public API contracts, or cross-sprint contracts (a sprint's **Produces**)
+- public API contracts, or a **Produces** that changes a contract which already exists on
+  `main` and has consumers
+- a **Produces** (or any new contract) that crosses a trust boundary, is a public API, or
+  defines stored or persisted data
 - deletion or loosening of tests
 - secrets / credential handling
 - payment, or irreversible data mutation/deletion
 - input parsing at a trust boundary
 
+**A `Produces` alone is not high-risk.** A new internal interface that only later sprints
+consume does not raise risk: those sprints are written against the contract in the brief, and
+the wave-close review of the merged result is what checks the seams between sprints. Three
+lenses on the sprint that creates the interface would re-read the same code the wave-close
+review reads again. Raise risk for a `Produces` only on one of the two lines above.
+
 **High-risk ⇒ deep pass**: trace the callers of changed shared code, run the failure-modes
 check above. **Everything else ⇒ one standard pass** — do not add depth (or extra review
 agents) to low-risk diffs; the cost is real and the yield is noise.
+
+## Spike review — one lens whatever the risk
+
+A sprint with `kind: spike` is a measurement sprint: it answers one named question and
+changes no production behaviour. It gets **one review lens (`spike`), whatever its `risk:`** —
+never the three lenses. The lens asks four things:
+
+1. **Is the question answered?** The sprint file names the question; the result states an
+   answer, or says plainly that the measurement could not give one.
+2. **Is the method sound?** The measurement measures what the question asks, on a large enough
+   and representative enough input, with the comparison it needs.
+3. **Can the numbers be reproduced from a committed command?** A command in the diff (script,
+   test or documented invocation) regenerates every number the result quotes. A number with
+   no such command is a finding.
+4. **Does the diff leave production behaviour unchanged?** Only measurement code, fixtures and
+   the write-up change. If the diff changes a production code path, or switches behaviour on
+   (a flag defaulting on, a new caller of changed code), report it as a **Critical** finding:
+   then the sprint is not a spike, and its sprint file should drop `kind: spike` and take the
+   review its `risk:` calls for.
+
+A spike that fails the fourth check is the only way a spike gets deeper review: the finding
+is what moves it, not the author's label.
 
 ## Bounded re-review — later passes, classes, pre-existing code
 

@@ -11,12 +11,17 @@
 #             reserved, or a disagreement -> the sprint parks for the user. Reserved never reaches it.
 #   Doc-sync  doc-sync (flash) over the branch diff; executor applies edits & ticks Close rows.
 #   Review    cross-provider Claude reviewer(s) via scripts/sprint/cross-review.mjs --host gemini
-#             (1 pass or 3 focused lenses for risk: high; respects reviewer_lens.tests). The script
+#             (1 pass or 3 focused lenses for risk: high; respects reviewer_lens.tests; ONE `spike` lens,
+#             whatever the risk, for a `kind: spike` sprint). The script
 #             budgets the cross-provider quota (security/tests lenses run on the host unless the tier
 #             is critical) and steps down / falls back on a quota limit — except critical / risk:
 #             high, which park. The review record names who actually reviewed each lens.
-#   Verify    host-provider Gemini finding-verifier (flash) refutes Critical/Important findings.
-#   Fix       bounded fix loop (max 2 rounds) on sprint-executor + finding-verifier re-checks, each
+#   Verify    host-provider Gemini finding-verifier (flash) refutes Critical/Important findings: each
+#             Critical gets a verifier of its own; the Important findings of the round go together, at
+#             most 6 to a verifier, which returns one verdict per finding and judges each on its own
+#             evidence. A finding the verifier returns no verdict for is unverified.
+#   Fix       bounded fix loop (max 2 rounds) on sprint-executor + finding-verifier re-checks (a Critical
+#             alone, Important findings in groups of at most 6), each
 #             looking at the fix commits only (`git diff <reviewed_head>..HEAD`) — code the review
 #             already covered is not re-opened. A finding tagged `pre_existing` (lines this diff did
 #             not add or change) is recorded for information: never verified, fixed or blocking, and
@@ -155,11 +160,12 @@ DOCSYNC_SCHEMA = {
     },
 }
 
-VERDICT_SCHEMA = {
+VERDICT_ITEM_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["verdict", "evidence", "note"],
+    "required": ["id", "verdict", "evidence", "note"],
     "properties": {
+        "id": {"type": "string"},
         "verdict": {"enum": ["confirmed", "refuted", "downgrade-major", "downgrade-minor", "unverified"]},
         "evidence": {"type": "string"},
         "note": {"type": "string"},
@@ -169,15 +175,35 @@ VERDICT_SCHEMA = {
     },
 }
 
-RECHECK_SCHEMA = {
+# One verdict per finding handed to a verifier — a single Critical, or a batch of Important findings.
+VERDICT_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["resolved", "evidence"],
+    "required": ["verdicts"],
+    "properties": {"verdicts": {"type": "array", "items": VERDICT_ITEM_SCHEMA}},
+}
+
+RECHECK_ITEM_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["id", "resolved", "evidence"],
     "properties": {
+        "id": {"type": "string"},
         "resolved": {"type": "boolean"},
         "evidence": {"type": "string"},
     },
 }
+
+RECHECK_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["results"],
+    "properties": {"results": {"type": "array", "items": RECHECK_ITEM_SCHEMA}},
+}
+
+# A Critical finding keeps a verifier of its own; the Important findings of a round go to one
+# verifier together, in batches of at most this many.
+VERIFY_BATCH_MAX = 6
 
 wave_id = args.get("waveId", "")
 repo_root = args.get("repoRoot")
@@ -196,6 +222,9 @@ if not repo_root or not routing or not routing.get("roles") or not isinstance(ro
 sprint_id = sprint["id"]
 wt = sprint["worktree"]
 high_risk = sprint.get("risk") == "high"
+# `kind: spike` (sprint frontmatter) — a measurement sprint, reviewed by one lens whatever its risk.
+# Read from sprint.kind; a top-level args.kind is accepted too. Anything else is an ordinary sprint.
+is_spike = (sprint.get("kind") or args.get("kind")) == "spike"
 escalation = routing["escalation"]
 roles = routing["roles"]
 gemini_models = (routing.get("providers") or {}).get("gemini", {}).get("models") or {}
@@ -763,7 +792,9 @@ if "ret" in ran_close:
 
 # ------------------------------------------------------------------ Review (Claude) -> Verify (Gemini) -> Fix
 LENSES = (
-    [{"key": "correctness"}, {"key": "security"}, {"key": "tests"}]
+    [{"key": "spike"}]
+    if is_spike
+    else [{"key": "correctness"}, {"key": "security"}, {"key": "tests"}]
     if high_risk
     else [{"key": "review"}]
 )
@@ -831,21 +862,20 @@ def also_at(f):
     return f" (also at {', '.join(f['also_at'])})" if f.get("also_at") else ""
 
 
-async def verify_code_finding(idx, f):
-    if f.get("pre_existing"):
-        # information only: it never blocks, so it is not worth a verifier
-        out = dict(f)
-        out["verdict"] = "not-verified-pre-existing"
-        return out
-    if f.get("severity") == "Minor":
-        out = dict(f)
-        out["verdict"] = "not-verified-minor"
-        return out
-    prompt = (
-        "You are the finding-verifier subagent. Follow your agent instructions "
-        "(.agents/agents/finding-verifier.md).\n\n"
-        f"An independent code reviewer raised this finding on `{diff_spec}`. "
-        "Try to refute it against the code at the branch HEAD.\n\n"
+def verifier_groups(items):
+    """Each Critical alone, the Important ones together in batches of at most VERIFY_BATCH_MAX.
+    `items` are dicts {f, n, fid}; fid is the id the fix prompt uses later (F<position>)."""
+    groups = [{"items": [x], "batch": 0} for x in items if x["f"].get("severity") == "Critical"]
+    rest = [x for x in items if x["f"].get("severity") != "Critical"]
+    for i in range(0, len(rest), VERIFY_BATCH_MAX):
+        groups.append({"items": rest[i : i + VERIFY_BATCH_MAX], "batch": sum(1 for g in groups if g["batch"]) + 1})
+    return groups
+
+
+def verify_block(x):
+    f = x["f"]
+    return (
+        f"{x['fid']}\n"
         f"- Severity claimed: {f['severity']} (Critical = correctness/security/data-loss; Important = will bite; Minor = note only). Map downgrade to downgrade-major (-> Important) or downgrade-minor (-> Minor).\n"
         f"- Location: {f['location']}{also_at(f)}\n"
         f"- Quoted: {f['quote']}\n"
@@ -856,23 +886,50 @@ async def verify_code_finding(idx, f):
             if f.get("repro")
             else ""
         )
-        + f"- Worktree: {wt}\n\n"
-        "Return your verdict via finish, with `method` (ran | read) — and `command` and the decisive `output` line when you ran something."
     )
+
+
+def verify_prompt(group):
+    one = len(group) == 1
+    return (
+        "You are the finding-verifier subagent. Follow your agent instructions "
+        "(.agents/agents/finding-verifier.md).\n\n"
+        f"An independent code reviewer raised {'this finding' if one else f'these {len(group)} findings'} on `{diff_spec}`. "
+        f"Try to refute {'it' if one else 'each one'} against the code at the branch HEAD."
+        + (
+            ""
+            if one
+            else " Judge each finding on its own evidence: one that stands, or one that falls, says nothing about the others. "
+            "Return exactly one verdict per finding id; a finding you return no verdict for is treated as unverified."
+        )
+        + "\n\n"
+        + "\n".join(verify_block(x) for x in group)
+        + f"- Worktree: {wt}\n\n"
+        f"Return your verdict{'' if one else 's'} via finish: a `verdicts` entry per finding id, each with `method` (ran | read) — and `command` and the decisive `output` line when you ran something."
+    )
+
+
+async def verify_group(g):
+    group = g["items"]
     try:
-        v = await agent(
-            prompt,
+        res = await agent(
+            verify_prompt(group),
             schema=VERDICT_SCHEMA,
-            role=f"verify:{sprint_id}#{idx + 1}",
+            role=f"verify:{sprint_id}#batch{g['batch']}" if g["batch"] else f"verify:{sprint_id}#{group[0]['n']}",
             type_name="finding-verifier",
             model=agy_tier(get_role("finding-verifier"), "flash"),
         )
     except Exception:
-        v = None
-    if not v:
-        out = dict(f)
-        out["verdict"] = "unverified"
-        return out
+        res = None
+    asked = {x["fid"] for x in group}
+    got = {}
+    for v in (res or {}).get("verdicts") or []:
+        if isinstance(v, dict) and v.get("id") in asked and v["id"] not in got:
+            got[v["id"]] = v
+    return got
+
+
+def apply_verdict(f, v):
     verdict = v.get("verdict")
     sev = "Important" if verdict == "downgrade-major" else "Minor" if verdict == "downgrade-minor" else f["severity"]
     out = dict(f)
@@ -920,7 +977,29 @@ reviewed_head = next(
 )
 
 phase("Verify")
-verified_findings = list(await asyncio.gather(*(verify_code_finding(i, f) for i, f in enumerate(raised))))
+# Pre-existing findings are information only (never block) and Minor ones are only noted: neither is verified.
+verify_items = [
+    {"f": f, "n": i + 1, "fid": f"F{i + 1}"}
+    for i, f in enumerate(raised)
+    if not f.get("pre_existing") and f.get("severity") != "Minor"
+]
+verify_groups = verifier_groups(verify_items)
+verdict_maps = await asyncio.gather(*(verify_group(g) for g in verify_groups))
+verdict_of = {}
+for m in verdict_maps:
+    verdict_of.update(m)
+verified_findings = []
+for i, f in enumerate(raised):
+    out = dict(f)
+    if f.get("pre_existing"):
+        out["verdict"] = "not-verified-pre-existing"
+    elif f.get("severity") == "Minor":
+        out["verdict"] = "not-verified-minor"
+    elif f"F{i + 1}" in verdict_of:
+        out = apply_verdict(f, verdict_of[f"F{i + 1}"])
+    else:
+        out["verdict"] = "unverified"  # no verdict came back for it
+    verified_findings.append(out)
 
 
 def must_fix(f):
@@ -994,66 +1073,108 @@ while any(f["disposition"] == "open" for f in all_findings) and rounds < MAX_FIX
     )
     by_id = {x["id"]: x for x in (fix_res.get("fixes") or []) if "id" in x}
 
-    async def recheck_one(f):
-        claim = by_id.get(f["id"])
-        if claim and claim.get("disposition") == "disputed":
-            a = (
-                None
-                if autonomy == "interactive"
-                else await ask_arbiter(
-                    "An executor disputes a review finding. Decide on the evidence whether the finding stands.\n"
-                    f"- Finding ({f['severity']}) at {f['location']}: {f['description']}\n"
-                    f"- Quoted by the reviewer: {f['quote']}\n"
-                    f"- The executor's rebuttal: {claim['detail']}\n"
-                    "DECISION must begin with the word STANDS or OVERTURNED.",
-                    f"- Review diff: `{diff_spec}`",
-                )
+    # A disputed finding is the arbiter's call; the rest go to a verifier: a Critical alone, the
+    # Important ones together in batches of at most VERIFY_BATCH_MAX, one result per finding.
+    async def settle_dispute(f, claim):
+        a = (
+            None
+            if autonomy == "interactive"
+            else await ask_arbiter(
+                "An executor disputes a review finding. Decide on the evidence whether the finding stands.\n"
+                f"- Finding ({f['severity']}) at {f['location']}: {f['description']}\n"
+                f"- Quoted by the reviewer: {f['quote']}\n"
+                f"- The executor's rebuttal: {claim['detail']}\n"
+                "DECISION must begin with the word STANDS or OVERTURNED.",
+                f"- Review diff: `{diff_spec}`",
             )
-            if a and a.get("class") != "reserved" and re.match(r"^\s*OVERTURNED", a.get("decision", ""), re.IGNORECASE):
-                if a.get("record"):
-                    decisions.append(a["record"])
-                return {"id": f["id"], "disposition": "overturned", "detail": a.get("principle", "")}
-            return {
+        )
+        if a and a.get("class") != "reserved" and re.match(r"^\s*OVERTURNED", a.get("decision", ""), re.IGNORECASE):
+            if a.get("record"):
+                decisions.append(a["record"])
+            return [{"id": f["id"], "disposition": "overturned", "detail": a.get("principle", "")}]
+        return [
+            {
                 "id": f["id"],
                 "disposition": "open",
                 "detail": f"arbiter: finding stands — {a['principle']}" if a else "disputed; not arbitrated",
             }
+        ]
+
+    def recheck_block(f):
+        claim = by_id.get(f["id"])
         author_msg = f"fixed in {claim['detail']}" if claim else "nothing — no fix was reported for it"
+        return (
+            f"{f['id']}\n"
+            f"- Finding ({f['severity']}) at {f['location']}{also_at(f)}: {f['description']}\n"
+            f"- Originally quoted: {f['quote']}\n"
+            + (
+                f"- Re-run the reviewer's repro at HEAD: `{f['repro'].get('command', '')}` (it showed: {f['repro'].get('expected', '')})\n"
+                if f.get("repro")
+                else ""
+            )
+            + f"- The author says: {author_msg}\n"
+        )
+
+    def recheck_prompt(fs):
+        one = len(fs) == 1
+        return (
+            "You are the finding-verifier subagent. Follow your agent instructions "
+            "(.agents/agents/finding-verifier.md).\n\n"
+            f"{'A review finding was reported fixed' if one else f'{len(fs)} review findings were reported fixed'}. "
+            f"Check the branch HEAD in {wt}: {'does the finding still hold' if one else 'does each finding still hold'}? "
+            f"The fix is what changed since the review ({fix_diff}). Look there and at the code it touches; "
+            "code the review already covered that the fix did not touch is not re-opened, because re-reading it "
+            "spends fix rounds on things this sprint did not cause. A fix that broke something it touched leaves "
+            "the finding unresolved — say what broke."
+            + (
+                ""
+                if one
+                else " Judge each finding on its own evidence and return exactly one result per finding id; a finding you return no result for stays open."
+            )
+            + "\n\n"
+            + "\n".join(recheck_block(f) for f in fs)
+            + "\nReturn resolved=true only if the code at HEAD no longer has the problem; quote the line that decides it. "
+            "Results go in a `results` entry per finding id."
+        )
+
+    async def recheck_group(g):
+        fs = [x["f"] for x in g["items"]]
         try:
             rc = await agent(
-                "You are the finding-verifier subagent. Follow your agent instructions "
-                "(.agents/agents/finding-verifier.md).\n\n"
-                f"A review finding was reported fixed. Check the branch HEAD in {wt}: does the finding still hold? "
-                f"The fix is what changed since the review ({fix_diff}). Look there and at the code it touches; "
-                "code the review already covered that the fix did not touch is not re-opened, because re-reading it "
-                "spends fix rounds on things this sprint did not cause. A fix that broke something it touched leaves "
-                "the finding unresolved — say what broke.\n\n"
-                f"- Finding ({f['severity']}) at {f['location']}{also_at(f)}: {f['description']}\n"
-                f"- Originally quoted: {f['quote']}\n"
-                + (
-                    f"- Re-run the reviewer's repro at HEAD: `{f['repro'].get('command', '')}` (it showed: {f['repro'].get('expected', '')})\n"
-                    if f.get("repro")
-                    else ""
-                )
-                + f"- The author says: {author_msg}\n\n"
-                "Return resolved=true only if the code at HEAD no longer has the problem; quote the line that decides it.",
+                recheck_prompt(fs),
                 schema=RECHECK_SCHEMA,
-                role=f"recheck:{sprint_id}:{f['id']}",
+                role=f"recheck:{sprint_id}:batch{g['batch']}" if g["batch"] else f"recheck:{sprint_id}:{fs[0]['id']}",
                 type_name="finding-verifier",
                 model=agy_tier(get_role("finding-verifier"), "flash"),
             )
         except Exception:
             rc = None
-        if rc and rc.get("resolved"):
-            return {"id": f["id"], "disposition": "fixed", "detail": claim["detail"] if claim else ""}
-        return {"id": f["id"], "disposition": "open", "detail": rc["evidence"] if rc else "re-check did not return"}
+        got = {}
+        for x in (rc or {}).get("results") or []:
+            if isinstance(x, dict) and any(f["id"] == x.get("id") for f in fs) and x["id"] not in got:
+                got[x["id"]] = x
+        out = []
+        for f in fs:
+            x = got.get(f["id"])
+            claim = by_id.get(f["id"])
+            if x and x.get("resolved"):
+                out.append({"id": f["id"], "disposition": "fixed", "detail": claim["detail"] if claim else ""})
+            else:
+                out.append({"id": f["id"], "disposition": "open", "detail": x["evidence"] if x else "re-check did not return"})
+        return out
 
-    rechecked = await asyncio.gather(*(recheck_one(f) for f in open_items))
-    for upd in rechecked:
-        for f in all_findings:
-            if f["id"] == upd["id"]:
-                f["disposition"] = upd["disposition"]
-                f["detail"] = upd["detail"]
+    disputed = [f for f in open_items if (by_id.get(f["id"]) or {}).get("disposition") == "disputed"]
+    recheck_groups = verifier_groups([{"f": f, "n": 0, "fid": f["id"]} for f in open_items if f not in disputed])
+    checked = await asyncio.gather(
+        *(settle_dispute(f, by_id[f["id"]]) for f in disputed),
+        *(recheck_group(g) for g in recheck_groups),
+    )
+    for upds in checked:
+        for upd in upds:
+            for f in all_findings:
+                if f["id"] == upd["id"]:
+                    f["disposition"] = upd["disposition"]
+                    f["detail"] = upd["detail"]
 
 
 def method_tag(f):
@@ -1089,7 +1210,7 @@ if all_findings:
     review_record = [format_record_line(f) for f in all_findings]
 else:
     lens_names = ", ".join(r["lens"] for r in ran_lenses)
-    pass_label = "high-risk deep pass" if high_risk else "standard pass"
+    pass_label = "spike review" if is_spike else "high-risk deep pass" if high_risk else "standard pass"
     review_record = [f"— no material issues found ({lens_names}; cross-provider Claude review, {pass_label})"]
 
 # Who actually reviewed — a degraded review (budget / quota step-down / quota fallback) is never silent.

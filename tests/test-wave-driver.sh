@@ -128,6 +128,8 @@ EOS
   sprint_file "$r" backlog S-001 alpha
   sprint_file "$r" backlog S-002 beta
   sprint_file "$r" backlog S-003 gamma
+  # S-002 is a measurement spike: sprint-flow gets `kind: spike` in its args (the other members get no kind key)
+  sed 's/^story_points: 2$/story_points: 2\nkind: spike/' "$r/docs/sprints/backlog/S-002-beta.md" >"$r/s2.tmp" && mv "$r/s2.tmp" "$r/docs/sprints/backlog/S-002-beta.md"
   # S-003 has no plan_date: the real plan-route.mjs sends it to the planner (a hand-written file, no `(from /plan` commit)
   sed 's/^plan_date: .*/plan_date: null/' "$r/docs/sprints/backlog/S-003-gamma.md" >"$r/s3.tmp" && mv "$r/s3.tmp" "$r/docs/sprints/backlog/S-003-gamma.md"
   (
@@ -266,7 +268,9 @@ plain $W start --wave "$WAVE"
 expect_rc 0 "start resumes"; has 'wave .* 3 started' "all three started"; has 'sprint-flow args' "args block"; has 'P2 push pushed' "P2"; short "start"
 eq "$(git log --format=%s | grep -c 'sprint: start S-001')" 1 "S-001 was started once, not again on resume"
 eq "$(git rev-parse main)" "$(git rev-parse origin/main)" "P2 pushed"
-has '"waveId":"'"$WAVE"'"' "args carry the wave id"; has '"autonomy":"gated"' "args carry the autonomy answer"; has '"sprint":\{"id":"S-001","worktree":"[^"]*/.claude/worktrees/S-001-alpha","risk":"low","tier":"standard"\}' "args carry the sprint"
+has '"waveId":"'"$WAVE"'"' "args carry the wave id"; has '"autonomy":"gated"' "args carry the autonomy answer"; has '"sprint":\{"id":"S-001","worktree":"[^"]*/.claude/worktrees/S-001-alpha","risk":"low","tier":"standard"\}' "args carry the sprint (no kind key on an ordinary sprint)"
+has '"sprint":\{"id":"S-002","worktree":"[^"]*/.claude/worktrees/S-002-beta","risk":"low","tier":"standard","kind":"spike"\}' "a kind: spike sprint's args carry kind spike"
+hasnt '"id":"S-00[13]"[^}]*"kind"' "no kind on S-001 or S-003"
 grep '^  {"waveId"' "$OUT" | while read -r line; do echo "$line" | node -e 'JSON.parse(require("fs").readFileSync(0,"utf8"))' || exit 1; done || die "an args line is not JSON"; ok
 for k in alpha beta gamma; do ls -d .claude/worktrees/S-00?-$k >/dev/null || die "worktree $k"; done; ok
 grep -q 'S-001 .*| started | worktree=.claude/worktrees/S-001-alpha | status=running' $L/wave-progress.md || die "wave-progress.md line: $(cat $L/wave-progress.md)"; ok
@@ -300,6 +304,10 @@ expect_rc 2 "record rejects a non-sprint-flow object"; has 'not a sprint-flow re
 plain $W record "$(result_json S-002 PARKED standard)"
 expect_rc 0 "record PARKED"; has 'Use the old schema or migrate it\?' "question in full"; has 'option 2: migrate' "options in full"; has 'class reserved' "class shown"
 has 'never auto-answer' "reserved question is the user's"; has 'relaunch S-002' "names relaunch"
+# the parked run stamped `wait` (the real timings.mjs), and the relaunch below stamps `resume`
+TIMINGS_FILE="$(git rev-parse --path-format=absolute --git-common-dir)/sprint-timings/S-002.jsonl"
+marks() { node -e 'console.log(require("fs").readFileSync(process.argv[1], "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l).mark).join(" "))' "$TIMINGS_FILE"; }
+[[ $(marks | tr ' ' '\n' | tail -1) == wait ]] || die "record PARKED did not stamp wait (marks: $(marks))"; ok
 plain $W status
 has 'waiting on the user:' "status lists what waits on the user"; has 'S-002 \[arbiter/reserved\]: Use the old schema' "status shows the parked question"; has 'S-001  READY_TO_LAND' "status shows ready"; short "status"
 has "next: $W land|next: node scripts/sprint/wave.mjs land" "status: land is next"
@@ -310,6 +318,8 @@ expect_rc 2 "relaunch without an answer"
 plain $W relaunch S-002 --resume "migrate"
 expect_rc 0 "relaunch"; has '"resume":"migrate"' "resume in args"; has '"attempt":2' "attempt is the run count + 1"; has '"assignedTier":"standard"' "assignedTier"; has '"tier":"standard"' "tier = what the last run returned"
 grep -q 'S-002 .*status=running' $L/wave-progress.md || die "relaunch sets running"; ok
+has '"sprint":\{"id":"S-002"[^}]*"kind":"spike"' "relaunch args keep kind spike"
+[[ $(marks | tr ' ' '\n' | tail -1) == resume ]] || die "relaunch did not stamp resume (marks: $(marks))"; ok
 plain $W record "$(result_json S-002 READY_TO_LAND standard)"
 expect_rc 0 "record S-002 again"
 
@@ -375,8 +385,12 @@ has "next: $W close|next: node scripts/sprint/wave.mjs close" "status: close is 
 before=$(state)
 plain $W close --dry-run
 expect_rc 0 "close --dry-run"; eq "$(state)" "$before" "close --dry-run changes nothing"; ! grep -q '^closed:' $L/wave-plan.md || die "dry-run closed the wave"; ok
+# a landed sprint that sat parked carries waiting_s in its timings: line; close totals it
+sed -i.bak 's/^end_date: .*/&\ntimings: {"v":1,"start":"2026-09-01T09:00:00Z","end":"2026-09-01T12:00:00Z","wall_s":10800,"phases":{"execute":3000,"review":3800},"fix_rounds":0,"gate":{"runs":0,"s":0,"full":0,"scoped":0,"reduced":0},"waiting_s":4000}/' docs/sprints/done/0000-0099/S-002-beta.md && rm docs/sprints/done/0000-0099/S-002-beta.md.bak
 plain $W close
-expect_rc 0 "close"; has "$WAVE: closed" "closed"; has "pre_wave_sha $PRE" "pre_wave_sha for the post-wave reviewer"; has "git diff $PRE...HEAD" "diff base spelled out"
+expect_rc 0 "close"; has "$WAVE: closed" "closed"; has 'Waiting \(parked.*:' "close inputs carry the waiting total"; has '67m over 1 sprint\(s\): S-002 67m' "waiting total names the sprint"
+has 'node scripts/sprint/usage.mjs --since [0-9]{4}-[0-9]{2}-[0-9]{2}' "close inputs point at usage.mjs, with the wave start date"; hasnt 'usage report|tokens by role:' "usage.mjs is only pointed at, not run"; grep -q 'usage.mjs --since' $L/close-inputs.md || die "close-inputs.md lacks the usage pointer"; ok
+ has "pre_wave_sha $PRE" "pre_wave_sha for the post-wave reviewer"; has "git diff $PRE...HEAD" "diff base spelled out"
 has 'Built \(landed\):' "what landed"; has 'S-001  Shipped alpha' "summary line"; has 'yours \(judgment\)' "names what it left to the orchestrator"; short "close"
 [[ -s $L/close-inputs.md ]] || die "close-inputs.md missing"; ok
 grep -q '^closed: ' $L/wave-plan.md || die "closed marker"; ok

@@ -51,7 +51,7 @@ local `main` — leave it for its owner and continue, the ledger rides your P3).
 
 ## Step 4 — Launch one `sprint-flow` run per sprint
 
-> **Driver.** `wave.mjs start` ends by printing one `sprint-flow` args line per started member (waveId, repoRoot, ledgerDir, mode, autonomy from `wave-plan.md`, and the sprint's id, worktree, risk and tier); add `routing:` — the parsed `scripts/sprint/routing.json` — and launch them all in one message. Showing the user the wave brief first, and launching, are yours. As each run returns, record it with `wave.mjs record` (see run-returns.md).
+> **Driver.** `wave.mjs start` ends by printing one `sprint-flow` args line per started member (waveId, repoRoot, ledgerDir, mode, autonomy from `wave-plan.md`, and the sprint's id, worktree, risk and tier, and `kind: spike` when the sprint's frontmatter has it); add `routing:` — the parsed `scripts/sprint/routing.json` — and launch them all in one message. Showing the user the wave brief first, and launching, are yours. As each run returns, record it with `wave.mjs record` (see run-returns.md).
 
 
 Before launching, show the user the **wave brief**: one short table, a row per sprint (id,
@@ -72,7 +72,8 @@ Workflow({ name: "sprint-flow", args: {
   mode: "wave", autonomy: "<gated | interactive>",
   sprint: { id: "S-NNN", worktree: "<abs worktree path>",
             risk: "<low | high>",                                     // from the sprint's frontmatter
-            tier: "<routine | standard | complex | critical>" },      // from the sprint's frontmatter
+            tier: "<routine | standard | complex | critical>",       // from the sprint's frontmatter
+            kind: "spike" },                  // only when the frontmatter has `kind: spike`; leave the key out otherwise
   routing: <the parsed contents of scripts/sprint/routing.json>
 } })
 ```
@@ -102,19 +103,25 @@ hand):
    left executors only "pending" to write — that is why it runs here now.
 3. **Review** — independent of the author by construction: one `reviewer` over the branch
    diff, or three focused lenses (correctness, security and data, tests) when the sprint
-   is `risk: high`. Reviewers run on the reviewer setting of the tier the sprint
+   is `risk: high`. A `kind: spike` sprint (a measurement sprint) gets ONE `spike` lens
+   whatever its `risk:`, never the three — it checks that the question is answered, the
+   method sound, every quoted number reproducible from a committed command, and
+   production behaviour unchanged (`review-calibration.md`, "Spike review"); the run reads
+   `kind` from `sprint.kind`, which is why the args above carry it. Reviewers run on the reviewer setting of the tier the sprint
    **finished** on — never weaker than the executor that did the work; the one exception
    is the tests lens, which runs on routing.json's `reviewer_lens.tests` on every tier
    below `critical`. The executor
    neither spawns nor briefs them.
-4. **Verify** — each Critical/Important finding goes to a `finding-verifier` told to
-   refute it; refuted findings are dropped and recorded as such. A finding the reviewer
+4. **Verify** — each Critical finding goes to a `finding-verifier` of its own, told to
+   refute it; the Important findings of the round go together to one verifier, at most 6
+   to a verifier, which returns a verdict per finding and judges each on its own
+   evidence. Refuted findings are dropped and recorded as such. A finding the reviewer
    tagged `pre_existing` (lines this diff did not add or change) is not sent: it is
    information — it never blocks, takes no fix round and is recorded as `pre-existing`. (The
    runner has already cleared the tag on any finding that cites a line the diff added or
    changed, so what reaches you tagged cites only untouched code.)
 5. **Fix** — the executor fixes what survived, re-gates and commits; verifiers re-check
-   each fix against the fix commits only (`git diff <reviewed_head>..HEAD`, the commit the
+   the fixes (a Critical alone, Important findings in groups of at most 6) against the fix commits only (`git diff <reviewed_head>..HEAD`, the commit the
    review returned) — reviewed code the fix did not touch is not re-opened, since
    re-reading it spends fix rounds on things the sprint did not cause. At most two rounds.
    A finding the executor disputes goes to the arbiter. Any later reviewer pass (a

@@ -70,7 +70,7 @@ _(none yet)_
 ## Workflow
 
 ### Step 0: Determine Scope & Group Files
-Auto-detect: conversation changes → staged (`git diff --cached --name-only`) → current diff (`git diff HEAD --name-only`). Group into logical batches; batches touching risk-tier surfaces (`docs/sprints/review-calibration.md`) get the deep pass.
+Auto-detect: conversation changes → staged (`git diff --cached --name-only`) → current diff (`git diff HEAD --name-only`). Group into logical batches; batches touching risk-tier surfaces (`docs/sprints/review-calibration.md`) get the deep pass. A diff from a `kind: spike` sprint gets the four questions of "Spike review" in that file instead (question answered, method sound, numbers reproducible from a committed command, production behaviour unchanged).
 
 ### Step 1: Create Review Plan
 List batches before reading file contents.

@@ -7,7 +7,9 @@
 //      the ledger commit rides P3), remove the planning worktree and any land-W-* leftovers
 //   3. print the inputs the close brief needs, and save them whole to W-<id>/close-inputs.md:
 //      guard-blocks, timings, the decider summary, tiers flags, the taste decisions, learnings,
-//      what landed, what is parked, UNPROVEN criteria, pre_wave_sha
+//      what landed, what is parked, UNPROVEN criteria, pre_wave_sha, the wave's waiting total
+//      (time its sprints sat parked, from their `timings:` lines) and the pointer to usage.mjs
+//      (token use by role; it reads session transcripts and can be slow, so it is never run here)
 //   4. stamp `closed:` in the wave's plan file, so the wave is no longer "active"
 //
 // Not here, and said so in the output: the post-wave `reviewer` over `git diff <pre_wave_sha>...HEAD`
@@ -16,6 +18,7 @@
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CLI, MAIN, Usage, activeSprints, execSteps, git, isTrain, ledgerDir, newOut, pickWave, planPath, preWaveSha, readIf, readProgress, relPath, resumeCommand, script, sprintsOf, stopFor, waveStartIso, worktreeOf } from "./core.mjs";
+import { parseTimings } from "../timings/fold.mjs";
 import { integrations } from "./land.mjs";
 
 const head = (text, n) => String(text ?? "").trim().split("\n").filter(Boolean).slice(0, n);
@@ -78,6 +81,8 @@ function steps(wave, plan) {
 
 // ------------------------------------------------------------------ the close brief's inputs
 
+const fmtSeconds = (n) => (n < 90 ? `${n}s` : n < 5400 ? `${Math.round(n / 60)}m` : `${(n / 3600).toFixed(1)}h`);
+
 function section(title, text, n, all) {
   const lines = String(text ?? "").trim().split("\n").filter(Boolean);
   all.push(`## ${title}`, "", ...(lines.length ? lines : ["(nothing)"]), "");
@@ -111,6 +116,14 @@ function inputs(wave, out) {
   lines.push(...section("Tier flags (tiers.mjs)", flagged || tiers, 2, all));
   lines.push(...section("Taste decisions made on the user's behalf", script("decisions.mjs", ["--class", "taste", "--since", (since ?? "").slice(0, 10)]).all, 2, all));
   lines.push(...section("Timings (all done sprints)", script("timings.mjs", ["report"]).all, 1, all));
+  const waiting = roster.filter((s) => s.state === "done").flatMap((s) => {
+    const w = parseTimings(readIf(s.file))?.waiting_s ?? 0;
+    return w > 0 ? [{ id: s.sprint, w }] : [];
+  });
+  const waitTotal = waiting.reduce((a, x) => a + x.w, 0);
+  lines.push(...section("Waiting (parked, not in the phases above)", waiting.length ? `${fmtSeconds(waitTotal)} over ${waiting.length} sprint(s): ${waiting.map((x) => `${x.id} ${fmtSeconds(x.w)}`).join(", ")}` : "", 1, all));
+  const usageCmd = `node scripts/sprint/usage.mjs --since ${(since ?? "<wave start date>").slice(0, 10)}`;
+  lines.push(...section("Token use by role (not run here — it reads session transcripts and can be slow)", usageCmd, 1, all));
   lines.push(...section("Learnings", script("learnings.mjs", []).all, 1, all));
   lines.push(...section("UNPROVEN criteria carried from the records", unproven.join("\n"), 3, all));
   writeFileSync(join(ledgerDir(wave), "close-inputs.md"), `${all.join("\n")}\n`);
