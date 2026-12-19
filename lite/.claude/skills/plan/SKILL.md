@@ -47,10 +47,12 @@ decides reversible details in the open, and asks the user once.
 
 - **Mechanical — decide and record, never ask:** reuse-vs-rebuild where the decision
   ladder names existing code; deferring work the plan's goal does not need (to
-  `docs/TODOS.md`); story points; `risk` and `tier`; `depends_on` edges the code dictates.
+  `docs/TODOS.md`); story points; `risk` and `tier`; `depends_on` edges the code dictates;
+  merging a sprint under 5 points into a neighbour (Phase 2 step 5 — the floor settles it).
 - **Taste — decide, record with the rejected option, list at the gate:** where a sprint
-  boundary falls between two workable seams; whether two small sprints merge; the order
-  of independent sprints; the wording of an Open Question's recommended option.
+  boundary falls between two workable seams; a sprint under 5 points kept on its own
+  because another sprint is blocked on it; the order of independent sprints; the wording
+  of an Open Question's recommended option.
 - **Reserved — always asked:** dropping or adding scope the source plan asked for; the
   complexity-smell reduce-or-proceed call (Phase 2); a phased split of a breakdown past
   ~10 sprints; an unresolved review decision; a due stage gate; breaking down an
@@ -83,8 +85,9 @@ instead — Phase 2 step 4 then confirms the boundaries as it always did.
      stage's `- Status:` line, and the `**Rigor**:` line.
      **Staged proposals** (a `## Stages` section exists): plan ONLY the current stage —
      the first stage whose state is `pending`, or the stage the last recorded gate chose.
-     Never pre-plan a stage whose entry gate is undecided: the gate exists so that plan is
-     made with post-stage evidence. If the previous stage is `delivered` but carries no
+     Note the stage block's `Estimate:` line (`N–M sprints`) — Phase 2 holds the cut to its
+     upper bound. Never pre-plan a stage whose entry gate is undecided: the gate exists so
+     that plan is made with post-stage evidence. If the previous stage is `delivered` but carries no
      `gate:` state, the gate is due — stop and ask via AskUserQuestion: **"Decide the
      gate first — run `/proposal NNN`"** (recommended) / **"Plan the next stage
      anyway"**. On override, record `gate: skipped by user YYYY-MM-DD` as that stage's
@@ -152,40 +155,69 @@ instead — Phase 2 step 4 then confirms the boundaries as it always did.
      an explicit Out of Scope entry naming who owns it.
    - Once the user accepts or rejects a scope reduction, commit fully — don't re-argue
      it or silently re-shrink scope in later phases.
-2. **Identify natural sprint boundaries.** Foundation/infra first; independent features
-   parallelizable; DB/schema before features; integration/eval last. Each sprint completable
-   in ≤ ~2 weeks. Respect any build order the source plan locks in.
+2. **Identify natural sprint boundaries.** Every sprint pays a large fixed cost — planning,
+   audit, review, landing — so the cheapest breakdown that stays reviewable is the fewest,
+   largest sprints. A sprint is **one cohesive piece a reviewer can accept or reject as a
+   whole, sized 5–8 points.** Respect any build order the source plan locks in. When the
+   stage block has an `Estimate:`, count the sprints you are about to write against its
+   upper bound before writing any of them; over it, merge. (A stage block with no
+   `Estimate:` predates the rule: cut as usual and note "no Estimate on the stage" in the
+   Plan record.)
+
+   **The first sprint is a working version.** The first sprint of a stage (or of a plan
+   with no stages) delivers the thinnest version that runs end to end through the real
+   entry point — the command, route or job a user would actually use — with stubs or the
+   simplest rule where depth is missing. Later sprints deepen it. Schema-before-features
+   still holds inside that: the schema the first sprint needs is part of it. Do not open
+   with foundation or infrastructure sprints and leave integration for the end: the stage's
+   riskiest assumption then goes untested until the last sprint. A stage with no
+   end-to-end path (a pure refactor, a library with no caller yet) says so in one line of
+   the Plan record (`First sprint:`, Phase 4) and why.
+
+   **Tests and evidence travel with the feature.** Tests are part of the sprint that
+   builds the behaviour: they are its acceptance criteria and its Verification, not a
+   sprint of their own. Cut no standalone test sprint, no eval-tooling sprint (gold sets, a
+   score command), and no "gate evidence" sprint unless the tool is named in the stage's
+   `Delivers:` line.
+
+   **Measure before you cut a spike.** When a number would settle a cut or a gate — a
+   latency, a hit rate, a count of call sites — take it now, read-only: run the command, count
+   the files, and record the answer in the Plan record. That is minutes of work and needs no
+   sprint. Cut a spike (`kind: spike`, Phase 3) only when the measurement needs code that does
+   not exist yet. A spike answers one named question and decides something, and counts toward
+   the stage's Estimate.
 
    **Measure before cutting (conditional).** When the repo is unfamiliar, the plan spans
    several modules, or the breakdown is heading past ~5 sprints, do not cut on estimated
    file regions: dispatch one read-only `Explore` subagent per candidate slice — all in a
    single message so they run in parallel — each returning (a) the file region the slice
    would touch (dirs/files), (b) shared modules it depends on, and (c) the contracts it
-   crosses. Cut on the measured regions. A file reported by two slices is a foundation-
-   sprint candidate NOW — far cheaper than discovering it mid-wave as a claims conflict
-   (full tier) or a merge conflict (lite). Skip this when the seams are already obvious
-   (small repo, familiar code): the fan-out costs tokens and its value is proportional
-   to uncertainty about the code.
+   crosses. Cut on the measured regions. A file reported by two slices belongs to one
+   sprint, or the two sprints run in order — find that out NOW, far cheaper than
+   discovering it mid-wave as a claims conflict (full tier) or a merge conflict (lite).
+   Skip this when the seams are already obvious (small repo, familiar code): the fan-out
+   costs tokens and its value is proportional to uncertainty about the code.
 
-3. **Cut for parallelism.** The aim is sprints that *parallel agents* can run at the same time:
-   - Prefer **vertical slices that own disjoint file regions** so two sprints never edit the
-     same files — disjoint `touches:` is exactly what makes concurrent execution safe (full
-     tier). If a file is shared by several features, extract it into its own foundation sprint.
-   - **Minimize `depends_on` edges.** Where a dependency is unavoidable, plan to define the
-     blocker's **Produces** contract (Phase 3) so the dependent can be built in parallel
-     *against the agreed signature* instead of waiting for the blocker to land.
-   - Keep each sprint cohesive — don't over-split into chatter, and don't collapse independent
-     features into one mega-sprint.
+3. **Take parallelism when it is free; never split for it.** Where the natural seams
+   already give vertical slices that own disjoint file regions, keep their `touches:`
+   disjoint — that is what makes concurrent execution safe (full tier) — and keep
+   `depends_on` edges few. That is a property of a good cut, not a reason to make one. Do
+   not split a cohesive piece so two agents can run at once, and do not extract a shared
+   file into a foundation sprint to improve the schedule: sprints that edit the same files
+   run in order, which costs elapsed time, while another sprint costs its whole fixed price.
+   Where a dependency is unavoidable, plan the blocker's **Produces** contract (Phase 3) so
+   the dependent can be built *against the agreed signature* while the blocker is in flight.
    - **Boundary test**: a reviewer could accept one sprint while rejecting its
-     neighbor. If rejecting sprint B necessarily reopens sprint A, the seam is wrong.
+     neighbor. If rejecting sprint B necessarily reopens sprint A, the seam is wrong —
+     merge them or move the seam.
 4. **Settle the boundaries.** Gated mode (the default): the split is a set of taste
-   decisions — make them by the policy's principles (disjoint file regions first, fewest
-   `depends_on` edges, the boundary test above), note each non-obvious seam with the
-   alternative you rejected, and carry the numbered split to the approval gate at the end
-   of Phase 4; do not stop here. Stop and ask now only for what is reserved (see
+   decisions — make them by the policy's principles (cohesive pieces first, then fewest
+   sprints, then fewest `depends_on` edges, the boundary test above), note each non-obvious
+   seam with the alternative you rejected, and carry the numbered split to the approval gate
+   at the end of Phase 4; do not stop here. Stop and ask now only for what is reserved (see
    Autonomy). Interactive mode: **confirm via AskUserQuestion** — present the proposed
    split as a numbered list
-   with goals + the dependency chain, calling out which sprints are meant to run in parallel;
+   with goals + the dependency chain, calling out which sprints can run in parallel;
    then decide per the Question protocol: "accept as proposed" (recommended) plus the
    concrete adjustments as options — 5+ contested boundaries go through the per-item split
    rule, never one question the user must decompose. A breakdown of more than ~10 sprints is a scope
@@ -193,16 +225,36 @@ instead — Phase 2 step 4 then confirms the boundaries as it always did.
    backlog with `depends_on`) — or, when the tranches deserve a real decision point
    between them, suggest restructuring the proposal itself into Stages with a gate
    (`/proposal`).
-5. **Assign story points** (Fibonacci 1/2/3/5/8/13; 13 → consider splitting).
+5. **Assign story points and apply the size floor** (Fibonacci 1/2/3/5/8/13; aim for 5 or 8).
+   - **Floor:** a sprint under 5 points is merged into the neighbour it shares files or a
+     contract with, unless another sprint is blocked on it and merging would hold that one
+     up. Whatever stays under 5 is recorded with its reason on the Plan record's `Sizing:`
+     line (Phase 4); `plan-check.mjs --record` fails an under-5 sprint without one. A spike
+     is exempt, and so is the stage's hardening sprint (Amend flow), which starts small
+     and grows.
+   - **13 → split.** A 13-pointer is a mega-sprint: no one can review it as a piece. Split
+     it at the seam where a reviewer could accept one half and reject the other, into pieces
+     that are each still 5 or more.
 6. **Determine dependencies** between new sprints and against existing backlog items.
 
 **Red flags — don't rationalize past these:**
-- "I'll just put it all in one sprint." A mega-sprint can't be parallelized and hides
-  dependencies. Split along file/feature seams.
-- "Both touch the same core file, oh well." Overlapping `touches:` forces those sprints
-  sequential. Re-cut the seam, or extract the shared file into a foundation sprint.
-- "The dependent can just wait." That is the exact choice that serializes the plan. Write the
-  Interface Contract so it can proceed in parallel.
+- "I'll just put it all in one sprint." A 13-pointer can't be reviewed as one piece and
+  hides dependencies. Split it along the seam a reviewer could accept or reject
+  separately.
+- "This part is small, so it gets its own sprint." A 1–3 point sprint pays the same
+  planning, audit, review and landing cost as an 8. Merge it into its neighbour.
+- "I'll split it so two agents can work at once." Parallelism is taken when the seams
+  give it for free, never made by splitting.
+- "Both touch the same core file — extract it into a foundation sprint." They are either
+  one piece (merge them) or they run in order. A foundation sprint is only for a contract
+  that several later sprints need first and that is itself 5 or more points.
+- "Add a sprint for the tests, the gold set, the score command, the gate evidence." Tests
+  belong to the sprint that builds the behaviour; the rest only if the stage's `Delivers:`
+  names the tool.
+- "Let me build the foundation first and wire it up at the end." The first sprint runs end
+  to end, thinly. Depth comes after.
+- "The dependent can just wait." A dependency with no Interface Contract serializes the
+  plan. Write the contract so the dependent proceeds against the signature.
 
 ### Phase 3: Sprint File Generation
 
@@ -225,7 +277,11 @@ file from `docs/sprints/SPRINT_TEMPLATE.md` in `docs/sprints/backlog/` — delet
   not set the tier. Leave `tier_reason: null`. Both keys are mechanical — state them,
   don't ask. When the source is a proposal, also set
   `proposal: NNN` and `stage: k` (`stage: 1` for un-staged proposals; both stay `null`
-  otherwise) — informational backlinks, ignored by scripts.
+  otherwise) — informational backlinks to the sprint-close protocol, the gate flow and
+  `plan-check.mjs`'s count of a stage's sprints. For a spike, add `kind: spike`; for every
+  other sprint leave the key out (`docs/sprints/sprint-file-guide.md` §Spikes).
+  A spike's `goal:` is the question and what it decides, its deliverable is the
+  measurement, and its criteria require the answer and the decision in the Completion Log.
 - **Context** (top of body): **Why** — the problem, what prompted it, and what the user
   can do afterwards (2–3 sentences, so the executor can make the judgment calls the brief
   did not anticipate); the source plan's path + this sprint's originating task
@@ -320,8 +376,12 @@ re-reading misses (every `depends_on` exists and the graph has no cycle, every C
 names something its dependency's Produces states, surviving template placeholders,
 `risk: high` sprints carry Production notes, every `file:line` citation resolves). After
 the Plan record is appended (below), re-run it with `--record <source doc>` to check the
-coverage map and the sentinel line. Paste both SUMMARY lines in the Parallelization
-Summary.
+coverage map, the sentinel line, and the sizing rules: a sprint under 5 points needs its
+reason on the `Sizing:` line, and the sprints cut for a stage so far (this breakdown plus
+every earlier recut and amend, rejected ones not counted) must stay within the stage's
+`Estimate:` upper bound or carry an `Over estimate:` reason. A failure there is a cut to
+fix — merge the sprints — before it is a line to write. Paste both SUMMARY lines in the
+Parallelization Summary.
 
 **Independent review (blocking when it runs).** You wrote this breakdown; you cannot be
 its only reviewer. Run the plan panel when ANY holds: the breakdown has 3+ sprints, the
@@ -387,6 +447,17 @@ file if absent). Records are append-only — never edit an earlier entry. `plan-
   `docs/TODOS.md` backlink. `class` is `mechanical`, `taste` or `reserved`; `decided by`
   is `agent` or `user`. A taste row the user overturned at the gate is rewritten as
   `reserved | user`.
+- `First sprint:` the sprint that runs end to end and the entry point it runs through
+  (`S-040 — the `export` command, with a stub scorer`), or `no end-to-end path — <why>`
+  for a pure refactor or a library with no caller yet.
+- `Sizing:` — `all sprints are 5–8 points`, or `under 5 points` followed by one sub-bullet
+  per sprint: `S-044 (3) — S-045 is blocked on it and merging would hold S-045 up`. A spike
+  needs none. This line is what `plan-check.mjs --record` reads; every new entry carries it.
+- `Measured in planning:` each number taken read-only instead of cut as a spike (what, the
+  command, the answer), or `none`.
+- `Over estimate:` only when the stage's sprint count passed the `Estimate:` upper bound: the
+  count, the bound, and why merging was not possible. Written in the entry that crossed the
+  bound, and again in every later entry that grows the stage.
 - Review inputs consumed (the report section's name, or "none").
 - Plan panel: one line per lens — `lens score/10 — kept n, refuted m, fixed k` — or
   `skipped — [why]` / `could not run — [why]`.
@@ -448,7 +519,12 @@ missing sprint whose siblings' premises still hold is an **amend** (below), not 
 4. **Re-cut the invalidated set** per Phases 2–3 (scope-gate quick pass over the changed
    ground only; the Question protocol governs the boundary confirm). Replacements get
    fresh S-NNNs and `plan_date: null`; re-wire `depends_on`/`blocks` edges of intact
-   sprints that referenced a rejected one — never leave dangling edges.
+   sprints that referenced a rejected one — never leave dangling edges. Cut the
+   replacements as few and as large as the originals' work allows: a recut that turns 3
+   invalidated sprints into 5 replacements is the failure the stage Estimate exists to
+   catch. The stage's count is every sprint cut for it so far except the rejected ones,
+   so merge replacements until it is back within the `Estimate:` upper bound, or record
+   why it cannot be.
 5. **Reject, don't delete.** Each invalidated sprint moves to `rejected/` per the
    `/sprint reject` procedure with reason
    `superseded by recut YYYY-MM-DD — [one-line mismatch]`, its INDEX row moved
@@ -457,7 +533,9 @@ missing sprint whose siblings' premises still hold is an **amend** (below), not 
    spans the replaced requirements). Append a `### YYYY-MM-DD — recut (S-A..S-B →
    S-X..S-Y)` entry to the source doc's `## Plan record` (in `NNN-title/record.md` when
    the proposal has that folder): the Expected/Found/Why mismatch, the rejected →
-   replacement mapping, and the sentinel last line. When the recut changes what a stage
+   replacement mapping, the `Sizing:` line (and `Over estimate:` when the count passed the
+   Estimate), and the sentinel last line. Run `plan-check.mjs` over the replacements and
+   then `plan-check.mjs --record <proposal path>`; both must exit 0. When the recut changes what a stage
    delivers, a v1.18+ proposal's stage block is edited to say what is true now and a
    `D-n` line is added to its `## Decisions` — never an "Amended" note.
    Commit everything together:
@@ -518,7 +596,21 @@ What is not an amend:
    Work that only shares a wave or a lineage with the proposal, such as a repo-wide hook
    fix a wave turned up, maps to no Goal. It is standalone. Do not link it to the
    proposal.
-4. **Cut** the sprint per Phase 3, exactly as a breakdown sprint is written:
+4. **Fold review follow-ups into the hardening sprint.** When the gap is follow-up work
+   from review findings or an evidence check, do not cut a sprint of its own. Each stage
+   has at most one **hardening sprint**: a sprint with `tags: [hardening]`, this
+   `proposal:` and `stage:`, that has not started.
+   - If one exists in `backlog/`, add the work to it — new deliverables with their
+     criteria, `story_points` re-estimated, Produces/Consumes updated — and set its
+     `plan_date` back to `null` so `/sprint plan` re-certifies the changed brief. If it
+     is already in progress or landed, it has started: treat it as absent.
+   - If none exists, this amend cuts it, tagged `hardening`, and later follow-ups go into it.
+   - A **Critical** finding is the exception and gets its own sprint, now.
+   - Small findings are fixed inside the wave that produced them (full tier:
+     `docs/sprints/ORCHESTRATION.md`); only what survives that reaches this door.
+   A gap that is not a review follow-up — a requirement the coverage map missed, a
+   foundation a wave reshape extracts — is cut as below.
+5. **Cut** the sprint per Phase 3, exactly as a breakdown sprint is written:
    - `proposal: NNN` and `stage: k`.
    - The exact staged Source citation.
    - Binding constraints copied verbatim from the proposal's current text. A sibling's
@@ -529,20 +621,25 @@ What is not an amend:
    - `plan_date: null`.
 
    One amend may add several sprints; the Phase 2 cutting rules apply to them.
-5. **Exit gate + record.**
+6. **Exit gate + record.**
    - Run `plan-check.mjs` over the new sprint(s), and run the Phase 4 proposal lints over
-     their bodies.
+     their bodies. A new sprint follows the Phase 2 size floor and counts toward the
+     stage's `Estimate:`; folding work into the hardening sprint adds no sprint to the count.
    - The plan panel runs only when the amend adds 3+ sprints or any `risk: high` one.
      Otherwise say in one line that it was skipped.
    - Append `### YYYY-MM-DD — amend (S-X[..S-Y]) — <gap in a few words>` to the
      `## Plan record`. It holds the Expected / Found / Why, the Goal or `Delivers:` line
      the gap maps to, one coverage row per sprint (gap → S-ID), the scope-decisions rows
-     the amend made, and the sentinel last line.
+     the amend made, the `Sizing:` line, an `Over estimate:` line when the stage's count
+     now passes its `Estimate:` upper bound, and the sentinel last line. When the work went
+     into the hardening sprint, the heading and the coverage row name that sprint.
    - `coverage-ghost` reads an amend entry together with the breakdown it follows, so the
-     earlier sprints stay covered. Re-run `plan-check.mjs --record <proposal path>`.
+     earlier sprints stay covered. Re-run `plan-check.mjs --record <proposal path>`: it also
+     checks the `Sizing:` line and the stage count against its `Estimate:` here, which is
+     where the 19-sprint stage grew to 32.
    - On a staged proposal, widen the State cell to cover the new id:
      `planned (S-first..S-last, S-X)`.
-6. **Commit** the sprint(s), INDEX, the record and the State cell together:
+7. **Commit** the sprint(s), INDEX, the record and the State cell together:
    `sprint: amend S-X — [gap] (from /plan amend NNN) [skip ci]`. In the full tier, commit
    on `main` under the lock, as Phase 4 does; `regen.mjs` refreshes the waves.
 

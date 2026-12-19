@@ -46,7 +46,7 @@ const BL = "docs/sprints/backlog";
 
 // --- sprint builder ---------------------------------------------------------------------------
 const sprint = ({
-  id = "S-001", points = "3", risk = "low", tier = "standard", depends = "[]", blocks = "[]", proposal = "null",
+  id = "S-001", points = "3", risk = "low", tier = "standard", depends = "[]", blocks = "[]", proposal = "null", stage = "null", kind = null,
   touches = "[]", deliverables, produces = "— none", consumes = "— none", notes = "", oq, risks, title,
   context = /^\d+$/.test(proposal) ? "- Source: — none\n- Binding constraints: — none" : "- Source: — none",
 } = {}) => `---
@@ -56,8 +56,8 @@ goal: Make the thing fast
 short: Fast thing
 tasks: null
 proposal: ${proposal}
-stage: null
-depends_on: ${depends}
+stage: ${stage}
+${kind === null ? "" : `kind: ${kind}\n`}depends_on: ${depends}
 blocks: ${blocks}
 tags: []
 ${points === null ? "" : `story_points: ${points}\n`}${risk === null ? "" : `risk: ${risk}\n`}${tier === null ? "" : `tier: ${tier}\n`}plan_date: null
@@ -592,6 +592,137 @@ recordRejects("record-unresolved", RECORD({ tail: "UNRESOLVED DECISIONS:\n- whic
   }
   const unlinked = run(mkRoot({ [`${BL}/S-001-x.md`]: sprint({ context: "- Source: — none" }) }));
   check("constraints-missing: not applied to a standalone sprint", unlinked.code === 0 && !/constraints-missing/.test(unlinked.out), unlinked.out);
+}
+
+// kind: spike (v1.33) — an optional key; absent means an ordinary build sprint
+{
+  const ok = run(mkRoot({ [`${BL}/S-001-x.md`]: sprint({ kind: "spike", points: "2" }) }));
+  check("kind: spike is accepted", ok.code === 0, ok.out);
+  const none = run(mkRoot({ [`${BL}/S-001-x.md`]: sprint({}) }));
+  check("a sprint with no kind key still passes", none.code === 0, none.out);
+  const nul = run(mkRoot({ [`${BL}/S-001-x.md`]: sprint({ kind: "null" }) }));
+  check("kind: null reads as absent", nul.code === 0, nul.out);
+  rejects("kind: build is not a value", { [`${BL}/S-001-x.md`]: sprint({ kind: "build" }) }, "frontmatter-invalid");
+  rejects("kind: a typo", { [`${BL}/S-001-x.md`]: sprint({ kind: "spke" }) }, "frontmatter-invalid");
+}
+
+// sizing rules (v1.33): the 5-point floor and the stage estimate. They bind only what opts in —
+// an entry with a `Sizing:` line, a stage block with an `Estimate:` line.
+{
+  const PROPOSAL = (est, record) => `---
+status: active
+rigor: standard
+created: 2026-09-01
+---
+
+# Proposal 007: Cache
+
+## Status
+
+| Stage | Outcome | Gate question | State |
+|---|---|---|---|
+| 1 | faster reads | is the hit rate high enough? | planned (S-001..S-002) |
+| 2 | warm restarts | — | pending |
+
+## Stages
+
+### Stage 1 — Cache
+- Delivers: faster reads
+${est === null ? "" : `- Estimate: ${est}\n`}- Tests: that a map is enough
+- Gate: is the hit rate high enough?
+  - Options: A, stop here
+  - Evidence: hit rate
+
+## Plan record
+
+${record}
+`;
+  const ENTRY = (heading, body = "", tail = "NO UNRESOLVED DECISIONS") => `### ${heading}\n\n| Requirement | Sprint |\n|---|---|\n| cache | S-001 |\n| wiring | S-002 |\n\n${body}${tail}`;
+  const sp = (id, points, over = {}) => sprint({ id, points, proposal: "7", stage: "1", ...over });
+  const files = (pts, extra = {}) => ({
+    [`${BL}/S-001-first.md`]: sp("S-001", pts[0]),
+    [`${BL}/S-002-second.md`]: sp("S-002", pts[1]),
+    ...extra,
+  });
+  const go = (est, record, f) => {
+    const root = mkRoot({ ...f, "docs/proposals/007-cache.md": PROPOSAL(est, record) });
+    return run(root, ["--record", "docs/proposals/007-cache.md"]);
+  };
+  const BREAK = "2026-09-01 — stage 1 breakdown (S-001..S-002)";
+
+  // the 5-point floor
+  const okAll = go("2–3 sprints", ENTRY(BREAK, "- Sizing: all sprints are 5–8 points\n\n"), files(["5", "8"]));
+  check("sizing: two sprints at 5 and 8 points with a Sizing line pass", okAll.code === 0, okAll.out);
+  const missing = go("2–3 sprints", ENTRY(BREAK), files(["5", "8"]));
+  check("sizing: a stage with an Estimate and an entry with no Sizing line fails", missing.code === 5 && /FAIL record-sizing-missing record L\d+/.test(missing.out), missing.out);
+  const bare = go("2–3 sprints", ENTRY(BREAK, "- Sizing: under 5 points: S-002 (3)\n\n"), files(["5", "3"]));
+  check("sizing: a 3-point sprint named without a reason fails", bare.code === 5 && /FAIL record-undersized record L\d+: S-002 is 3 points/.test(bare.out), bare.out);
+  const unnamed = go("2–3 sprints", ENTRY(BREAK, "- Sizing: all sprints are 5–8 points\n\n"), files(["5", "3"]));
+  check("sizing: a 3-point sprint the Sizing block never names fails", unnamed.code === 5 && /FAIL record-undersized record L\d+: S-002/.test(unnamed.out), unnamed.out);
+  const reasoned = go("2–3 sprints", ENTRY(BREAK, "- Sizing: under 5 points\n  - S-002 (3) — S-003 is blocked on it and merging would hold that one up\n\n"), files(["5", "3"]));
+  check("sizing: a 3-point sprint with a reason in the Sizing block passes", reasoned.code === 0, reasoned.out);
+  const inline = go("2–3 sprints", ENTRY(BREAK, "- Sizing: S-002 (3) — blocks S-001 and merging would hold S-001 up\n\n"), files(["5", "3"]));
+  check("sizing: a reason on the Sizing line itself passes", inline.code === 0, inline.out);
+  const spike = go("2–3 sprints", ENTRY(BREAK, "- Sizing: all sprints are 5–8 points, the spike excepted\n\n"), { [`${BL}/S-001-first.md`]: sp("S-001", "5"), [`${BL}/S-002-second.md`]: sp("S-002", "2", { kind: "spike" }) });
+  check("sizing: a kind: spike sprint under 5 points needs no reason", spike.code === 0, spike.out);
+
+  const hard = go("2–3 sprints", ENTRY(BREAK, "- Sizing: all sprints are 5–8 points, the hardening sprint excepted\n\n"), { [`${BL}/S-001-first.md`]: sp("S-001", "5"), [`${BL}/S-002-second.md`]: sp("S-002", "2").replace("tags: []", "tags: [hardening]") });
+  check("sizing: a hardening-tagged sprint under 5 points needs no reason", hard.code === 0, hard.out);
+  const hardBlock = go("2–3 sprints", ENTRY(BREAK, "- Sizing: all sprints are 5–8 points\n\n"), { [`${BL}/S-001-first.md`]: sp("S-001", "5"), [`${BL}/S-002-second.md`]: sp("S-002", "2").replace("tags: []", "tags:\n  - hardening") });
+  check("sizing: the hardening tag is read from a block list too", hardBlock.code === 0, hardBlock.out);
+
+  // pre-existing records and stages are not bound
+  const oldStage = go(null, ENTRY(BREAK), files(["3", "2"]));
+  check("pre-existing: a stage with no Estimate and no Sizing line passes with 3- and 2-point sprints", oldStage.code === 0, oldStage.out);
+  const unstaged = withRecord(RECORD(), "007-cache.md", { [`${BL}/S-001-first.md`]: sp("S-001", "3", { blocks: "[S-002]", produces: "- `Widget` — `src/a.js`: sig" }), [`${BL}/S-002-second.md`]: sprint({ id: "S-002", proposal: "7", stage: "1", points: "2", depends: "[S-001]", consumes: "- `Widget` from S-001 — `src/a.js`: sig" }) });
+  const ru = run(unstaged.root, ["--record", unstaged.rec]);
+  check("pre-existing: a plan record with no Sizing line and no stages passes with small sprints", ru.code === 0, ru.out);
+  const optIn = go(null, ENTRY(BREAK, "- Sizing: all sprints are 5–8 points\n\n"), files(["3", "5"]));
+  check("opt-in: an entry that carries a Sizing line is held to it even when the stage has no Estimate", optIn.code === 5 && /record-undersized/.test(optIn.out), optIn.out);
+
+  // the stage estimate, cumulative and excluding rejected sprints
+  const THREE = { [`${BL}/S-003-third.md`]: sp("S-003", "5") };
+  const SIZED = "- Sizing: all sprints are 5–8 points\n\n";
+  const over = go("1–2 sprints", ENTRY("2026-09-01 — stage 1 breakdown (S-001..S-003)", SIZED), files(["5", "5"], THREE));
+  check("estimate: three sprints against 1–2 with no reason fails", over.code === 5 && /FAIL record-over-estimate record L\d+: stage 1: 3 sprints/.test(over.out), over.out);
+  const excused = go("1–2 sprints", ENTRY("2026-09-01 — stage 1 breakdown (S-001..S-003)", `${SIZED}- Over estimate: the cache needs a separate invalidation sprint the estimate did not anticipate\n\n`), files(["5", "5"], THREE));
+  check("estimate: an Over estimate line with a reason passes", excused.code === 0, excused.out);
+  const thin = go("1–2 sprints", ENTRY("2026-09-01 — stage 1 breakdown (S-001..S-003)", `${SIZED}- Over estimate: n/a\n\n`), files(["5", "5"], THREE));
+  check("estimate: an Over estimate line with no reason fails", thin.code === 5 && /record-over-estimate/.test(thin.out), thin.out);
+  const atBound = go("1–3 sprints", ENTRY("2026-09-01 — stage 1 breakdown (S-001..S-003)", SIZED), files(["5", "5"], THREE));
+  check("estimate: a count equal to the upper bound passes", atBound.code === 0, atBound.out);
+  const single = go("2 sprints", ENTRY("2026-09-01 — stage 1 breakdown (S-001..S-003)", SIZED), files(["5", "5"], THREE));
+  check("estimate: a single-number estimate is its own upper bound", single.code === 5 && /against an estimate of 2/.test(single.out), single.out);
+  const rejectedOne = go("1–2 sprints", ENTRY("2026-09-01 — stage 1 breakdown (S-001..S-002)", SIZED), files(["5", "5"], { "docs/sprints/rejected/S-003-third.md": sp("S-003", "5") }));
+  check("estimate: a sprint in rejected/ is not counted", rejectedOne.code === 0, rejectedOne.out);
+  const otherStage = go("1–2 sprints", ENTRY("2026-09-01 — stage 1 breakdown (S-001..S-002)", SIZED), files(["5", "5"], { "docs/sprints/in-progress/S-003-third.md": sp("S-003", "5", { stage: "2" }) }));
+  check("estimate: sprints of another stage are not counted", otherStage.code === 0, otherStage.out);
+  const otherProposal = go("1–2 sprints", ENTRY("2026-09-01 — stage 1 breakdown (S-001..S-002)", SIZED), files(["5", "5"], { "docs/sprints/in-progress/S-003-third.md": sprint({ id: "S-003", points: "5", proposal: "8", stage: "1" }) }));
+  check("estimate: sprints of another proposal are not counted", otherProposal.code === 0, otherProposal.out);
+
+  // recuts and amends count too: the overrun this rule exists for happened there
+  const amend = (id, body) => `### 2026-09-10 — amend (${id}) — eviction\n\n| eviction | ${id} |\n\n${body}NO UNRESOLVED DECISIONS`;
+  const grown = go("1–2 sprints", `${ENTRY(BREAK, SIZED)}\n\n${amend("S-003", SIZED)}`, files(["5", "5"], THREE));
+  check("estimate: an amend that takes the stage past the bound fails", grown.code === 5 && /record-over-estimate/.test(grown.out), grown.out);
+  const grownOk = go("1–2 sprints", `${ENTRY(BREAK, SIZED)}\n\n${amend("S-003", `${SIZED}- Over estimate: review found a gap the breakdown could not have seen\n\n`)}`, files(["5", "5"], THREE));
+  check("estimate: the same amend with an Over estimate reason passes", grownOk.code === 0, grownOk.out);
+  const lateReason = go("1–2 sprints", `${ENTRY(BREAK, `${SIZED}- Over estimate: an earlier reason that covered an earlier count\n\n`)}\n\n${amend("S-003", SIZED)}`, files(["5", "5"], THREE));
+  check("estimate: a reason in an earlier entry does not excuse the amend", lateReason.code === 5 && /record-over-estimate/.test(lateReason.out), lateReason.out);
+  const recutRec = `${ENTRY(BREAK, SIZED)}\n\n### 2026-09-12 — recut (S-002 → S-003)\n\n| wiring | S-003 |\n\n${SIZED}NO UNRESOLVED DECISIONS`;
+  const recutFiles = (pts) => ({ "docs/sprints/in-progress/S-001-first.md": sp("S-001", pts), "docs/sprints/rejected/S-002-second.md": sp("S-002", pts), [`${BL}/S-003-third.md`]: sp("S-003", pts) });
+  const recut = go("1–2 sprints", recutRec, recutFiles("5"));
+  check("estimate: a recut that replaces a rejected sprint stays within the estimate", recut.code === 0, recut.out);
+  const recutSmall = go("1–2 sprints", recutRec, recutFiles("3"));
+  check("sizing: a recut checks the replacement ids (after the arrow), not the rejected ones", recutSmall.code === 5 && /record-undersized record L\d+: S-003/.test(recutSmall.out) && !/record-undersized[^\n]*S-002/.test(recutSmall.out), recutSmall.out);
+
+  // an estimate in a record folder: --record on the core file still finds the stage blocks
+  {
+    const root = mkRoot({ ...files(["5", "5"], THREE), "docs/proposals/007-cache.md": PROPOSAL("1–2 sprints", "(records live beside)"), "docs/proposals/007-cache/record.md": `# Record — proposal 007\n\n## Plan record\n\n${ENTRY("2026-09-01 — stage 1 breakdown (S-001..S-003)", SIZED)}\n` });
+    const viaCore = run(root, ["--record", "docs/proposals/007-cache.md"]);
+    const viaSide = run(root, ["--record", "docs/proposals/007-cache/record.md"]);
+    check("estimate: found from a record folder, via the core path", viaCore.code === 5 && /record-over-estimate/.test(viaCore.out), viaCore.out);
+    check("estimate: found from a record folder, via record.md", viaSide.code === 5 && /record-over-estimate/.test(viaSide.out), viaSide.out);
+  }
 }
 
 if (failed) { console.error(`${failed} check(s) failed`); process.exit(1); }

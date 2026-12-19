@@ -103,7 +103,7 @@ lost to every reader after the first.
    (`docs: proposal {NNN} — delivered`), and say so. Unknown or legacy statuses (e.g.
    `accepted → ADR-NNN`) get the plain pointer. Two more arguments resolve here:
    `/proposal NNN restructure` runs the Restructure flow, and a proposal whose next stage
-   is still a sketch (routed here by `/plan`) runs the Gate flow's step 4 alone.
+   is still a sketch (routed here by `/plan`) runs the Gate flow's step 5 alone.
 
 ## Method (gate 1)
 
@@ -251,12 +251,34 @@ that as its own option in the direction question ("Staged: A now, gate, then dec
 unless the Step 1.5 appetite is already staged, in which case the direction question picks
 stage 1. Either way, when the direction ends up staged: give every stage a row in the
 `## Status` table (its outcome and the gate question that follows it), and write a
-`### Stage` block for STAGE 1 ONLY — the outcome it delivers, the riskiest assumption it
-tests, and a Gate spec (question, 2–4 options, and the measurable evidence that decides
-it). Later stages stay sketches: their blocks are written by the Gate flow, from the
-evidence the stage before them produced. A stage specified before that evidence exists
-gets rewritten at every gate. Stages describe outcomes and gates, never deliverables or
-file lists — that stays /plan territory.
+`### Stage` block for STAGE 1 ONLY — the outcome it delivers, a sprint **Estimate**, the
+riskiest assumption it tests, and a Gate spec (question, 2–4 options, the measurable
+evidence that decides it, and its **Evidence cost**). Later stages stay sketches: their
+blocks are written by the Gate flow, from the evidence the stage before them produced. A
+stage specified before that evidence exists gets rewritten at every gate. Stages describe
+outcomes and gates, never deliverables or file lists — that stays /plan territory.
+
+The three lines a stage block adds, each a decision the user approves with the proposal:
+- **`Estimate: N–M sprints`.** How many sprints the stage should take, spikes included,
+  at 5–8 points each. Derive it from what the stage `Delivers`, not from how many sprints
+  would be convenient: `/plan` holds its cut to the upper bound and a recut or amend that
+  passes it has to say why in the Plan record.
+- **Evidence, each item tied to an option.** Write each item as `<signal> — could change:
+  <option>`. An item that could change no option decides nothing; cut it. What remains is
+  all the gate will ask for.
+- **`Evidence cost:`** how many of the stage's estimated sprints exist only to produce gate
+  evidence (a spike, a measurement tool the stage would not otherwise build). Write `0`
+  when the gate session can collect the evidence itself by running the named commands and
+  reading the landed Completion Logs — the Gate flow does that without a sprint. A nonzero
+  cost is spent only if the user approves it with the proposal, so name the tool in the
+  stage's `Delivers:` line as well.
+
+**Measure now, spike later.** When an Evidence item or the Estimate rests on a number you
+can get right now — a baseline latency, a count of call sites, a current hit rate — get it
+read-only during drafting and cite it. A measurement that needs code that does not exist is
+a spike sprint (`kind: spike`: one named question, a measurement, a decision). It counts in
+the Estimate and in the Evidence cost. Do not specify a spike for something a command run
+during the gate session answers.
 
 ### Step 4 — Self-review before showing the draft
 
@@ -276,14 +298,18 @@ against this checklist before presenting it:
   success signal — no status, no history.
 - Every decision the user made in this conversation is a `D-n` line, and nothing that
   reads like a decision sits outside `## Decisions`.
+- The stage block carries an `Estimate:` and, unless it is the last stage, an `Evidence
+  cost:` line, and every Evidence item names the option it could change. (The lint
+  checks the two lines; the pairing of items to options is yours.)
 - The file is under 400 lines. If it is not, the usual causes are evidence that belongs
   in a linked detail file and later stages specified in full.
 
 Then run the lint and fix until it exits 0 — it is the floor, the rating is the ceiling:
 `node scripts/sprint/proposal-check.mjs docs/proposals/{NNN}-{kebab-title}.md` (the
 header, required sections for the tier, surviving placeholders, vague open questions, the
-Decisions register, the Status table against the stage blocks, and every `file:line`
-citation resolving against the working tree). Its `WARN size-…` lines are budgets, not
+Decisions register, the Status table against the stage blocks, the Estimate and Evidence
+cost lines of a stage block that carries either, and every `file:line` citation
+resolving against the working tree). Its `WARN size-…` lines are budgets, not
 failures — act on them or say why not. Paste its SUMMARY line when you present the
 draft. A `review-missing` failure cannot occur yet — the file is still `draft`.
 
@@ -392,6 +418,9 @@ user confirmed in Step 5.
 - An "Amended <date>" block — the section is edited to current truth and a `D-n` line
   says what changed.
 - A later stage specified in full before the gate in front of it has been decided.
+- A stage block with no `Estimate:`, or a Gate whose Evidence cost was never counted.
+- An Evidence item that could change no option of the gate it sits under.
+- A sprint cut to collect evidence a command run in the gate session would produce.
 - History (a review, plan or gate record) edited after the fact, or pasted into the body.
 
 ## Gate flow (staged proposals)
@@ -419,11 +448,19 @@ has no gate; its completion flips the proposal to `delivered YYYY-MM-DD` at spri
    `### Deviations from brief`. Landed evidence, not the original plan, feeds the
    decision. When the
    delivered stage touched several modules, the Step 0 Explore fan-out applies here too.
-2. **Decide via AskUserQuestion** using the stage's Gate spec verbatim (its question and
+2. **Collect the evidence, here, in this session.** Run each command the Gate's Evidence
+   spec names and read each landed Completion Log it points to; write what each returned
+   against its Evidence line. This is a step of the gate flow, not a sprint: no sprint is
+   cut to gather evidence a command or a read can produce now. If collecting needs code
+   that does not exist — a score command nobody built, a counter nobody wired — that code
+   belonged in the stage's `Delivers:` line and was missing from it. Say so, do not decide
+   the gate on a guess, and route to `/plan amend NNN "<gap>"` for the sprint that builds it
+   (the amend flow's anchor check applies); decide the gate once it has landed.
+3. **Decide via AskUserQuestion** using the stage's Gate spec verbatim (its question and
    options; add "stop here" if absent), with the gathered evidence quoted against the
-   Gate's evidence line. If the evidence the Gate named was never collected, say so — that
+   Gate's evidence line. If an item of evidence could not be collected, say so — that
    is itself an input, not a reason to guess.
-3. **Record** — three writes, each in its own home:
+4. **Record** — three writes, each in its own home:
    - *State:* the stage's state becomes `gate: [chosen option] YYYY-MM-DD`. "Stop here" →
      the proposal's status becomes `stopped`, `closed:` the date, `status_note:` one line.
    - *Decision:* one `D-n` line in `## Decisions` — the option chosen, the number that
@@ -432,14 +469,16 @@ has no gate; its completion flips the proposal to `delivered YYYY-MM-DD` at spri
      exists, else at the end of the proposal): the evidence read against each line of the
      Gate's Evidence spec, what was missed or never collected, and the `D-n` it produced.
      This is where the long version goes — not the stage block, not the header.
-4. **Bring the body up to date, and elaborate the next stage.** If the decision changes
+5. **Bring the body up to date, and elaborate the next stage.** If the decision changes
    the direction, a goal, or what a later stage must deliver, edit those sections so they
    read as current truth (the `D-n` line is the trail). Then write the next stage's
-   `### Stage` block — it has been a sketch until now: Delivers, the assumption it tests,
-   and its Gate spec, written from what the finished stage actually showed. A change the
-   user did not decide in step 2 (a new stage, a dropped goal) is a material change: one
-   AskUserQuestion each, before it lands. Run `proposal-check.mjs`; it must exit 0.
-5. Commit: `docs: proposal {NNN} — stage {k} gate: [choice]`. Then offer `/plan {NNN}` for
+   `### Stage` block — it has been a sketch until now: Delivers, the `Estimate:`, the
+   assumption it tests, and its Gate spec (options, Evidence with each item tied to an
+   option, and `Evidence cost:`), written from what the finished stage actually showed. A
+   change the user did not decide in step 3 (a new stage, a dropped goal) is a material
+   change: one AskUserQuestion each, before it lands. Run `proposal-check.mjs`; it must
+   exit 0.
+6. Commit: `docs: proposal {NNN} — stage {k} gate: [choice]`. Then offer `/plan {NNN}` for
    the next stage (it re-grounds against the recorded decision), or stop.
 
 ## Restructure flow (`/proposal NNN restructure` — opt-in, one proposal at a time)
