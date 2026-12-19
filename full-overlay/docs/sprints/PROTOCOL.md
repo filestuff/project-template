@@ -511,7 +511,7 @@ tick it. Then run the full lint (no `--awaiting-doc-sync`) and fix until exit 0.
 ### Step 3.5: Risk-Tiered Review (solo sprints only)
 
 Check the sprint's diff against the risk-tier table in `docs/sprints/review-calibration.md`
-(auth/permissions, schema/migrations, public contracts, test deletion/loosening, secrets,
+(auth/permissions, schema/migrations, public contracts or a changed contract that already has consumers, test deletion/loosening, secrets,
 payment/irreversible mutation, trust-boundary parsing). **High-risk** → run a fresh-context
 **cross-provider** `reviewer` pass (diff base = the sprint branch vs `main`, via
 `scripts/sprint/cross-review.mjs --risk high` — Gemini 4 when running in Claude Code; Claude

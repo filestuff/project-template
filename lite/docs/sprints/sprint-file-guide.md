@@ -47,9 +47,11 @@ A single `---` rule, after Production notes, divides the file.
 - **`risk:`** is `low` or `high`. `/plan` sets it; `/sprint plan` may raise it but never
   lowers it.
   - `high` means the sprint touches a surface in the risk-tier table of
-    `docs/sprints/review-calibration.md`: auth/permissions, schema/migrations, public or
-    cross-sprint contracts, secrets, payment or irreversible mutation, or trust-boundary
-    parsing.
+    `docs/sprints/review-calibration.md`: auth/permissions, schema/migrations, public API
+    contracts, a `Produces` that changes a contract already on `main` with consumers (or
+    that crosses a trust boundary or defines stored data), secrets, payment or
+    irreversible mutation, or trust-boundary parsing. A new internal `Produces` that only
+    later sprints consume is **not** high-risk.
   - `high` makes `## Production notes` mandatory (including its `Safe because:` line) and
     deepens the review.
 - **`tier:`** is `routine`, `standard`, `complex` or `critical`. It measures how HARD the

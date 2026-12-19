@@ -186,6 +186,26 @@ offered via a grouped question, never auto-applied. Follow the full procedure in
 `STATE/work/new/bootstrap/SKILL.md`, **Step 9.5** (the fetched new template tree
 contains it).
 
+## Step 9b: Scoped gate offer (once)
+
+The scoped gate (`gate.sh --scoped`) is off until `scripts/sprint/gate.json` names a command, and a
+repo that never sets it pays for the full gate on every commit. If it is still blank, offer it now:
+
+`node scripts/sprint/gate-scope.mjs suggest --json` (the NEW version's script, installed in Step 6).
+Its `status` decides:
+
+- `already-set` or `declined` → say nothing; the owner has answered.
+- `none` or `multiple` → no single command to propose. Mention in the summary that the scoped gate is
+  off and why (`note`), and do not ask.
+- `proposal` → AskUserQuestion, **yes as the default**: show `runner`, `evidence`, the exact `command`
+  and `include` globs and the `note`, and say that the full gate still runs once at landing and for any
+  `critical` / `risk: high` sprint, deleted file, lockfile, CI or config change. Yes →
+  `node scripts/sprint/gate-scope.mjs suggest --apply`. No →
+  `node scripts/sprint/gate-scope.mjs suggest --decline`, which records the answer in `gate.json` so
+  no later upgrade asks again.
+
+Either way `scripts/sprint/gate.json` is changed: it goes into the Step 12 commit.
+
 ## Step 10: Finalize state
 
 - Write OLD_VERSION into `STATE/just-upgraded-from` (update-check turns this into

@@ -48,3 +48,19 @@ export function writeConfig(path, patch) {
   const next = { ...current, scoped: { ...(current.scoped ?? {}), ...patch } };
   writeFileSync(path, `${JSON.stringify(next, null, 2)}\n`);
 }
+
+// Whether the owner has already said no to the scoped-gate offer made by bootstrap or an upgrade
+// (`gate-scope.mjs suggest --decline`). A top-level key, so `normalize` never sees it and `writeConfig`
+// keeps it.
+export function offerWasDeclined(path) {
+  try {
+    return JSON.parse(readFileSync(path, "utf8")).scopedGateOffer === "declined";
+  } catch {
+    return false;
+  }
+}
+
+export function markOfferDeclined(path) {
+  const current = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {};
+  writeFileSync(path, `${JSON.stringify({ ...current, scopedGateOffer: "declined" }, null, 2)}\n`);
+}

@@ -8,8 +8,10 @@ race condition is harder than a thirteen-point CRUD screen.
 
 **Risk never sets the tier.** A `risk: high` sprint already buys a deeper, three-lens
 review on the stronger model; that is what exposure calls for. It does not make the work
-harder to write: a sprint that follows an existing pattern and adds a `Produces` another
-sprint will consume is high-risk **and** `standard`.
+harder to write: a sprint that follows an existing pattern and changes a contract that
+already has consumers (or defines stored data) is high-risk **and** `standard`. A new
+internal `Produces` that only later sprints consume is neither: it is `standard` at
+`risk: low` (`docs/sprints/review-calibration.md`, risk tiers).
 
 | Tier | The work is… | Executor | Reviewer |
 |---|---|---|---|
@@ -21,9 +23,12 @@ sprint will consume is high-risk **and** `standard`.
 The models behind "cheaper" and "stronger" are in `scripts/sprint/routing.json` (full
 tier), which maps abstract tiers to Claude models (`sonnet` / `opus`) in Claude Code and to
 their Gemini 4 peers (`gemini-4-hydrogen` / `gemini-4-neon`) in Antigravity, while routing
-reviewers to the alternate provider via `scripts/sprint/cross-review.mjs`. The alternate
-provider's quota is limited, so `cross-review.mjs` budgets it: the single review pass and
-the `correctness` lens always go cross-provider; the `security` and `tests` lenses only on a
+reviewers to the alternate provider via `scripts/sprint/cross-review.mjs`. The Gemini
+reviewer runs on the Hydrogen class (`gemini-4-hydrogen-<effort>`) at every tier and keeps the
+tier's effort (`providers.gemini.role_models.reviewer`); the tier's "stronger model" column
+applies in full only to a Claude reviewer. The alternate
+provider's quota is limited, so `cross-review.mjs` budgets it: the single review pass, the
+`spike` lens and the `correctness` lens always go cross-provider; the `security` and `tests` lenses only on a
 `critical` sprint (else they run on the host provider in a fresh context); and a quota limit
 steps down a model, then falls back to the host — never on `critical`, where it stops and
 asks you. In the lite tier nothing is routed automatically for execution — the tier tells

@@ -35,10 +35,12 @@ export function summarizeAll({ done, timed }) {
   const rounds = timed.map((t) => t.fix_rounds ?? 0);
   const gate = { runs: 0, s: 0, full: 0, scoped: 0, reduced: 0 };
   for (const t of timed) for (const k of Object.keys(gate)) gate[k] += t.gate?.[k] ?? 0;
+  const waiting = timed.map((t) => t.waiting_s ?? 0);
   return {
     done_sprints: done,
     with_timings: timed.length,
     wall_s: wall,
+    waiting: { sprints: waiting.filter((w) => w > 0).length, total_s: sum(waiting), share: wall ? sum(waiting) / wall : 0 },
     phases: phaseRows(timed, wall),
     fix_rounds: { total: sum(rounds), median: timed.length ? median(rounds) : 0, max: Math.max(0, ...rounds) },
     gate: { ...gate, share_of_wall: wall ? gate.s / wall : 0 },
@@ -52,6 +54,7 @@ export function render(r) {
   if (r.with_timings === 0) return [`no done sprint carries timings yet (${r.done_sprints} done) — they appear on sprints started after v1.28.0`, "SUMMARY timings: 0 sprint(s) with timings"].join("\n");
   const lines = [`${r.with_timings} of ${r.done_sprints} done sprints carry timings; wall time ${fmt(r.wall_s)} in total`, "phase        sprints   total  median  share"];
   for (const p of r.phases) lines.push(`${p.phase.padEnd(12)} ${String(p.sprints).padStart(7)} ${fmt(p.total_s).padStart(7)} ${fmt(p.median_s).padStart(7)} ${pct(p.share).padStart(6)}`);
+  if (r.waiting?.total_s > 0) lines.push(`waiting (parked, not in the phases above): ${fmt(r.waiting.total_s)} over ${r.waiting.sprints} sprint(s) = ${pct(r.waiting.share)} of wall time`);
   lines.push(`fix rounds: ${r.fix_rounds.total} in total, median ${r.fix_rounds.median}, max ${r.fix_rounds.max} per sprint`);
   lines.push(`of which gate: ${r.gate.runs} run(s) (${r.gate.full} full, ${r.gate.scoped} scoped, ${r.gate.reduced} reduced), ${fmt(r.gate.s)} = ${pct(r.gate.share_of_wall)} of wall time`);
   lines.push(`SUMMARY timings: ${r.with_timings} sprint(s) with timings, ${r.done_sprints - r.with_timings} without`);
