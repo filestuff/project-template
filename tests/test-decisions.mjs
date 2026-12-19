@@ -125,6 +125,33 @@ proposal: null
   check(jp.total === 8 && jp.pending.length === 1 && jp.dangling.length === 1 && jp.dangling[0].ref === "D-9" && jp.entries.every((e) => e.proposal === "41"), `--json --proposal shape: ${JSON.stringify(jp.dangling)}`);
   check(JSON.parse(run("--json", "--proposal", "41", "--since", "2026-11-25")).total === 3, "--proposal composes with --since");
 
+  // v1.35.1: a sprint file's decision may wrap over indented lines like a register entry; its
+  // tags on a later line must be read. A wrapped `— proposal: pending` was invisible to the
+  // wave-close write-back sweep (seen in a live run), and a wrapped `— rejected:` read as THIN.
+  const wrapped = mkdtempSync(join(tmpdir(), "decisions-wrap-"));
+  try {
+    mkdirSync(join(wrapped, "docs/sprints/done/0000-0099"), { recursive: true });
+    mkdirSync(join(wrapped, "docs/proposals"), { recursive: true });
+    writeFileSync(join(wrapped, "docs/proposals/050-w.md"), "## Decisions\n\n- D-1 2026-12-01 (interactive, reserved, owner): base — changes: Direction\n");
+    writeFileSync(join(wrapped, "docs/sprints/done/0000-0099/S-050-w.md"), `---
+sprint: S-050
+proposal: 050
+---
+
+## Pre-Sprint Decisions
+
+- 2026-12-15 (wave, mechanical, agent): the reserved prefix is exactly startswith("v3"), so
+  every v3 name is refused — rejected: a regex for v3[-_.] — undo: restore the old check — proposal: pending.
+- 2026-12-16 (gated, taste, arbiter): keep one queue — principle: KISS
+  — rejected: two queues — undo: split it
+`);
+    const wout = execFileSync("node", [SCRIPT, "--root", wrapped, "--proposal", "50"], { encoding: "utf8" });
+    check(/PENDING docs\/sprints\/done\/0000-0099\/S-050-w\.md:8 — write-back to proposal 50 not yet made: the reserved prefix is exactly startswith\("v3"\), so every v3 name is refused/.test(wout) && /1 pending; 0 dangling$/m.test(wout), `a wrapped sprint decision's proposal: pending is PENDING:\n${wout}`);
+    check(/0 thin;/.test(wout) && /rejected: two queues · undo: split it/.test(wout), `a wrapped sprint decision's rejected / undo are read, not THIN:\n${wout}`);
+  } finally {
+    rmSync(wrapped, { recursive: true, force: true });
+  }
+
   for (const bad of [["--class", "nope"], ["--since", "yesterday"], ["--limit", "0"], ["--decider", "me"], ["--proposal", "abc"]]) {
     const r = spawnSync("node", [SCRIPT, "--root", tmp, ...bad], { encoding: "utf8" });
     check(r.status === 1 && /usage:/.test(r.stderr), `bad args ${bad.join(" ")} should exit 1`);
