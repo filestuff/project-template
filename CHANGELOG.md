@@ -4,6 +4,48 @@ All notable changes to the project-template payload. Downstream repos read these
 entries during `/template-upgrade` — write every bullet for the person running a
 repo that installed this template, not for template maintainers.
 
+## [1.33.0] - 2026-12-19
+
+**`/plan` cuts fewer, larger sprints, builds a working version first, and stops making sprints
+out of tests and gate evidence.** All tiers. Every sprint pays a fixed price in planning, audit,
+review and landing, so a breakdown of many small sprints was the main driver of token use and
+elapsed time. No review or gate is removed.
+
+- **Sprints are sized 5–8 points.** `/plan` no longer splits work to get parallelism or extracts
+  shared files into foundation sprints; it keeps `touches:` disjoint where the natural seams
+  already allow it. A sprint under 5 points is merged into a neighbour unless another sprint is
+  blocked on it, and the reason is written in the Plan record's new `Sizing:` line.
+- **The first sprint of a stage is a working version**: the thinnest cut that runs end to end
+  through the real entry point, deepened by the sprints after it. A stage with no end-to-end path
+  says so in the Plan record's `First sprint:` line.
+- **Stages carry a sprint estimate, and `/plan` is held to it.** The proposal's stage block has a
+  new `Estimate:` line. `plan-check.mjs --record` fails when the sprints cut for a stage, counted
+  across the breakdown and every later recut and amend (rejected ones excluded), pass the
+  estimate's upper bound and the Plan record has no `Over estimate:` line giving the reason.
+- **Tests and evidence travel with the feature.** `/plan` cuts no standalone test, eval-tooling
+  or gate-evidence sprint unless the tool is named in the stage's `Delivers`.
+- **Gates state what their evidence costs.** In a Gate spec each Evidence item names the option
+  it could change, and a new `Evidence cost:` line says how many of the stage's estimated sprints
+  exist only to produce that evidence, so you approve the cost with the proposal. Collecting the
+  evidence is now a step of the gate flow in `/proposal`, done in that session.
+- **Spikes.** A sprint that only measures something carries `kind: spike` in its frontmatter
+  (absent means an ordinary sprint). `/plan` and `/proposal` first try to take the number during
+  planning and cut a spike only when the measurement needs new code. Spikes count toward the
+  estimate.
+- **One hardening sprint per stage.** `/plan amend` folds review follow-ups into the stage's
+  hardening sprint (`tags: [hardening]`), creating it when none is waiting in the backlog. A
+  Critical finding still gets its own sprint. In the full tier, a small finding from the
+  wave-close review is fixed on `main` before the wave closes.
+- **New lint rules:** `record-sizing-missing`, `record-undersized`, `record-over-estimate` in
+  `plan-check.mjs`; `estimate-missing`, `estimate-malformed`, `evidence-cost-missing`,
+  `evidence-cost-invalid` in `proposal-check.mjs`.
+- **Nothing you already have fails.** The rules bind only a stage block that has an `Estimate:`
+  line and a Plan record entry that has a `Sizing:` line. Existing proposals, plan records and
+  small backlog sprints are not re-checked. To put an existing stage under the estimate check,
+  add an `Estimate:` line to its block.
+- **Not enforced by lint:** a new stage block written with no `Estimate:` line at all escapes the
+  checks. The skills require the line and the proposal review is the backstop.
+
 ## [1.32.0] - 2026-12-18
 
 **A run-and-check recipe per repo, and lifecycle scripts that recover from being killed

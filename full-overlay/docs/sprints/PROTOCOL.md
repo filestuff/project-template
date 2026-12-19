@@ -444,8 +444,8 @@ automated criterion, ask via AskUserQuestion:
 - B: "Descope — leave the box unchecked, append `— descoped: <why> (TODOS #N)` to the
   criterion, and add the TODOS row"
 - C: "Spin out into a follow-up sprint": `/plan amend NNN "<gap>"` when this sprint
-  cites a proposal (it anchors the new sprint to the proposal and records it);
-  `/sprint create` only for standalone work
+  cites a proposal (it anchors the work to the proposal and records it, folding review
+  follow-ups into the stage's one hardening sprint); `/sprint create` only for standalone work
 
 To run the app for `[reproduced]` evidence, read `docs/sprints/VERIFY.md` first — the
 project's recipe for installing, starting, exercising and stopping it. If it is unfilled, or a

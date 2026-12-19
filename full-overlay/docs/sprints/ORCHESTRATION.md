@@ -752,9 +752,14 @@ rule applies to train checkpoint reviews (base = `pre_wave_sha` from the train's
 reservation — see "Close the train" below).
 
 The master does **not** perform this review itself: it adjudicates the returned findings
-list — fix now (small), spin a follow-up sprint (`/plan amend NNN "<gap>"` when the wave
-serves a proposal, so the follow-up is anchored and recorded; `/sprint create` only for
-standalone work), or accept — and records the disposition in wave-plan.md.
+list — fix now, send to the stage's hardening sprint, or accept — and records the
+disposition in wave-plan.md. **Fix now is the default for a small finding**: one that
+stays inside files this wave already changed and needs no design decision is fixed on
+`main` under the lock before the wave closes, with the gate re-run, so it never costs a
+sprint. Everything larger goes through `/plan amend NNN "<gap>"` when the wave serves a
+proposal: amend folds it into the stage's one hardening sprint (it creates that sprint if
+none is waiting in the backlog) and gives only a Critical finding a sprint of its own.
+`/sprint create` is for standalone work only.
 
 **Outside voice (conditional — at most one extra agent per wave, never per sprint).**
 Dispatch a *second* fresh `reviewer` only if (a) the wave's merged diff touches the
@@ -1137,7 +1142,7 @@ user first).
 (hand it the landed `done/` file paths, plus `pre_wave_sha` from T2's reservation as the explicit diff
 base — `git diff <pre_wave_sha>...HEAD` on `main`; same rule as the wave review in Step 6, an
 implicit branch-vs-main diff on `main` is empty; small fixes on `main` under the lock ride
-the final push, larger ones become follow-up sprints; Step 6's conditional outside-voice
+the final push, larger ones go to the stage's hardening sprint through `/plan amend` as in Step 6; Step 6's conditional outside-voice
 second pass applies here too, with the same `pre_wave_sha` base) → run wave Step 6's
 **proposal stage check** over the whole train's landed sprints → run
 `node scripts/sprint/guard-blocks.mjs --since <train start>` and put it in the closing summary (Step 6 says why) →
