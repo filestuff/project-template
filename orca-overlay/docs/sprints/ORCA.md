@@ -217,7 +217,13 @@ orca automations edit <automation-id> --enabled --json
 The prompt for step 5:
 
 > Run `/sprint wave` in this repository (the primary checkout, on main) unattended, following
-> `docs/sprints/ORCHESTRATION.md`. For every `PARKED` run and every decision that is the
+> the run card `docs/sprints/ORCHESTRATION.md` and driving each phase with `node
+> scripts/sprint/wave.mjs` (`open`, `plan-record`, `start`, `record`, `relaunch`, `land`, `land
+> --finish`, `close`; open the files under `docs/sprints/orchestration/` only when the card
+> points you there). This session is a fresh one for this wave; if its context is ever
+> compacted, run `node scripts/sprint/wave.mjs status` and read the run card, not the
+> reference files, and carry on from its `next:` line. Use `--autonomy gated --push hold`
+> at `open`. For every `PARKED` run and every decision that is the
 > user's, run `node scripts/orca/escalate.mjs --sprint S-NNN --class <class> --question
 > "<the decision, its stake>" --options "a|b|c"` and then set that sprint aside; nobody is in
 > this session, so the question is read in your closing paragraph. Never answer
@@ -227,10 +233,10 @@ The prompt for step 5:
 > Ledger-only pushes are fine. Begin by noting the time and running `node
 > scripts/orca/ready-check.mjs --limits`; it prints `maxWaveSize` and `maxMinutes`. At Step 1
 > reserve at most `maxWaveSize` sprints without asking (the first startable ones, in the order
-> `claims.mjs waves` lists them). Once `maxMinutes` have passed since you began, admit or
+> `wave.mjs open` lists them, which is the order `claims.mjs waves` gives). Once `maxMinutes` have passed since you began, admit or
 > re-launch no further sprint: land what is ready, leave the rest as it is, and name what you
 > left. Finish with one paragraph: what landed, what is parked, and every question that waits
-> for me, in full, with its options.
+> for me, in full, with its options; say that the next wave should start in a new session.
 
 Unattended runs also need auto mode set in **user** settings (`~/.claude/settings.json`);
 Claude Code ignores it in a project file.
@@ -251,7 +257,7 @@ The prompt has the session read both with `node scripts/orca/ready-check.mjs --l
 session follows, not a hard stop.** `ready-check.mjs` is a precheck: it runs once, before the
 session, and cannot see or stop a run in progress. Nothing in the code counts sprints or watches
 a clock, so a session that ignores the prompt is not stopped by them. The closing summary
-(ORCHESTRATION.md, Step 6) does show how often the guard blocked a subagent, which is how a run
+(`orchestration/wave-close.md`, Step 6) does show how often the guard blocked a subagent, which is how a run
 that kept pressing on a rule gets noticed. When `maxMinutes` runs out the session lands what is ready and leaves in-flight sprints as they
 are, so they show up as `in-progress` and the next scheduled run's precheck skips until you
 look at them.

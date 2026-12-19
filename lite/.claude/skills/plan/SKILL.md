@@ -497,7 +497,7 @@ Then **report a Parallelization Summary** to the user:
 For when execution invalidates the premises of **un-started backlog sprints** — a
 mid-sprint stop-and-ask or a 2nd PLAN_GAP (full tier) revealed a wrong premise that spans
 more than the current brief, a dependency landed differently than its Produces contract
-promised, or the codebase moved under a long-lived backlog. PROTOCOL/ORCHESTRATION route
+promised, or the codebase moved under a long-lived backlog. PROTOCOL/ORCHESTRATION (`orchestration/failure-handling.md`) route
 premise-level failures here; direction changes are NOT recuts — those go through
 `/proposal` (a gate decision or a new proposal) and then a normal `/plan` pass; and a
 missing sprint whose siblings' premises still hold is an **amend** (below), not a recut.
@@ -551,7 +551,7 @@ this door existed, `/sprint create` wrote those sprints from whatever the conver
 remembered. Nobody read the proposal, no constraints were copied, nothing linted them and
 nothing recorded them, so they were the sprints that drifted from their proposal.
 `/sprint create`, PROTOCOL's spin-out option and ORCHESTRATION's follow-up and reshape
-steps all route here when the work serves a proposal.
+steps (`orchestration/wave-close.md`, `orchestration/planning.md`) all route here when the work serves a proposal.
 
 What is not an amend:
 - A premise that died under un-started sprints is a **recut**.
@@ -607,7 +607,7 @@ What is not an amend:
    - If none exists, this amend cuts it, tagged `hardening`, and later follow-ups go into it.
    - A **Critical** finding is the exception and gets its own sprint, now.
    - Small findings are fixed inside the wave that produced them (full tier:
-     `docs/sprints/ORCHESTRATION.md`); only what survives that reaches this door.
+     `docs/sprints/ORCHESTRATION.md`, `orchestration/wave-close.md`); only what survives that reaches this door.
    A gap that is not a review follow-up — a requirement the coverage map missed, a
    foundation a wave reshape extracts — is cut as below.
 5. **Cut** the sprint per Phase 3, exactly as a breakdown sprint is written:

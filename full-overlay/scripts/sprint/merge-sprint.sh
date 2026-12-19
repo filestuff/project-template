@@ -41,7 +41,7 @@
 #       commit releases the lock instead of failing on "nothing to commit"; after it released the
 #       lock, it reports the sprint(s) already completed (exit 0).
 #
-# --sprints (train mode — ORCHESTRATION.md "The serial train"): the branch carries
+# --sprints (train mode — orchestration/train.md "The serial train"): the branch carries
 # several sprints and its name (`train-W-<id>`) has no sprint id, so land/finish
 # take the roster explicitly and land them in ONE merge + ONE completion commit.
 # Without the flag, behavior is unchanged (single sprint, id from the branch name).

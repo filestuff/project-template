@@ -1,11 +1,11 @@
-// `wave.mjs open` — ORCHESTRATION.md Step 1 through the start of Step 2.
+// `wave.mjs open` — Step 1 through the start of Step 2 of the wave protocol (orchestration/planning.md).
 //
 //   open                      Step 1.1: compute Wave 1 and print it. Read-only. Stops: the roster,
 //                             the autonomy mode and the push policy are the user's (Step 1.2).
 //   open S-A S-B … --autonomy gated|interactive --push ask|auto|hold [--train] [--no-push]
 //                             Step 1.5 (reserve-wave.sh), the ledger directory with its
 //                             wave-plan.md / wave-progress.md (Durable progress ledger), the
-//                             plan route of each member (plan-route.mjs when it ships), and the
+//                             plan route of each member (plan-route.mjs --json), and the
 //                             planning worktree (Step 2b) when any member needs planning.
 //
 // It stops before the planning pass itself (2b onward is the orchestrator's: dispatching
@@ -37,6 +37,11 @@ export function parseWaveOne(text) {
 }
 
 const clip = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+/** " (stale)" — the head of plan-route.mjs's reason: the one word that says why a member is not `skip`. */
+const routeWhy = (st, id) => {
+  const key = /^([a-z_-]+):/.exec(st.reasons?.[id] ?? "")?.[1];
+  return key && st.routes[id] !== "skip" ? ` (${key})` : "";
+};
 const brief = (s) => `${s.sprint}  ${s.story_points ?? "?"}pt  ${s.risk ?? "low"}/${s.tier ?? "standard"}`;
 
 function proposal(out) {
@@ -63,19 +68,36 @@ function proposal(out) {
 
 // ------------------------------------------------------------------ plan routes
 
-/** plan-route.mjs prints skip | audit | plan per member; absent, every member needs planning. */
+/**
+ * plan-route.mjs <ids> --json --root <repo> prints [{ sprint, route, reason }], route skip | audit | plan.
+ * Absent, failing or unreadable, every member needs planning. A member the script does not name, or
+ * names with another route, plans too: an unknown answer is never a reason to skip a cold read.
+ */
+export function parseRoutes(text, ids) {
+  const routes = Object.fromEntries(ids.map((id) => [id, "plan"]));
+  const reasons = {};
+  const list = JSON.parse(text);
+  if (!Array.isArray(list)) throw new Error("plan-route.mjs --json is not an array");
+  for (const r of list) {
+    if (r && r.sprint in routes && ["skip", "audit", "plan"].includes(r.route)) {
+      routes[r.sprint] = r.route;
+      reasons[r.sprint] = String(r.reason ?? "");
+    }
+  }
+  return { routes, reasons };
+}
+
 export function planRoutes(ids) {
   const file = join(SD, "plan-route.mjs");
-  const routes = Object.fromEntries(ids.map((id) => [id, "plan"]));
-  if (!existsSync(file)) return { source: "none (plan-route.mjs not shipped: every member needs planning)", routes };
-  const r = sh("node", [file, ...ids]);
-  if (r.rc !== 0) return { source: `plan-route.mjs exited ${r.rc}: every member needs planning`, routes };
-  for (const line of r.out.split("\n")) {
-    const id = /\bS-\d+\b/.exec(line)?.[0];
-    const route = /\b(skip|audit|plan)\b/.exec(line)?.[1];
-    if (id && route && id in routes) routes[id] = route;
+  const plan = Object.fromEntries(ids.map((id) => [id, "plan"]));
+  if (!existsSync(file)) return { source: "none (plan-route.mjs not shipped: every member needs planning)", routes: plan, reasons: {} };
+  const r = sh("node", [file, ...ids, "--json", "--root", root()]);
+  if (r.rc !== 0) return { source: `plan-route.mjs exited ${r.rc}: every member needs planning`, routes: plan, reasons: {} };
+  try {
+    return { source: "plan-route.mjs", ...parseRoutes(r.out, ids) };
+  } catch (e) {
+    return { source: `plan-route.mjs output unreadable (${e.message}): every member needs planning`, routes: plan, reasons: {} };
   }
-  return { source: "plan-route.mjs", routes };
 }
 
 // ------------------------------------------------------------------ the reservation
@@ -216,14 +238,14 @@ function summary(out, wave, st, ids, flags) {
   if (st.pushNote) out.lines.push(`note: ${st.pushNote}`);
   for (const id of ids) {
     const s = byId(files, id);
-    out.lines.push(`  ${brief(s)}  touches: ${clip((s.touches ?? []).join(", "), 70)}  route: ${st.routes[id]}`);
+    out.lines.push(`  ${brief(s)}  touches: ${clip((s.touches ?? []).join(", "), 70)}  route: ${st.routes[id]}${routeWhy(st, id)}`);
   }
   out.lines.push(`routes from: ${st.routeSource}`);
   const planning = needsPlanning(st);
   out.lines.push(planning ? `planning worktree: .claude/worktrees/wave-${wave}-plan (member files under docs/sprints/backlog/ inside it)` : "planning worktree: none needed — every member skips planning");
   out.data = { wave, pre_wave_sha: st.pre, autonomy: flags.autonomy, push: flags.push, members: ids, routes: st.routes, planning_worktree: planning ? `.claude/worktrees/wave-${wave}-plan` : null };
   if (planning) {
-    return stopFor(out, "Step 2 is the orchestrator's: dispatch plan-flow over the members whose route is not skip (2b), run the constraints check (2c), the locked deepen commit (2d), the decision round (2e) and the decisions commit (2f, which removes the planning worktree)", `${CLI} start --wave ${wave}`);
+    return stopFor(out, `Step 2 is the orchestrator's: dispatch plan-flow over the members whose route is not skip (2b), record its return with \`${CLI} plan-record <result.json>\`, run the constraints check (2c), the locked deepen commit (2d), the decision round (2e) and the decisions commit (2f, which removes the planning worktree)`, `${CLI} start --wave ${wave}`);
   }
   out.next = `${CLI} start --wave ${wave}`;
   return out;
@@ -237,13 +259,14 @@ export function open(args, flags, argv) {
     throw new Usage(`open needs --autonomy ${AUTONOMY.join("|")} and --push ${PUSH.join("|")}: both are the user's answer to Step 1.2 — run \`${CLI} open\` with no members for the proposal to confirm`);
   }
   if (new Set(ids).size !== ids.length) throw new Usage("a sprint is listed twice");
-  const st = { wave: null, pre: null, routes: null, routeSource: "", pushNote: "" };
+  const st = { wave: null, pre: null, routes: null, reasons: {}, routeSource: "", pushNote: "" };
   const routeStep = {
     name: "plan routes",
     cmd: "plan-route.mjs <members> (read-only; every member plans when it is absent)",
     run: () => {
       const r = planRoutes(ids);
       st.routes = r.routes;
+      st.reasons = r.reasons;
       st.routeSource = r.source;
       return { ok: true };
     },

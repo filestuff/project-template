@@ -1,5 +1,5 @@
 # plan_flow — Antigravity dynamic workflow for the wave/train planning pass
-# (ORCHESTRATION.md Step 2b-2e).
+# (docs/sprints/orchestration/planning.md, Step 2b-2e).
 #
 # Each member flows independently through, in the order its `route` says (the route comes
 # from scripts/sprint/plan-route.mjs; absent means "plan"):
@@ -374,7 +374,7 @@ uncertified = [
     if certifiable(v) and v.get("audit") and v["audit"].get("verdict") != "SUFFICIENT"
 ]
 if uncertified:
-    log(f"audit INSUFFICIENT after repair: {', '.join(uncertified)} — reset their plan_date (ORCHESTRATION 2c)")
+    log(f"audit INSUFFICIENT after repair: {', '.join(uncertified)} — reset their plan_date (wave.mjs plan-record does it; orchestration/planning.md 2b)")
 
 # What each member's route cost, so the saving is visible: which ran a planner and which did not.
 routes = [

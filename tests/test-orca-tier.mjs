@@ -50,10 +50,13 @@ for (const f of orca.files) {
   check(!/\{\{[A-Z_]+\}\}/.test(text(orca, f)), `${f}: leftover {{TOKEN}} in the orca render`);
 }
 // the three files the full overlay already shadowed are unchanged by the orca overlay
-for (const f of ["docs/sprints/PROTOCOL.md", "docs/sprints/ORCHESTRATION.md", ".claude/skills/sprint/SKILL.md"]) check(text(full, f) === text(orca, f), `${f} is identical in full and orca`);
+const orchFiles = [...full.files].filter((f) => f === "docs/sprints/ORCHESTRATION.md" || f.startsWith("docs/sprints/orchestration/"));
+check(orchFiles.length >= 12, `the run card and its reference files are all in the full render (found ${orchFiles.length})`);
+for (const f of ["docs/sprints/PROTOCOL.md", ".claude/skills/sprint/SKILL.md", ...orchFiles]) check(text(full, f) === text(orca, f), `${f} is identical in full and orca`);
 // the two conditional pointers exist and are conditional
-const orch = text(full, "docs/sprints/ORCHESTRATION.md").replace(/\s+/g, " ");
-check((orch.match(/when `scripts\/orca\/escalate\.mjs` exists/g) ?? []).length === 2, "ORCHESTRATION.md points orchestrators at escalate.mjs only when it exists (wave table + train hard stop)");
+const orch = orchFiles.map((f) => text(full, f)).join("\n").replace(/\s+/g, " ");
+check((orch.match(/when `scripts\/orca\/escalate\.mjs` exists/g) ?? []).length === 2, "the orchestration docs point orchestrators at escalate.mjs only when it exists (run-returns.md wave table + train.md hard stop)");
+check((text(full, "docs/sprints/orchestration/run-returns.md").replace(/\s+/g, " ").match(/when `scripts\/orca\/escalate\.mjs` exists/g) ?? []).length === 1 && (text(full, "docs/sprints/orchestration/train.md").replace(/\s+/g, " ").match(/when\s+`scripts\/orca\/escalate\.mjs` exists/g) ?? []).length === 1, "one of them is in run-returns.md and one in train.md");
 check(existsSync(join(orca.out, "docs/sprints/ORCA.md")), "the operator doc ships with the tier");
 
 // ---- orca.yaml (v1.27.0): seeded, rendered from the package manager, and never overwritten

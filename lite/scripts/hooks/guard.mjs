@@ -16,8 +16,10 @@
 //                                  worktree: only paths the sprint's `touches:` claims
 //                                  (plus its own sprint file and evidence directory, and
 //                                  docs/sprints/VERIFY.md, the run-and-check recipe).
-//   lifecycle-guard  (full tier)   Bash, subagents only: the lifecycle scripts and any
-//                                  `git push` belong to the orchestrator.
+//   lifecycle-guard  (full tier)   Bash, subagents only: the lifecycle scripts, `claims.mjs add`,
+//                                  the mutating subcommands of the wave driver (`wave.mjs`; only
+//                                  `status`, `--help` and anything with `--dry-run` are free) and
+//                                  any `git push` belong to the orchestrator.
 //   done-gate        (full tier)   StructuredOutput from a `sprint-executor` claiming DONE:
 //                                  its Completion Log must pass close-check.mjs and its
 //                                  worktree must be committed. The gate HOLDS: a failing DONE
@@ -385,6 +387,15 @@ function bashGuard(input, projectDir) {
         }
         const claims = [0, 1].find((k) => /(^|\/)scripts\/sprint\/claims\.mjs$/.test(norm(w[k] ?? "")) && (k === 0 || basename(w[0]) === "node"));
         if (claims !== undefined && w[claims + 1] === "add") deny("LIFECYCLE-GUARD: `claims.mjs add` is a locked commit on main and belongs to the orchestrator. Return NEEDS_CLAIM with the path instead.");
+        // The wave driver sequences those scripts, so it is as much the orchestrator's as they are.
+        // Free: `status` (read-only), `--help`, and any subcommand with `--dry-run` (changes nothing).
+        // Anything else — including a subcommand this guard has never heard of — is refused.
+        const wave = w.findIndex((x, k) => k <= 3 && /(^|\/)scripts\/sprint\/wave\.mjs$/.test(norm(x ?? "")) && (k === 0 || basename(w[0]) === "node"));
+        if (wave !== -1) {
+          const sub = w[wave + 1];
+          const free = sub === undefined || sub === "status" || sub === "--help" || sub === "-h" || w.slice(wave + 1).includes("--dry-run");
+          if (!free) deny(`LIFECYCLE-GUARD: \`wave.mjs ${sub}\` runs the lifecycle scripts, which mutate main, and belongs to the orchestrator. Do not run it. Return your status instead (DONE / BLOCKED / NEEDS_CLAIM / PLAN_GAP) and let the orchestrator act. (\`wave.mjs status\` and \`--dry-run\` are free.)`);
+        }
         if (git && git.sub === "push") deny("LIFECYCLE-GUARD: subagents never push — pushes are settled by the orchestrator at the wave's checkpoints (push-main.sh). Commit on your branch and return your status.");
       }
     }

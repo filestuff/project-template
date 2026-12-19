@@ -1,4 +1,4 @@
-// `wave.mjs start` — ORCHESTRATION.md Step 3 (and the arguments block of Step 4).
+// `wave.mjs start` — Step 3 of the wave protocol (orchestration/start-and-launch.md; and the arguments block of Step 4).
 //
 // For each member that is not yet started, in the primary checkout and one at a time:
 //   3.1 staleness re-check (done sprints landed since the deepen commit; held, not started, on a hit)
@@ -120,7 +120,7 @@ export function start(args, flags, argv) {
   const out = newOut("start");
   const wave = pickWave(flags);
   out.wave = wave;
-  if (isTrain(wave)) throw new Usage("this is a train: wave.mjs does not drive trains past `open` — follow ORCHESTRATION.md 'The serial train' (T4 onward)");
+  if (isTrain(wave)) throw new Usage("this is a train: wave.mjs does not drive trains past `open` — follow docs/sprints/orchestration/train.md (T4 onward)");
   const roster = sprintsOf(wave).filter((s) => s.state !== "done");
   const named = args.filter((a) => /^S-\d+$/.test(a));
   const members = named.length ? named.map((id) => byId(roster, id) ?? fail(`${id} is not in ${wave} (or already landed)`)) : roster;

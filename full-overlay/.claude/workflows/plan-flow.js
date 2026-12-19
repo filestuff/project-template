@@ -1,4 +1,4 @@
-// plan-flow — the planning pass of a wave or train (ORCHESTRATION.md Step 2b–2e).
+// plan-flow — the planning pass of a wave or train (docs/sprints/orchestration/planning.md, Step 2b–2e).
 // (A Workflow-tool script, not a Node module: top-level await and return. It must keep its
 // .js extension — saved workflows are not discovered as .mjs.)
 //
@@ -46,7 +46,7 @@
 export const meta = {
   name: 'plan-flow',
   description: 'Plan a wave: one planner per member, a cold-read audit, and arbiter rulings on open questions',
-  whenToUse: 'Launched by /sprint wave and /sprint train for the planning pass (ORCHESTRATION.md Step 2)',
+  whenToUse: 'Launched by /sprint wave and /sprint train for the planning pass (docs/sprints/orchestration/planning.md Step 2)',
   phases: [
     { title: 'Plan', detail: 'one sprint-planner per unplanned/stale member' },
     { title: 'Audit', detail: 'one brief-auditor cold-read per planned member; one repair round' },
@@ -287,7 +287,7 @@ const missing = members.filter((_, i) => !results[i]).map((m) => m.sprint)
 if (missing.length) log(`planner(s) died for: ${missing.join(', ')} — re-dispatch or --drop them`)
 const verdicts = results.filter(Boolean)
 const uncertified = verdicts.filter((v) => certifiable(v) && v.audit && v.audit.verdict !== 'SUFFICIENT').map((v) => v.sprint)
-if (uncertified.length) log(`audit INSUFFICIENT after repair: ${uncertified.join(', ')} — reset their plan_date (ORCHESTRATION 2c)`)
+if (uncertified.length) log(`audit INSUFFICIENT after repair: ${uncertified.join(', ')} — reset their plan_date (wave.mjs plan-record does it; orchestration/planning.md 2b)`)
 
 // What each member's route cost, so the saving is visible: which ran a planner and which did not.
 const routes = verdicts.map((v) => ({ sprint: v.sprint, route: v.route, planner_ran: v.planner_ran, outcome: v.route !== 'audit' ? 'planned' : v.planner_ran ? 'audit-then-planned' : 'audit-only' }))

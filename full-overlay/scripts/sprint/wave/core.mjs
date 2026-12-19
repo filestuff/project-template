@@ -1,6 +1,6 @@
 // Shared plumbing for wave.mjs: running the lifecycle scripts, reading the ledger state
 // (sprint frontmatter, git, the wave's ledger directory), and the step runner every
-// subcommand uses. This file decides nothing about the protocol; ORCHESTRATION.md does.
+// subcommand uses. This file decides nothing about the protocol; docs/sprints/ORCHESTRATION.md and its reference files do.
 // It also holds no locking, merging, claims or frontmatter logic: those stay in the scripts.
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -172,7 +172,7 @@ export function readProgress(wave) {
   }
   return map;
 }
-/** patch: { phase, worktree, status, runs, tier } — only the segments named are rewritten. */
+/** patch: { planned, phase, worktree, status, runs, tier } — only the segments named are rewritten. */
 export function patchProgress(wave, id, patch) {
   const file = progressPath(wave);
   const lines = readIf(file).split("\n");
@@ -190,6 +190,11 @@ export function patchProgress(wave, id, patch) {
     if (i === -1) segs.push(text);
     else segs[i] = text;
   };
+  if (patch.planned !== undefined) {
+    const i = segOf(segs, "planned(");
+    if (i === -1) segs.splice(1, 0, `planned(${patch.planned})`);
+    else segs[i] = `planned(${patch.planned})`;
+  }
   if (patch.phase) {
     const i = segs.findIndex((s) => s === "reserved" || s === "started");
     if (i === -1) segs.splice(3, 0, patch.phase);
@@ -299,7 +304,7 @@ function capLines(lines) {
 export function render(out, flags) {
   const exit = out.failed ? 1 : out.stop ? 3 : 0;
   if (flags.json) {
-    const { lines: _lines, ...rest } = out;
+    const { lines: _lines, uncapped: _uncapped, ...rest } = out;
     return { text: JSON.stringify({ ok: exit === 0, exit, ...rest }, null, 2), exit };
   }
   const lines = [...out.lines];
@@ -314,5 +319,5 @@ export function render(out, flags) {
     lines.push(`STOP — ${out.stop.reason}`);
     if (out.stop.next) lines.push(`then: ${out.stop.next}`);
   } else if (out.next) lines.push(`next: ${out.next}`);
-  return { text: capLines(lines).join("\n"), exit };
+  return { text: (out.uncapped ? lines : capLines(lines)).join("\n"), exit };
 }

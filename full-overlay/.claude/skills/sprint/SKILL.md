@@ -31,7 +31,7 @@ One-shot command dispatcher — handle the requested command, then stop. In scop
 lifecycle commands below. Out of scope: execution rules (PROTOCOL.md is the source of
 truth — never restate or override it here), breaking a plan into sprints (`/plan`),
 recording decisions (`/adr`), root-causing failures (`/debug`), wave orchestration details
-(`docs/sprints/ORCHESTRATION.md` governs those). `main` mutations go through the helper
+(`docs/sprints/ORCHESTRATION.md` — the run card — governs those, with its reference files under `docs/sprints/orchestration/`). `main` mutations go through the helper
 scripts only — never hand-rolled. Null results: an empty board is printed as-is — don't
 invent rows; `/sprint next` with nothing unblocked says so and names what blocks each
 backlog sprint.
@@ -54,6 +54,7 @@ backlog sprint.
 | `merge-sprint.sh prepare\|land\|finish\|abort <branch>` | The locked completion (merge queue); `land`/`finish` take `--sprints S-A,S-B,…` in train mode to land a whole segment in one merge + one completion commit. `finish` never pushes | 3 = re-run gate, 4 = author docs, 5 = incomplete record, 6 = outside claims, 7 = full gate red at land (scoped gate configured), 75 = busy |
 | `frontmatter.mjs get\|set` | Read/write sprint frontmatter fields round-trip-safely | |
 | `plan-route.mjs S-NNN… [--json]` | Per wave member: `skip`, `audit` (cold-read first, planner only if it fails) or `plan` (stale, thin, never cut by `/plan`, or `risk: high`), with the reason. Read-only; an error prints `plan` | exits 0 (1 = usage) |
+| `wave.mjs open\|plan-record\|start\|record\|relaunch\|land\|close\|status` | The wave driver: one command per mechanical phase of `/sprint wave`, sequencing the scripts above (`--wave`, `--json`, `--dry-run`; safe to re-run). Orchestrator only: a subagent running a mutating subcommand is refused by the guard | 0 = done, 1 = a step failed (named, with the resume command), 2 = usage, 3 = stopped on purpose for the orchestrator or the user |
 | `push-main.sh [--wait <secs>] [--expect <ids>] [--allow-foreign]` | The only code-bearing pusher: classifies the range by sprint id **before** pushing; with `--expect`, refuses another sprint's code; guards against a `[skip ci]` HEAD hiding a code push; prints the `verify-ci.sh` command | 2 = FOREIGN code (ask before `--allow-foreign`), 75 = busy |
 | `ledger-push.sh <root> <branch>` | Ledger-only push used by the lifecycle scripts (caller holds the lock): pushes only if every unpushed commit is `docs/`/`.claude/` | 3 = withheld (code on local main), 1 = error |
 | `verify-ci.sh <sha> --base <old>` | Waits for the required CI workflows (`ci-gates.json`) + optional deploy; fails closed | 0 = green, 1 = red, 2 = not verifiable (not green) |
@@ -100,7 +101,7 @@ Print the current kanban state:
 7. **Parallel waves**: run `node scripts/sprint/claims.mjs waves` and show the current
    startable-in-parallel set (Wave 1 backlog members — skip any tagged "in flight"). This is
    what `/sprint wave` would fan out. Members tagged `⚠ unplanned` / `⚠ stale plan` get a
-   planning pass before dispatch (ORCHESTRATION.md Step 2) — mention which ones.
+   planning pass before dispatch (`orchestration/planning.md` Step 2) — mention which ones.
 8. **Unpushed ledger check**: run `git rev-list --count origin/<main>..<main>` (guard: skip if
    the `origin/<main>` ref doesn't exist). If the count is > 0 and no wave is currently live,
    classify the range: `git diff --name-only origin/<main>..<main> | grep -vE '^(docs/|\.claude/)'`
@@ -326,67 +327,89 @@ if stale. Commit on main under the lock: `docs: regenerate sprint roadmap`.
 ### `/sprint wave [N]`
 
 Run the backlog's parallel-safe work as a **rolling wave**. **Defer to
-`docs/sprints/ORCHESTRATION.md`** — it is the source of truth for this command (as
-`PROTOCOL.md` is for the rest); read it before acting, this is only the shape:
+`docs/sprints/ORCHESTRATION.md`** — the run card, the source of truth for this command (as
+`PROTOCOL.md` is for the rest); read it before acting. It is short on purpose: open the
+reference files under `docs/sprints/orchestration/` only for the topic its pointers name. This
+is only the shape:
+
+**Start each wave in a fresh session.** After a context compaction, or in a new session, run
+`node scripts/sprint/wave.mjs status`, read the run card (not the reference files) and carry on
+from its `next:` line. **At wave close, tell the user the next wave should start in a new
+session.**
+
+The mechanical phases are one command each — `node scripts/sprint/wave.mjs open`,
+`plan-record`, `start`, `record`, `relaunch`, `land`, `land --finish`, `close`, `status` (the run
+card has the table). Each runs the lifecycle scripts in order, stops where judgment or the user is
+needed and prints the command to continue with; a subagent never runs one (the guard refuses
+it). Hand-run commands are in the reference files, for when one stops.
 
 1. **You are the orchestrator** (this session): you own every mutation of `main` and every
    conversation with the user; you never enter a worktree and never read a diff.
-2. **Compute and confirm** (`claims.mjs waves`), settling the autonomy mode
-   (`docs/DECISION_POLICY.md` — gated by default) and the push policy in the same
-   confirmation; **reserve** the roster (`reserve-wave.sh` — checkpoint P1).
-3. **Plan**: first `node scripts/sprint/plan-route.mjs <roster ids>` — each member is `skip`,
-   `audit` or `plan` (`risk: high` is always `plan`). Then one `plan-flow` workflow run in a planning worktree, passing each
+2. **Compute and confirm** (`wave.mjs open`, which runs `claims.mjs waves`), settling the
+   autonomy mode (`docs/DECISION_POLICY.md` — gated by default) and the push policy in the same
+   confirmation; **reserve** the roster (`wave.mjs open S-A … --autonomy … --push …` — runs
+   `reserve-wave.sh`, checkpoint P1, makes the ledger directory and the planning worktree).
+3. **Plan**: `open` has run `node scripts/sprint/plan-route.mjs <roster ids>` — each member is `skip`,
+   `audit` or `plan` (`risk: high` is always `plan`). Then one `plan-flow` workflow run in the planning worktree, passing each
    member's route — per member a `brief-auditor` cold read and a `sprint-planner` (the
    planner first on `plan`; only when the audit fails on `audit`), and `arbiter` rulings on
-   open questions.
+   open questions. Record its return with `wave.mjs plan-record <result.json>` (it stamps `plan_date`,
+   writes the verdicts and signals into `wave-plan.md` and prints the questions).
    Ask the user only what comes back reserved; show the taste rulings once; write every
    answer into the sprint files (two locked `[skip ci]` commits).
-4. **Start** each member (`start.sh --wave W-<id> --no-push` + its worktree) — serialized,
-   on `main`, under the lock; after the last start, checkpoint P2
-   (`bash scripts/sprint/push-main.sh --expect <wave ids>`, a ledger-only push, zero CI).
+4. **Start** the members with `wave.mjs start` (`start.sh --wave W-<id> --no-push` + the worktree
+   + link, serialized, on `main`, under the lock); it ends with checkpoint P2
+   (`bash scripts/sprint/push-main.sh --expect <wave ids>`, a ledger-only push, zero CI) and
+   prints the `sprint-flow` args.
 5. **Run**: one `sprint-flow` workflow run **per sprint, all launched in one message**. Each
    executes on the model and effort its `tier:` routes to (`routine` / `standard` /
    `complex` / `critical` — assigned by the planner, `docs/sprints/tier-rubric.md`), is
    reviewed independently at that tier's reviewer setting, has its findings verified and
    fixed, and notifies you on its own when it ends. Before launching, show one **wave
    brief** (a table, a row per sprint) instead of a start brief per sprint — shape in
-   ORCHESTRATION Step 4.
-6. **Land what is ready, in batches, while the rest still run**:
-   `assemble-train.sh` → one bare (full) `gate.sh` run → `merge-sprint.sh prepare / land --sprints /
-   finish` (paste each run's `review_record` into the done-file and record its `outcome`). Act on `PARKED`,
-   `NEEDS_CLAIM`, `PLAN_GAP` returns as ORCHESTRATION "What a run returns" says.
+   the run card, Step 4. File each return with `wave.mjs record <result.json>`.
+6. **Land what is ready, in batches, while the rest still run**: `wave.mjs land` (close-check,
+   `assemble-train.sh`, one bare (full) `gate.sh` run, `merge-sprint.sh prepare / land --sprints`,
+   stopping at the pause for the semantic docs), then `wave.mjs land --finish` (`finish`, pasting
+   each run's `review_record` into the done-file and recording its `outcome`). Act on `PARKED`,
+   `NEEDS_CLAIM`, `PLAN_GAP` returns as `orchestration/run-returns.md` ("What a run returns") says,
+   and re-launch with `wave.mjs relaunch`.
 7. **Admit** newly unblocked sprints into the same wave after every landing
    (`claims.mjs ready --wave` → `reserve-wave.sh --add` → plan → start → run).
-8. **Close**: a fresh `reviewer` over the merged result (ORCHESTRATION Step 6 adds a
-   conditional second "outside voice" reviewer for high-risk waves), the taste decisions
+8. **Close**: `wave.mjs close`, then a fresh `reviewer` over the merged result (`orchestration/wave-close.md`
+   Step 6 adds a conditional second "outside voice" reviewer for high-risk waves), the taste decisions
    made on the user's behalf, release leftovers, then **checkpoint P3 (mandatory)** — run
    the wave-end checks on merged `main` (repo-wide guard tests, and the e2e suite if any
    member touched it), then per the push policy
    `bash scripts/sprint/push-main.sh --expect <the wave's own sprint ids>` — the wave's
    single CI-triggering push — and verify CI green once with `verify-ci.sh` (PROTOCOL
-   Phase 3 Step 6; ORCHESTRATION Step 6 for red-run recovery). The summary you show the user
+   Phase 3 Step 6; `orchestration/wave-close.md` Step 6 for red-run recovery). The summary you show the user
    is one **wave close brief** (`sprint-file-guide.md` §Start and close briefs), as
-   ORCHESTRATION Step 6 describes, not a second summary beside it.
+   `orchestration/wave-close.md` Step 6 describes, not a second summary beside it. Then tell the
+   user the next wave should start in a new session.
 
 Optional `N` caps how many sprints are in flight at once. Without the Workflow tool, do
-the same by hand (ORCHESTRATION "Without the Workflow tool"). Keep the durable ledger in
-`.claude/sprint-orchestration/W-<id>/`. Multiple waves can run from different terminal
-sessions — see ORCHESTRATION "Running waves from multiple sessions" and "Push policy".
+the same by hand (`orchestration/no-workflow-fallback.md`). Keep the durable ledger in
+`.claude/sprint-orchestration/W-<id>/` (the driver does). Multiple waves can run from different terminal
+sessions — see `orchestration/sessions-and-ledger.md` ("Running waves from multiple sessions") and
+`orchestration/push-policy.md`.
 
 ### `/sprint train S-A S-B … [--every K] [--fast-gate]`
 
 Drive a **serial chain** of sprints — members that cannot parallelize (each depends on the
 previous, or their `touches:` overlap) — through one long-lived worktree with batched
-landings. **Defer to `docs/sprints/ORCHESTRATION.md` "The serial train"** — it is the source
-of truth for this command. In short: you are the master (this session, strongest model);
+landings. **Defer to `docs/sprints/orchestration/train.md` ("The serial train"; the run card
+`docs/sprints/ORCHESTRATION.md` points to it)** — it is the source of truth for this command. Only
+`wave.mjs open --train` and `wave.mjs status` apply to a train; the rest is by hand. Start a train in a fresh
+session, and after a compaction run `wave.mjs status` and read the run card first. In short: you are the master (this session, strongest model);
 subagents dispatch by agent name (models and effort per `scripts/sprint/routing.json`; each
 member's executor and reviewers follow its `tier:`). Validate the user's ordered
 chain (deps in `done/` or earlier in the chain; warn on pairs that would parallelize —
 suggest `/sprint wave`), ask the **checkpoint push policy** at T1 (ask at each checkpoint /
-auto-push / hold until train end — ORCHESTRATION "Train protocol" T1), **reserve the whole
+auto-push / hold until train end — `orchestration/train.md` "Train protocol" T1), **reserve the whole
 chain** (`reserve-wave.sh --train` — the wave id doubles
 as the train id; checkpoint P1, `[skip ci]`), **plan all members upfront** (wave Step 2
-verbatim: `plan-route.mjs`, then parallel `sprint-planner` / `brief-auditor` fan-out by route in a planning worktree, then ONE batched decision
+verbatim, `orchestration/planning.md`: `plan-route.mjs`, then parallel `sprint-planner` / `brief-auditor` fan-out by route in a planning worktree, then ONE batched decision
 round for the entire chain — after it the train runs unattended), create **one** train
 worktree/branch (`train-W-<id>`), then loop strictly serially: `start.sh S-i --wave W-<id>
 --train --no-push` + a ledger-sync merge into the branch, a mechanical delta-refresh screen, one
@@ -405,9 +428,9 @@ irreversible tradeoff. `--fast-gate` (opt-in) relaxes per-commit gates to the ch
 subset with the full gate mandatory at sprint boundaries. Ledger:
 `.claude/sprint-orchestration/W-<id>/train-progress.md` (per-sprint boundary SHAs). Close:
 post-train `reviewer` over merged main (plus the conditional outside-voice second reviewer,
-ORCHESTRATION Step 6/T7), release leftovers, final `push-main.sh --expect <train ids>` (gated per the T1 policy)
+`orchestration/wave-close.md` Step 6 / `train.md` T7), release leftovers, final `push-main.sh --expect <train ids>` (gated per the T1 policy)
 + CI verify, remove the train worktree/branch. Show one wave brief before the first run and
-one wave close brief at the end (ORCHESTRATION T5, T7).
+one wave close brief at the end (`orchestration/train.md` T5, T7).
 
 ## No Arguments
 

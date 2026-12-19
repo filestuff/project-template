@@ -1,5 +1,5 @@
 // `wave.mjs status` — one screen a fresh session can read to resume a wave cold. Read-only.
-// It reads what ORCHESTRATION.md says is authoritative after a compaction: the sprint files'
+// It reads what the protocol says is authoritative after a compaction: the sprint files'
 // `wave:` fields and folders on main, git (worktrees, land-* branches, the lock), and the wave's
 // ledger directory. It does not trust recollection, and writes nothing.
 import { readFileSync, existsSync } from "node:fs";
@@ -25,7 +25,7 @@ export function memberState(s, prog) {
 function nextCommand(wave, ctx) {
   if (ctx.ints.some((i) => i.state === "paused")) return `${CLI} land --finish --wave ${wave}   (the land pause is open: apply the semantic docs first)`;
   if (ctx.ints.some((i) => i.state === "pending")) return `${CLI} land --wave ${wave}   (a batch is assembled; this resumes it)`;
-  if (ctx.planWt) return `Step 2 (planning) is in flight in ${ctx.planWt}: finish 2b-2f, then ${CLI} start --wave ${wave}`;
+  if (ctx.planWt) return `Step 2 (planning) is in flight in ${ctx.planWt}: plan-flow, then ${CLI} plan-record <result.json>, then 2c-2f, then ${CLI} start --wave ${wave}`;
   if (ctx.states.some((x) => x.state === "reserved (not started)")) return `${CLI} start --wave ${wave}`;
   const ready = ctx.states.filter((x) => x.state === "READY_TO_LAND");
   if (ready.length) return `${CLI} land --wave ${wave}   (${ready.map((x) => x.id).join(", ")})`;
@@ -56,7 +56,7 @@ function waveStatus(out, wave) {
     out.lines.push(`  ${x.id}${q?.from ? ` [${q.from}${q.kind ? `/${q.kind}` : ""}]` : ""}: ${clip(q?.question ?? "(no question saved — record the run's return)", 160)}`);
   }
   out.data = { wave, train, members: states, integrations: ints.map((i) => ({ branch: i.branch, state: i.state, members: i.members })), planning_worktree: planWt, waiting: waiting.map((x) => x.id) };
-  out.next = train ? "a train: follow ORCHESTRATION.md 'The serial train' from the ledger's train-progress.md" : nextCommand(wave, { ints, planWt, states });
+  out.next = train ? "a train: follow docs/sprints/orchestration/train.md from the ledger's train-progress.md" : nextCommand(wave, { ints, planWt, states });
   return out;
 }
 

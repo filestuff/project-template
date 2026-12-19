@@ -5,7 +5,9 @@
 #   dry-run, a failing step and its resume, re-run), record (ready / parked / wrapped result),
 #   relaunch, status, land (a red gate and its resume, the pause, re-run at the pause), land --finish
 #   (pre-existing stop, then the finish and clean-up), close (refusal while unfinished, then the close),
-#   plus a train `open`, a skip-everything wave (plan-route.mjs stub) and a non-sprint-flow result.
+#   plus a train `open`, a skip-everything wave and a non-sprint-flow result. Routes come from the real
+#   plan-route.mjs (S-001, S-002 carry a plan_date and skip; S-003 has none and plans), and `plan-record`
+#   is run over a hand-written plan-flow return.
 # Each --dry-run is checked to change nothing: HEAD, worktrees, branches and the ledger directory.
 set -euo pipefail
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
@@ -126,6 +128,8 @@ EOS
   sprint_file "$r" backlog S-001 alpha
   sprint_file "$r" backlog S-002 beta
   sprint_file "$r" backlog S-003 gamma
+  # S-003 has no plan_date: the real plan-route.mjs sends it to the planner (a hand-written file, no `(from /plan` commit)
+  sed 's/^plan_date: .*/plan_date: null/' "$r/docs/sprints/backlog/S-003-gamma.md" >"$r/s3.tmp" && mv "$r/s3.tmp" "$r/docs/sprints/backlog/S-003-gamma.md"
   (
     cd "$r"
     git init -q -b main --template=
@@ -215,7 +219,7 @@ PRE=$(git rev-parse main)
 plain $W open S-001 S-002 S-003 --autonomy gated --push ask
 expect_rc 3 "open"; WAVE=$(wave_id); [[ -n $WAVE ]] || die "no wave id printed"
 has "pre_wave_sha: $PRE" "pre_wave_sha is main's tip before the reservation"
-has 'S-001 .*route: plan' "every member plans without plan-route.mjs"; has 'plan-route.mjs not shipped' "says why"
+has 'S-001 .*route: skip' "plan_date set: the real plan-route.mjs skips S-001"; has 'S-003 .*route: plan \(no-plan-provenance\)' "no plan_date, never cut by /plan: S-003 plans, with the why"; has 'routes from: plan-route.mjs' "says where the routes came from"
 has "planning worktree: .claude/worktrees/wave-$WAVE-plan" "planning worktree named"; has 'Step 2 is the orchestrator' "stops before Step 2"
 has "start --wave $WAVE" "names the next command"; short "open"
 L=".claude/sprint-orchestration/$WAVE"
@@ -381,13 +385,8 @@ has 'no active wave' "a closed wave is not active"
 plain $W close --wave "$WAVE"
 expect_rc 0 "close is re-runnable"
 
-# ======================================================================= case 2: --json, plan-route skip, train
+# ======================================================================= case 2: --json, plan-route skip (the real script), train
 new_case
-mkdir -p "$TMP/stub" && cat >scripts/sprint/plan-route.mjs <<'EOS'
-// stub of the router another change ships: one `<id> <route>` line per member
-for (const id of process.argv.slice(2)) console.log(`${id} skip`);
-EOS
-git add -A && git commit -qm "stub plan-route" && git push -q origin main
 plain $W open S-001 S-002 --autonomy interactive --push hold --json
 expect_rc 0 "open --json, every member skips planning"
 node -e '
@@ -408,12 +407,12 @@ expect_rc 2 "land names a sprint that is not ready"; has 'S-001 is not READY_TO_
 
 # ======================================================================= case 3: a train opens, and nothing else of it is driven
 new_case
-plain $W open S-001 S-002 --train --autonomy gated --push hold
+plain $W open S-002 S-003 --train --autonomy gated --push hold
 expect_rc 3 "open --train"; WAVE=$(wave_id)
 [[ -f .claude/sprint-orchestration/$WAVE/train-plan.md && -f .claude/sprint-orchestration/$WAVE/train-progress.md ]] || die "train ledger files"; ok
 [[ ! -e .claude/sprint-orchestration/$WAVE/wave-plan.md ]] || die "a train wrote wave-plan.md"; ok
 plain $W start --wave "$WAVE"
-expect_rc 2 "start refuses a train"; has 'serial train' "points at the train protocol"
+expect_rc 2 "start refuses a train"; has 'orchestration/train.md' "points at the train protocol"
 plain $W status
 expect_rc 0 "status of a train"; has '\(train\)' "labelled"
 
@@ -434,8 +433,7 @@ new_case
 echo 'See src/shared/util.txt for the helper.' >>docs/sprints/backlog/S-001-alpha.md
 git add -A && git commit -qm "brief cites a path" && git push -q origin main
 plain $W open S-001 S-002 --autonomy gated --push auto
-expect_rc 3 "open (stale case)"; WAVE=$(wave_id); L=".claude/sprint-orchestration/$WAVE"
-git worktree remove --force ".claude/worktrees/wave-$WAVE-plan" && git branch -D "wave-$WAVE-plan" >/dev/null
+expect_rc 0 "open (stale case: both members skip planning)"; WAVE=$(wave_id); L=".claude/sprint-orchestration/$WAVE"
 mkdir -p docs/sprints/done/0000-0099
 cat >docs/sprints/done/0000-0099/S-009-shared.md <<'EOS'
 ---
@@ -478,7 +476,6 @@ expect_rc 0 "record DIED"; has 'relaunch S-002 once, or surface it' "DIED is the
 new_case
 plain $W open S-001 S-002 --autonomy gated --push auto
 WAVE=$(wave_id); L=".claude/sprint-orchestration/$WAVE"
-git worktree remove --force ".claude/worktrees/wave-$WAVE-plan" && git branch -D "wave-$WAVE-plan" >/dev/null
 plain $W start S-001 --install 'mkdir -p .claude && touch .claude/installed'
 expect_rc 0 "start one member"; has '1 started' "only S-001"; [[ -f docs/sprints/backlog/S-002-beta.md ]] || die "S-002 must stay in backlog"; ok
 [[ -f .claude/worktrees/S-001-alpha/.claude/installed ]] || die "--install did not run in the new worktree (install mode)"; ok
@@ -497,5 +494,111 @@ expect_rc 0 "close --abandon-ready"; has 'reservation released' "released"
 grep -q '^wave: null' docs/sprints/backlog/S-002-beta.md || die "S-002 still reserved"; ok
 eq "$(git log --format=%s | grep -c "release wave $WAVE")" 1 "one release commit"
 [[ $(git rev-parse main) != "$(git rev-parse origin/main)" ]] || die "close pushed (push is the user's decision)"; ok
+
+# ======================================================================= case 7: plan-record over a hand-written plan-flow return
+new_case
+plain $W open S-001 S-002 S-003 --autonomy gated --push ask
+expect_rc 3 "open (plan-record case)"; WAVE=$(wave_id); L=".claude/sprint-orchestration/$WAVE"; PW=".claude/worktrees/wave-$WAVE-plan"
+TODAY=$(date +%F)
+plan_result() { # plan_result <file> [tier] — S-003 certified by the audit alone, S-002 uncertified, S-001's planner died
+  node -e '
+    const [file, tier, wave] = process.argv.slice(1);
+    const v = (sprint, extra) => ({ sprint, verdict: "READY", tier: "standard", tier_reason: "one module, an existing pattern", contract_drift: "none", cross_sprint: "none", proposal_drift: "none", questions: [], ...extra });
+    const j = {
+      waveId: wave,
+      verdicts: [
+        v("S-003", { route: "audit", planner_ran: false, tier, audit: { verdict: "SUFFICIENT", lint: "", blocking: [], assumptions: [] }, cross_sprint: "needs an edit to src/alpha.txt, claimed by S-001", questions: [{ id: "Q-A", question: "Cache the lookup?", options: ["yes", "no"], recommended: "no", ruling: null }] }),
+        v("S-002", { verdict: "READY_WITH_QUESTIONS", route: "plan", planner_ran: true, contract_drift: "S-002 expects Produces: a Foo that S-003 does not state", audit: { verdict: "INSUFFICIENT", lint: "", blocking: ["no end-to-end criterion"], assumptions: [] } }),
+      ],
+      routes: [
+        { sprint: "S-003", route: "audit", planner_ran: false, outcome: "audit-only" },
+        { sprint: "S-002", route: "plan", planner_ran: true, outcome: "planned" },
+      ],
+      certified_by_audit: [{ sprint: "S-003", tier, tier_reason: "one module, an existing pattern" }],
+      missing: ["S-001"], uncertified: ["S-002"],
+      decided: [{ sprint: "S-003", id: "Q-B", class: "taste", decision: "snake_case", principle: "match the module", rejected: "camelCase", undo: "rename", record: "- 2026-12-19 (wave, taste, arbiter): snake_case — principle: match the module — rejected: camelCase — undo: rename" }],
+      ask: [{ sprint: "S-003", id: "Q-A", class: "reserved", question: "Cache the lookup?", stake: "stale reads if the cache outlives a write", options: ["yes, with a TTL", "no"], recommended: "no — nothing needs it yet" }],
+    };
+    require("fs").writeFileSync(file, JSON.stringify(j));' "$1" "${2:-standard}" "$WAVE"
+}
+plan_result "$TMP/plan.json"
+cp "$TMP/plan.json" "$TMP/plan-wrapped.json" && node -e 'const f=process.argv[1],fs=require("fs");fs.writeFileSync(f,JSON.stringify({result:JSON.parse(fs.readFileSync(f,"utf8"))}))' "$TMP/plan-wrapped.json"
+S3="$PW/docs/sprints/backlog/S-003-gamma.md"; S2="$PW/docs/sprints/backlog/S-002-beta.md"
+node scripts/sprint/frontmatter.mjs set "$S2" plan_date 2026-09-01   # a planner's provisional date, to be reset
+plain $W plan-record
+expect_rc 2 "plan-record without a file"; has 'usage:' "usage"
+plain $W plan-record "$TMP/bad.json" --wave "$WAVE"
+expect_rc 2 "plan-record rejects a non-plan-flow object"; has 'not a plan-flow return' "says so"
+before=$(state); sum_before=$(cat "$S3" "$S2" "$L"/wave-plan.md | cksum)
+plain $W plan-record "$TMP/plan.json" --dry-run
+expect_rc 0 "plan-record --dry-run"; has 'dry-run' "dry-run banner"; has 'S-003 plan_date' "dry-run lists the stamp"; has 'S-002 plan_date reset' "dry-run lists the reset"
+eq "$(cat "$S3" "$S2" "$L"/wave-plan.md | cksum)" "$sum_before" "plan-record --dry-run changes no file"; eq "$(state)" "$before" "plan-record --dry-run changes no git state"
+[[ ! -e $L/plan-result.json ]] || die "dry-run saved the return"; ok
+plain $W plan-record "$TMP/plan-wrapped.json" --wave "$WAVE"
+expect_rc 3 "plan-record stops for the user's questions"
+has "stamped plan_date $TODAY .*: S-003" "names what it stamped"; has '1 of 2 members skipped the planner' "the routes line"; has '1 audit-only \(no planner\), 0 audit then planner, 1 planner first' "route counts"
+has 'uncertified \(plan_date reset to null\): S-002' "uncertified named"; has 'missing \(the planner died\): S-001' "missing named"
+has 'CROSS_SPRINT S-003: needs an edit to src/alpha.txt' "cross-sprint signal"; has 'CONTRACT_DRIFT S-002: S-002 expects Produces' "contract-drift signal"
+has '1\. S-003 Q-A \[reserved\]: Cache the lookup\?' "the ask, in full: the question"; has 'stake: stale reads if the cache outlives a write' "the ask: the stake"
+has 'option 1: yes, with a TTL' "the ask: option 1"; has 'option 2: no' "the ask: option 2"; has 'recommended: no — nothing needs it yet' "the ask: the recommendation"
+has 'decided by the arbiter: 1 \(1 taste\)' "decided count"; has 'STOP — .*1 question\(s\) for the user' "stops for the question"; has 'S-002 \(defer / proceed-anyway' "uncertified is the user's"; has 'reserve-wave.sh --drop' "missing: re-launch or drop"; has '2 cross-sprint signal\(s\) for 2c' "signals go to 2c"
+has 'then: 2c: SPRINT_ROOT=' "names 2c next"
+eq "$(node scripts/sprint/frontmatter.mjs get "$S3" plan_date)" "\"$TODAY\"" "S-003's plan_date was stamped in the planning worktree"
+eq "$(node scripts/sprint/frontmatter.mjs get "$S3" tier)" '"standard"' "tier set where it was null"; eq "$(node scripts/sprint/frontmatter.mjs get "$S3" tier_reason)" '"one module, an existing pattern"' "tier_reason set where it was null"
+eq "$(node scripts/sprint/frontmatter.mjs get "$S2" plan_date)" 'null' "the uncertified member's plan_date was reset to null"
+eq "$(node scripts/sprint/frontmatter.mjs get docs/sprints/backlog/S-003-gamma.md plan_date)" 'null' "the primary checkout is untouched (2d copies, under the lock)"
+[[ -z $(git status --porcelain --untracked-files=no) ]] || die "primary checkout is dirty after plan-record"; ok
+grep -q '^<!-- plan-record:begin -->' $L/wave-plan.md && grep -q '^- CROSS_SPRINT S-003: needs an edit' $L/wave-plan.md && grep -q '^- CONTRACT_DRIFT S-002:' $L/wave-plan.md || die "wave-plan.md lacks the plan record or the signals"; ok
+grep -q '^- S-003: READY; route audit (audit-only); audit SUFFICIENT' $L/wave-plan.md || die "wave-plan.md lacks S-003's verdict and audit"; ok
+grep -q '^- S-002: READY_WITH_QUESTIONS; route plan (planned); audit INSUFFICIENT, blocking: no end-to-end criterion' $L/wave-plan.md || die "wave-plan.md lacks S-002's verdict and audit"; ok
+grep -q "^| S-003 | READY (audit SUFFICIENT) | $TODAY |" $L/wave-plan.md || die "the Members table row for S-003: $(grep '^| S-003' $L/wave-plan.md)"; ok
+grep -q 'Cache the lookup?' $L/wave-plan.md || die "the ask is not in wave-plan.md"; ok
+[[ -s $L/plan-result.json ]] || die "plan-result.json missing"; ok
+grep -q "^S-003 | planned($TODAY) |" $L/wave-progress.md || die "wave-progress.md: $(grep '^S-003' $L/wave-progress.md)"; ok
+grep -q '^S-002 | planned(none) |' $L/wave-progress.md || die "an uncertified member is not planned"; ok
+
+# -- re-running changes nothing: no second stamp, no second block ---------------------------------
+sum_before=$(cat "$S3" "$S2" "$L"/wave-progress.md | cksum)
+plain $W plan-record "$TMP/plan.json"
+expect_rc 3 "plan-record re-run";
+eq "$(cat "$S3" "$S2" "$L"/wave-progress.md | cksum)" "$sum_before" "a re-run rewrites no sprint file and no progress line"
+eq "$(grep -c 'plan-record:begin' $L/wave-plan.md)" 1 "one plan-record block after a re-run"
+eq "$(grep -c '^| S-003 ' $L/wave-plan.md)" 1 "one Members row per member after a re-run"
+# a tier the file already holds is kept; a different one is a warning for the decision round
+plan_result "$TMP/plan2.json" complex
+plain $W plan-record "$TMP/plan2.json"
+has 'warning: S-003: the file says tier standard, the audit confirmed complex' "tier mismatch is surfaced, not overwritten"
+eq "$(node scripts/sprint/frontmatter.mjs get "$S3" tier)" '"standard"' "the file's tier stands"
+plain $W plan-record "$TMP/plan.json" --json
+node -e '
+  const j = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+  const d = j.data;
+  if (j.exit !== 3 || j.ok !== false || d.stamped[0] !== "S-003" || d.uncertified[0] !== "S-002" || d.missing[0] !== "S-001" || d.ask.length !== 1 || d.signals.length !== 2 || d.skipped_planner[0] !== "S-003" || !j.stop) { console.error(JSON.stringify(j)); process.exit(1); }' "$OUT" || die "plan-record --json shape"; ok
+# a clean return — nothing for the user — ends in a next command, not a stop
+node -e '
+  const f = process.argv[1], fs = require("fs"), j = JSON.parse(fs.readFileSync(f, "utf8"));
+  j.ask = []; j.missing = []; j.uncertified = []; j.decided = []; j.verdicts.forEach((v) => { v.cross_sprint = "none"; v.contract_drift = "none"; v.questions = []; v.audit = { verdict: "SUFFICIENT", lint: "", blocking: [], assumptions: [] }; });
+  fs.writeFileSync(f, JSON.stringify(j));' "$TMP/plan.json"
+plain $W plan-record "$TMP/plan.json"
+expect_rc 0 "plan-record, nothing for the user"; has 'for the user: nothing' "no questions"; has 'next: 2c:' "next is the constraints check"
+# after 2f the planning worktree is gone: plan-record says so rather than stamping nothing
+git worktree remove --force "$PW" && git branch -D "wave-$WAVE-plan" >/dev/null
+plain $W plan-record "$TMP/plan.json"
+expect_rc 2 "plan-record after the planning worktree is gone"; has 'planning worktree .* is gone' "says why"
+
+# ======================================================================= case 8: plan-route.mjs missing or unreadable — every member plans
+new_case
+rm scripts/sprint/plan-route.mjs && git add -A && git commit -qm "no plan-route" && git push -q origin main
+plain $W open S-001 S-002 --autonomy gated --push ask
+expect_rc 3 "open without plan-route.mjs"; has 'S-001 .*route: plan' "S-001 plans"; has 'plan-route.mjs not shipped' "says why"; has 'planning worktree: .claude/worktrees/wave-' "a planning worktree is made"
+node --input-type=module -e '
+  import { parseRoutes } from "'"$PWD"'/scripts/sprint/wave/open.mjs";
+  const ids = ["S-001", "S-002", "S-003"];
+  const a = parseRoutes(JSON.stringify([{ sprint: "S-001", route: "skip", reason: "x" }, { sprint: "S-002", route: "audit", reason: "y" }, { sprint: "S-009", route: "skip", reason: "z" }]), ids);
+  if (a.routes["S-001"] !== "skip" || a.routes["S-002"] !== "audit" || a.routes["S-003"] !== "plan" || "S-009" in a.routes) { console.error(JSON.stringify(a)); process.exit(1); }
+  const b = parseRoutes(JSON.stringify([{ sprint: "S-001", route: "banana" }]), ids);
+  if (b.routes["S-001"] !== "plan") process.exit(1);
+  let threw = false; try { parseRoutes("{}", ids); } catch { threw = true; }
+  if (!threw) process.exit(1);' || die "parseRoutes: an unnamed member, an unknown route, or a non-array return must plan"; ok
 
 echo "OK: test-wave-driver ($PASS checks)"

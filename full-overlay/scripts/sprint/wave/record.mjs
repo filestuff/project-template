@@ -1,4 +1,4 @@
-// `wave.mjs record <result.json>` and `wave.mjs relaunch S-NNN` — ORCHESTRATION.md Step 4,
+// `wave.mjs record <result.json>` and `wave.mjs relaunch S-NNN` — Step 4 of the wave protocol (orchestration/run-returns.md),
 // "What a run returns" and the Durable progress ledger.
 //
 //   record    reads a finished sprint-flow run's return (shape: .claude/workflows/sprint-flow.js,

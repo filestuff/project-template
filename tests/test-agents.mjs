@@ -70,9 +70,9 @@ try {
   has("lite/.agents/agents/reviewer.md", "defers lens text to the runner, mentions repro", /two-edit test/, /repro/);
 
   // learnings → enforcement pointers
-  for (const f of ["lite/.claude/skills/review/SKILL.md", "lite/.agents/skills/review/SKILL.md", "lite/docs/sprints/PROTOCOL.md", "full-overlay/docs/sprints/PROTOCOL.md", "full-overlay/docs/sprints/ORCHESTRATION.md"]) has(f, "RECURRING points at /correct", /\/correct/);
+  for (const f of ["lite/.claude/skills/review/SKILL.md", "lite/.agents/skills/review/SKILL.md", "lite/docs/sprints/PROTOCOL.md", "full-overlay/docs/sprints/PROTOCOL.md", "full-overlay/docs/sprints/orchestration/wave-close.md"]) has(f, "RECURRING points at /correct", /\/correct/);
   for (const f of ["lite/docs/sprints/PROTOCOL.md", "full-overlay/docs/sprints/PROTOCOL.md"]) has(f, "execution phase", /docs\/principles\/README\.md/, /Failing-first/, /\[read\|ran\|reproduced\|unproven\]/);
-  has("full-overlay/docs/sprints/ORCHESTRATION.md", "land output surfaces unproven items and review method", /UNPROVEN/, /\[method: ran/);
+  has("full-overlay/docs/sprints/orchestration/run-returns.md", "land output surfaces unproven items and review method", /UNPROVEN/, /\[method: ran/);
   has("lite/docs/sprints/sprint-file-guide.md", "guide documents levels, failing-first and the safety fact", /Evidence level/, /Failing-first/, /Safe because/, /safety-fact-missing/);
   has("lite/docs/sprints/SPRINT_TEMPLATE.md", "template Production notes carries Safe because", /- Safe because:/);
 }

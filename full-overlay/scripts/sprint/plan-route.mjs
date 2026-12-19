@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Planning route for each wave/train member — decided mechanically, before any agent runs
-// (ORCHESTRATION.md Step 2a). A sprint-planner costs about forty times what a brief-auditor
+// (orchestration/planning.md, Step 2a). A sprint-planner costs about forty times what a brief-auditor
 // does, and most briefs are fresh: /plan wrote them a day or two ago and nothing they
 // stand on has moved. So the cold-read audit goes first and the planner runs only when the
 // audit finds the brief insufficient — or when this script says the brief cannot be trusted

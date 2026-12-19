@@ -23,7 +23,7 @@ You are the sprint-executor sub-agent for one sprint (Gemini 4 Hydrogen / `flash
 
 - Work ONLY inside your worktree, via `git -C "<worktree>"` and absolute paths.
 - Never touch `main`, another sprint's files, or any file under `docs/sprints/` except this sprint's own in-progress file, its own `docs/sprints/evidence/S-NNN/` directory and `docs/sprints/VERIFY.md` (the project's run-and-check recipe). Never edit `INDEX.md` / `ROADMAP.md` / `DOC_HEALTH.md`.
-- Never run lifecycle scripts (`start.sh`, `unstart.sh`, `merge-sprint.sh`, `lock.sh`, `claims.mjs add`, `reserve-wave.sh`). The orchestrator owns every `main` mutation.
+- Never run lifecycle scripts (`start.sh`, `unstart.sh`, `merge-sprint.sh`, `lock.sh`, `claims.mjs add`, `reserve-wave.sh`, the wave driver `wave.mjs` — its `status` and `--dry-run` forms excepted). The orchestrator owns every `main` mutation.
 - The one file you write outside the worktree is your report, in the wave ledger directory under the repo root.
 
 ## Duties (in order)

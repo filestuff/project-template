@@ -1,15 +1,16 @@
-// Wave driver: one command per mechanical phase of ORCHESTRATION.md's wave protocol (`wave.mjs --help`).
+// Wave driver: one command per mechanical phase of the wave protocol (docs/sprints/ORCHESTRATION.md, the run card; `wave.mjs --help`).
 // Zero-dep. It sequences the lifecycle scripts and decides nothing the document leaves to judgment.
 import { CLI, Usage, render } from "./wave/core.mjs";
 import { close } from "./wave/close.mjs";
 import { land } from "./wave/land.mjs";
 import { open } from "./wave/open.mjs";
+import { planRecord } from "./wave/plan-record.mjs";
 import { record, relaunch } from "./wave/record.mjs";
 import { start } from "./wave/start.mjs";
 import { status } from "./wave/status.mjs";
 
 const USAGE = `
-Wave driver — one command per mechanical phase of ORCHESTRATION.md's wave protocol.
+Wave driver — one command per mechanical phase of the wave protocol (docs/sprints/ORCHESTRATION.md).
 Zero-dep. It SEQUENCES the existing lifecycle scripts (reserve-wave.sh, start.sh,
 assemble-train.sh, merge-sprint.sh, worktree-link.sh, push-main.sh, claims.mjs, close-check.mjs,
 …); it has no locking, merging, claims or frontmatter logic of its own, and it never makes a
@@ -19,6 +20,9 @@ says so, and prints the command to continue with.
   wave.mjs open                              Step 1.1: the proposal (read-only), then stop for the user
   wave.mjs open S-A S-B … --autonomy gated|interactive --push ask|auto|hold [--train] [--no-push]
                                              Steps 1.5 → 2b: reserve, ledger dir, plan routes, planning worktree
+  wave.mjs plan-record <plan-flow result.json>
+                                             Step 2b: stamp plan_date (and tier) on audit-certified members, reset
+                                             uncertified ones, write verdicts/routes/signals to wave-plan.md, print the asks
   wave.mjs start [S-A …] [--install "<cmd>"] [--stale-ok] [--no-push]
                                              Step 3: start + worktree + link per member; P2; the sprint-flow args
   wave.mjs record <result.json>              Step 4: a run's return → ledger files, wave-progress, summary
@@ -37,10 +41,10 @@ step that already happened. Output is at most about 30 lines.
 
 Exit codes: 0 done · 1 a step failed (it is named, with the script's own message and the command to
 resume) · 2 usage error · 3 stopped on purpose: the next step is the orchestrator's or the user's.
-\`train\`: only \`open --train\` and \`status\` apply; ORCHESTRATION.md "The serial train" has the rest.
+\`train\`: only \`open --train\` and \`status\` apply; docs/sprints/orchestration/train.md has the rest.
 `;
 
-const COMMANDS = { open, start, record, relaunch, land, close, status };
+const COMMANDS = { open, "plan-record": planRecord, start, record, relaunch, land, close, status };
 const VALUE_FLAGS = new Set(["wave", "autonomy", "push", "wait", "install", "resume", "resume-file"]);
 const BOOL_FLAGS = new Set(["json", "dry-run", "train", "no-push", "finish", "stale-ok", "pre-existing-handled", "abandon-ready"]);
 
@@ -67,7 +71,7 @@ function main() {
   }
   const run = COMMANDS[sub];
   if (!run) {
-    console.error(`usage: ${CLI} open|start|record|relaunch|land|close|status … (wave.mjs --help)`);
+    console.error(`usage: ${CLI} open|plan-record|start|record|relaunch|land|close|status … (wave.mjs --help)`);
     process.exit(sub ? 2 : 0);
   }
   try {

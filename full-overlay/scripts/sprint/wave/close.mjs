@@ -1,4 +1,4 @@
-// `wave.mjs close` — the mechanical part of ORCHESTRATION.md Step 6 (and Step 5.6's leftovers).
+// `wave.mjs close` — the mechanical part of Step 6 of the wave protocol (orchestration/wave-close.md; and Step 5.6's leftovers in landing.md).
 //
 //   1. confirm nothing is running, parked or READY_TO_LAND, no landing is half-done, and
 //      `claims.mjs ready --wave` admits nothing more (or the caller passes --abandon-ready: the
@@ -123,7 +123,7 @@ export function close(_args, flags, argv) {
   const out = newOut("close");
   const wave = pickWave(flags);
   out.wave = wave;
-  if (isTrain(wave)) throw new Usage("this is a train: wave.mjs does not close trains — follow ORCHESTRATION.md T7");
+  if (isTrain(wave)) throw new Usage("this is a train: wave.mjs does not close trains — follow docs/sprints/orchestration/train.md (T7)");
   const u = unfinished(wave, out);
   if (u.half.length || u.open.length) {
     const why = [...u.half.map((h) => `landing ${h.branch} is ${h.state}`), ...u.open.map((s) => `${s.sprint} is ${u.prog.get(s.sprint)?.status || "in progress"}`)];

@@ -1,4 +1,4 @@
-// `wave.mjs land` — ORCHESTRATION.md Step 5: the landing batch.
+// `wave.mjs land` — Step 5 of the wave protocol (orchestration/landing.md): the landing batch.
 //
 //   land [S-A S-B …]     Step 5.1 (close-check every record), 5.3's precondition (drafts), 5.4
 //                        (assemble-train.sh, worktree-link.sh setup, the bare gate once), 5.5
@@ -224,7 +224,7 @@ export function land(args, flags, argv) {
   const out = newOut("land");
   const wave = pickWave(flags);
   out.wave = wave;
-  if (isTrain(wave)) throw new Usage("this is a train: wave.mjs does not land trains — follow ORCHESTRATION.md T6");
+  if (isTrain(wave)) throw new Usage("this is a train: wave.mjs does not land trains — follow docs/sprints/orchestration/train.md (T6)");
   if (flags.finish) return finish(out, wave, flags, argv);
   const named = args.filter((a) => /^S-\d+$/.test(a));
   const ints = integrations(wave);
