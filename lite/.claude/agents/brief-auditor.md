@@ -123,12 +123,27 @@ line, skip this section.
   recommendation is blocking, as is having more than three unchecked (a planner resolves the
   ones with a single reasonable answer and cuts the rest down).
 
-The return gains two parts (the dispatch tells you to return them as structured fields):
+- **Cross-sprint signals.** Your dispatch prompt carries the wave roster (the other members'
+  ids and `touches:`). Raise `CROSS_SPRINT` when this brief needs a file, symbol or contract
+  that another roster member touches or produces (a file in both `touches:` lists, an
+  `Interface:` or `Reference:` that another member is changing or creating). Raise
+  `CONTRACT_DRIFT` when this brief's `Consumes` expects something of a dependency's
+  `Produces` that the dependency's own file does not state; find that file with
+  `node scripts/sprint/paths.mjs find S-NNN` and read its `### Produces`. Report the signal
+  in the planner's shape, a line each, `none` when there is none:
+  `CROSS_SPRINT: <signal — e.g. "needs edits to a file claimed by S-MMM">`,
+  `CONTRACT_DRIFT: <S-UP: what the brief expects vs what S-UP's Produces says>`. You report,
+  you do not resolve: Step 2c decides what to do with it. A signal is not by itself
+  blocking. It is blocking only when the brief cannot be executed as written because of it.
+
+The return gains four parts (the dispatch tells you to return them as structured fields):
 
 ```
 TIER: <routine|standard|complex|critical> — <one line: the pattern it follows (file:line) or the signal that fits>
 QUESTIONS:
 - Q-A "<question>" [options: <a> | <b>; rec: <option> — <why, and the stake if wrong>]
+CROSS_SPRINT: none | <signal>
+CONTRACT_DRIFT: none | <S-UP: expected vs stated>
 ```
 
 `TIER:` is the file's tier when you could confirm it; otherwise the tier the brief reads as,

@@ -100,16 +100,19 @@ const AUDIT_SCHEMA = {
 }
 
 // The audit route's verdict also stands in for the planner's verification: it must name the
-// tier it confirmed and hand back the decision-ready open questions it found (the decision
-// round needs them, and no planner is going to harvest them).
+// tier it confirmed, hand back the decision-ready open questions it found (the decision
+// round needs them, and no planner is going to harvest them), and report the cross-sprint
+// signals a planner would have (contract_drift, cross_sprint), which Step 2c reads.
 const AUDIT_ROUTE_SCHEMA = {
   ...AUDIT_SCHEMA,
-  required: [...AUDIT_SCHEMA.required, 'tier', 'tier_reason', 'questions'],
+  required: [...AUDIT_SCHEMA.required, 'tier', 'tier_reason', 'questions', 'contract_drift', 'cross_sprint'],
   properties: {
     ...AUDIT_SCHEMA.properties,
     tier: { enum: ['routine', 'standard', 'complex', 'critical'], description: 'the tier in the file, confirmed against tier-rubric.md; when you could not confirm it, the tier the brief reads as and a blocking item' },
     tier_reason: { type: 'string', description: 'one line: the signal or the pattern that confirms the tier' },
     questions: VERDICT_SCHEMA.properties.questions,
+    contract_drift: { type: 'string', description: '"none" or where this brief expects something of a dependency\'s Produces that the dependency\'s own file does not state — reported, not resolved' },
+    cross_sprint: VERDICT_SCHEMA.properties.cross_sprint,
   },
 }
 
@@ -179,7 +182,8 @@ const auditPrompt = (m, onAuditRoute) =>
 - Repo root: ${repoRoot}
 ${
   onAuditRoute
-    ? `- Route: audit — no sprint-planner has verified this brief; your cold read stands in for the planner's verification. Do the "Audit route" checks in your agent instructions as well (citations and symbols, touches against Files, the tier), and return tier, tier_reason and questions.
+    ? `- Wave roster: ${rosterSummary}
+- Route: audit — no sprint-planner has verified this brief; your cold read stands in for the planner's verification. Do the "Audit route" checks in your agent instructions as well (citations and symbols, touches against Files, the tier, the cross-sprint signals against the roster above), and return tier, tier_reason, questions, contract_drift and cross_sprint.
 `
     : ''
 }
@@ -200,10 +204,10 @@ const certifiedByAudit = (a) => ({
   lint: a.lint,
   touches_delta: 'unchanged',
   staleness: [],
-  contract_drift: 'none',
+  contract_drift: a.contract_drift || 'none',
   proposal_drift: 'none',
   questions: a.questions || [],
-  cross_sprint: 'none',
+  cross_sprint: a.cross_sprint || 'none',
 })
 
 const results = await pipeline(

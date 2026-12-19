@@ -310,7 +310,9 @@ member runs Plan then Audit; an `audit` member runs Audit first and Plan only if
    one re-audit. On the **audit route** the auditor is the only reader, so it also does what
    the planner would have: it spot-checks the brief's citations and symbols, confirms
    `touches:` covers the `Files:` lists, and confirms the `tier:` (a tier it cannot confirm,
-   or a citation that does not resolve, is a blocking item). `SUFFICIENT` certifies the brief
+   or a citation that does not resolve, is a blocking item), and, given the wave roster,
+   reports the same `CROSS_SPRINT` / `CONTRACT_DRIFT` signals a planner would (it reports,
+   2c decides). `SUFFICIENT` certifies the brief
    with **no planner run**. That first read runs at the `brief-auditor-first` effort in
    `routing.json` (`high`), above the ordinary audit's, because it carries the planner's
    verification. `INSUFFICIENT` sends the member to the planner — a full pass,
@@ -341,8 +343,9 @@ per member, `SPRINT_ROOT=<planning-worktree> node scripts/sprint/claims.mjs chec
 S-NNN` — touches corrections may have broken pairwise disjointness; a member that now
 overlaps drops to a later wave (`reserve-wave.sh --drop`). Step 3's `start.sh` re-checks
 claims against the live ledger anyway — including the wave's own members, since a parallel
-wave's members run concurrently — and that check is authoritative. Scan the planner
-reports' `CROSS_SPRINT` / `CONTRACT_DRIFT` lines. Record everything in the wave's
+wave's members run concurrently — and that check is authoritative. Scan the
+`CROSS_SPRINT` / `CONTRACT_DRIFT` lines on the verdicts, whichever agent raised them (a
+planner, or the auditor of an audit-route member). Record everything in the wave's
 `wave-plan.md`. **Conditionally**: if any CROSS_SPRINT signal fires (e.g. a shared file all
 members need, contract misalignment between members), dispatch one **`wave-planner`**
 subagent to read the affected sprint files + code and propose a reshape — classic outcome:

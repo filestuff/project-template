@@ -49,12 +49,16 @@ When your dispatch prompt says `Route: audit`, no sprint-planner has looked at t
 - **Tier, whatever it says.** Check the tier against `docs/sprints/tier-rubric.md` — not only `routine`, `complex` and `critical` as above, but `standard` too. For `standard`, look for any signal on the `complex` or `critical` list that the brief itself shows: a new interface other code will build on, concurrency / ordering / caching / retries / a state machine, a change that must stay consistent across modules, code with no tests to follow, an irreversible data change, auth / crypto / payment logic, a public contract changing shape. Seeing one makes `standard` too low: **blocking**, `tier: standard is too low — <signal> (<sprint section>); the brief reads as <tier>`. Seeing none leaves it `standard`, and unsure between `standard` and a higher tier stays `standard`. A tier you cannot confirm is blocking, and that sends the brief to the planner, which decides the tier with the code in front of it. `tier_reason` may be empty in the file; you do not write it. Give it in your return.
 - **Open questions.** An unchecked `- [ ]` Open Question that carries `options:` and a recommended option is **not** blocking on this route: the wave's decision round answers it before anything executes, so return it in `QUESTIONS`. One with no options or no recommendation is blocking, as is having more than three unchecked (a planner resolves the ones with a single reasonable answer and cuts the rest down).
 
-The return gains two parts (the dispatch tells you to return them as structured fields):
+- **Cross-sprint signals.** Your dispatch prompt carries the wave roster (the other members' ids and `touches:`). Raise `CROSS_SPRINT` when this brief needs a file, symbol or contract that another roster member touches or produces (a file in both `touches:` lists, an `Interface:` or `Reference:` that another member is changing or creating). Raise `CONTRACT_DRIFT` when this brief's `Consumes` expects something of a dependency's `Produces` that the dependency's own file does not state; find that file with `node scripts/sprint/paths.mjs find S-NNN` and read its `### Produces`. Report the signal in the planner's shape, a line each, `none` when there is none: `CROSS_SPRINT: <signal — e.g. "needs edits to a file claimed by S-MMM">`, `CONTRACT_DRIFT: <S-UP: what the brief expects vs what S-UP's Produces says>`. You report, you do not resolve: Step 2c decides what to do with it. A signal is not by itself blocking. It is blocking only when the brief cannot be executed as written because of it.
+
+The return gains four parts (the dispatch tells you to return them as structured fields):
 
 ```
 TIER: <routine|standard|complex|critical> — <one line: the pattern it follows (file:line) or the signal that fits>
 QUESTIONS:
 - Q-A "<question>" [options: <a> | <b>; rec: <option> — <why, and the stake if wrong>]
+CROSS_SPRINT: none | <signal>
+CONTRACT_DRIFT: none | <S-UP: expected vs stated>
 ```
 
 `TIER:` is the file's tier when you could confirm it; otherwise the tier the brief reads as, alongside the blocking item. `QUESTIONS: none` is valid. You still never edit the file.

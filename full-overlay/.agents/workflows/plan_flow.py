@@ -87,16 +87,19 @@ AUDIT_SCHEMA = {
 }
 
 # The audit route's verdict also stands in for the planner's verification: it must name the
-# tier it confirmed and hand back the decision-ready open questions it found (the decision
-# round needs them, and no planner is going to harvest them).
+# tier it confirmed, hand back the decision-ready open questions it found (the decision
+# round needs them, and no planner is going to harvest them), and report the cross-sprint
+# signals a planner would have (contract_drift, cross_sprint), which Step 2c reads.
 AUDIT_ROUTE_SCHEMA = {
     **AUDIT_SCHEMA,
-    "required": [*AUDIT_SCHEMA["required"], "tier", "tier_reason", "questions"],
+    "required": [*AUDIT_SCHEMA["required"], "tier", "tier_reason", "questions", "contract_drift", "cross_sprint"],
     "properties": {
         **AUDIT_SCHEMA["properties"],
         "tier": {"enum": ["routine", "standard", "complex", "critical"]},
         "tier_reason": {"type": "string"},
         "questions": VERDICT_SCHEMA["properties"]["questions"],
+        "contract_drift": {"type": "string"},
+        "cross_sprint": {"type": "string"},
     },
 }
 
@@ -201,10 +204,12 @@ def audit_prompt(m, on_audit_route=False):
     )
     if on_audit_route:
         prompt += (
+            f"- Wave roster: {roster_summary}\n"
             "- Route: audit — no sprint-planner has verified this brief; your cold read stands in "
             'for the planner\'s verification. Do the "Audit route" checks in your agent instructions '
-            "as well (citations and symbols, touches against Files, the tier), and return tier, "
-            "tier_reason and questions.\n"
+            "as well (citations and symbols, touches against Files, the tier, the cross-sprint "
+            "signals against the roster above), and return tier, tier_reason, questions, "
+            "contract_drift and cross_sprint.\n"
         )
     return prompt + "\nCold-read the brief as the agent that must execute it and return your verdict via finish."
 
@@ -266,10 +271,10 @@ def certified_by_audit_verdict(a):
         "lint": a.get("lint", ""),
         "touches_delta": "unchanged",
         "staleness": [],
-        "contract_drift": "none",
+        "contract_drift": a.get("contract_drift") or "none",
         "proposal_drift": "none",
         "questions": questions,
-        "cross_sprint": "none",
+        "cross_sprint": a.get("cross_sprint") or "none",
     }
 
 

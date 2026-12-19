@@ -289,6 +289,14 @@ for (const rel of SCRIPTS) {
   eq(r.result?.certified_by_audit, [{ sprint: "S-001", tier: "standard", tier_reason: "follows src/a.js:3" }], "plan_flow.py audit route: the orchestrator is told to stamp plan_date");
   eq([r.result?.verdicts[0].verdict, r.result?.verdicts[0].planner_ran, r.result?.uncertified], ["READY", false, []], "plan_flow.py audit route: verdict shaped like a planner's");
 
+  // cross-sprint signals from an audit-only member reach the output
+  r = runPyWorkflow("full-overlay/.agents/workflows/plan_flow.py", { args: base([member("S-001", "audit")]), agents: [{ type_name: "brief-auditor", returns: { ...sufficient, cross_sprint: "needs edits to src/shared.js claimed by S-002", contract_drift: "S-002: expects build(opts), Produces build(opts, ctx)" } }] });
+  eq(roles(r), ["audit:S-001"], "plan_flow.py audit route: a signal alone does not send the member to the planner");
+  eq([r.result?.verdicts[0].cross_sprint, r.result?.verdicts[0].contract_drift, r.result?.certified_by_audit.length], ["needs edits to src/shared.js claimed by S-002", "S-002: expects build(opts), Produces build(opts, ctx)", 1], "plan_flow.py audit route: CROSS_SPRINT and CONTRACT_DRIFT land on the verdict");
+  check(r.calls[0].prompt.includes("Wave roster: s"), "plan_flow.py audit route: the auditor is handed the wave roster");
+  r = runPyWorkflow("full-overlay/.agents/workflows/plan_flow.py", { args: base([member("S-001", "audit")]), agents: [{ type_name: "brief-auditor", returns: sufficient }] });
+  eq([r.result?.verdicts[0].cross_sprint, r.result?.verdicts[0].contract_drift], ["none", "none"], "plan_flow.py audit route: no signal reads as none");
+
   // routing.json's brief-auditor-first routes the audit route's first read only (model only under Antigravity)
   r = runPyWorkflow("full-overlay/.agents/workflows/plan_flow.py", {
     args: { ...base([member("S-001", "audit")]), routing: { ...ROUTING, roles: { ...ROUTING.roles, "brief-auditor-first": { model: "opus", effort: "high" } } } },

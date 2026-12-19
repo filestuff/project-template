@@ -324,6 +324,18 @@ for (const rel of scripts) {
     eq(seenSchema?.required.includes("tier"), false, "plan-flow plan route: the plain audit schema, as before");
     eq(r.calls.filter((x) => x.agentType === "brief-auditor").map((x) => [x.model, x.effort]), [["sonnet", "medium"]], "plan-flow plan route: the audit stays at the routed medium effort");
 
+    // cross-sprint signals raised by an audit-only member reach the run's return, in the planner's shape
+    r = await run(c, withRoute(["S-001"], "audit"), (o) => aud("SUFFICIENT", [], { cross_sprint: "needs edits to src/shared.js claimed by S-002", contract_drift: "S-002: brief expects build(opts) but S-002 Produces build(opts, ctx)" }));
+    eq(types(r), ["audit:S-001"], "plan-flow audit route: a signal alone does not send the member to the planner");
+    eq([r.result?.verdicts[0].cross_sprint, r.result?.verdicts[0].contract_drift, r.result?.verdicts[0].audit.verdict, r.result?.certified_by_audit.length], ["needs edits to src/shared.js claimed by S-002", "S-002: brief expects build(opts) but S-002 Produces build(opts, ctx)", "SUFFICIENT", 1], "plan-flow audit route: CROSS_SPRINT and CONTRACT_DRIFT from the auditor land on the verdict Step 2c reads");
+    check(r.calls[0].prompt.includes("Wave roster: roster"), "plan-flow audit route: the auditor is handed the wave roster");
+    check(/required: \[[^\]]*'contract_drift', 'cross_sprint'\]/.test(c.src), "plan-flow audit route: the audit-route schema requires contract_drift and cross_sprint");
+    r = await run(c, withRoute(["S-001"], "audit"), () => aud("SUFFICIENT"));
+    eq([r.result?.verdicts[0].cross_sprint, r.result?.verdicts[0].contract_drift], ["none", "none"], "plan-flow audit route: no signal reads as none");
+    // a signal that makes the brief unexecutable is the auditor's blocking item, and the planner then sees it
+    r = await run(c, withRoute(["S-001"], "audit"), (o) => (o.agentType === "brief-auditor" ? aud("INSUFFICIENT", ["cannot run: S-002 deletes the file this brief edits"], { cross_sprint: "S-002 deletes src/a.js" }) : verdict("READY", [], { cross_sprint: "S-002 deletes src/a.js" })));
+    check(r.calls[1].prompt.includes("S-002 deletes the file") && r.result?.verdicts[0].cross_sprint === "S-002 deletes src/a.js", "plan-flow audit route: a blocking signal goes to the planner, whose own report then carries it");
+
     // the auditor's open questions reach the arbiter, with no planner in between
     r = await run(c, withRoute(["S-001"], "audit"), (o) => {
       if (o.agentType === "brief-auditor") return aud("SUFFICIENT", [], { questions: [Q("Q-A")] });
