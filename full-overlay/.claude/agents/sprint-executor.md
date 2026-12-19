@@ -29,7 +29,8 @@ uses the diff-base (duty 6).
   reports) and `docs/sprints/VERIFY.md` (the project's run-and-check recipe, below).
   Never edit `INDEX.md` / `ROADMAP.md` / `DOC_HEALTH.md`.
 - Never run lifecycle scripts (`start.sh`, `unstart.sh`, `merge-sprint.sh`, `lock.sh`,
-  `claims.mjs add`, `reserve-wave.sh`). The orchestrator owns every `main` mutation.
+  `claims.mjs add`, `reserve-wave.sh`, and the wave driver `wave.mjs` — its `status` and `--dry-run`
+  forms excepted). The orchestrator owns every `main` mutation.
 - The one file you write outside the worktree is your report, in the wave ledger
   directory under the repo root.
 

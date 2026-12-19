@@ -61,15 +61,18 @@ try {
   // sprint-planner / brief-auditor: the one safety fact for risk: high
   pair("sprint-planner", "full-overlay", "reads blast-radius and writes Safe because", /blast-radius\/SKILL\.md/, /Safe because/, /\[unproven\]/);
   pair("brief-auditor", "lite", "requires a specific Safe because on risk: high", /Safe because/, /blast-radius/, /\*\*blocking\*\*/);
+  // brief-auditor on the audit route stands in for the planner's verification: citations, touches, tier
+  pair("brief-auditor", "lite", "audit route: spot-checks citations and symbols, touches against Files, confirms every tier, returns questions", /## Audit route/, /Route: audit/, /citation does not resolve/, /touches does not cover/, /tier: standard is too low/, /TIER:/, /QUESTIONS:/, /more than three unchecked/, /CROSS_SPRINT:/, /CONTRACT_DRIFT:/, /wave roster/, /you do not resolve/);
+  pair("sprint-planner", "full-overlay", "audit route: a failed audit gets the full pass, not only the repair", /cold-read audit came first/, /duties 1.9 in full/);
 
   // reviewer: the sharper lenses and repro (claude carries the in-agent text; agy defers to the runner)
   has("lite/.claude/agents/reviewer.md", "sharper lenses + repro", /two-edit test/, /bug-hider/, /fix-root-causes\.md/, /migrate-callers-then-delete-legacy-apis\.md/, /test-behavior-not-implementation\.md/, /repro/);
   has("lite/.agents/agents/reviewer.md", "defers lens text to the runner, mentions repro", /two-edit test/, /repro/);
 
   // learnings → enforcement pointers
-  for (const f of ["lite/.claude/skills/review/SKILL.md", "lite/.agents/skills/review/SKILL.md", "lite/docs/sprints/PROTOCOL.md", "full-overlay/docs/sprints/PROTOCOL.md", "full-overlay/docs/sprints/ORCHESTRATION.md"]) has(f, "RECURRING points at /correct", /\/correct/);
+  for (const f of ["lite/.claude/skills/review/SKILL.md", "lite/.agents/skills/review/SKILL.md", "lite/docs/sprints/PROTOCOL.md", "full-overlay/docs/sprints/PROTOCOL.md", "full-overlay/docs/sprints/orchestration/wave-close.md"]) has(f, "RECURRING points at /correct", /\/correct/);
   for (const f of ["lite/docs/sprints/PROTOCOL.md", "full-overlay/docs/sprints/PROTOCOL.md"]) has(f, "execution phase", /docs\/principles\/README\.md/, /Failing-first/, /\[read\|ran\|reproduced\|unproven\]/);
-  has("full-overlay/docs/sprints/ORCHESTRATION.md", "land output surfaces unproven items and review method", /UNPROVEN/, /\[method: ran/);
+  has("full-overlay/docs/sprints/orchestration/run-returns.md", "land output surfaces unproven items and review method", /UNPROVEN/, /\[method: ran/);
   has("lite/docs/sprints/sprint-file-guide.md", "guide documents levels, failing-first and the safety fact", /Evidence level/, /Failing-first/, /Safe because/, /safety-fact-missing/);
   has("lite/docs/sprints/SPRINT_TEMPLATE.md", "template Production notes carries Safe because", /- Safe because:/);
 }

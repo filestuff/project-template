@@ -49,12 +49,12 @@ A sixth coordination fact exists for concurrent waves: a **wave reservation** �
 one session's wave roster, and its `touches:` are held as if in-flight, so another wave can
 neither take the sprint nor claim overlapping files. `start.sh` refuses a sprint reserved by
 a different wave (pass `--wave W-<id>` for your own); `unstart.sh` clears the field. See
-`ORCHESTRATION.md` "Running waves from multiple sessions".
+`orchestration/sessions-and-ledger.md` "Running waves from multiple sessions".
 
 Chains that *cannot* parallelize (each member depends on the previous, or their `touches:`
 overlap) have their own orchestration mode: the **serial train** (`/sprint train`) — one
 long-lived worktree/branch for the whole chain, landings batched every few sprints into one
-merge + one CI push. See `ORCHESTRATION.md` "The serial train".
+merge + one CI push. See `orchestration/train.md` "The serial train".
 
 ### File claims (`touches:`)
 
@@ -114,7 +114,7 @@ commit + push form one critical section, so two sessions cannot race pushes to `
 unless the caller defers (`--no-push` — the wave orchestrator's mode). `finish` never pushes
 in **any** mode: the code-bearing completion push settles after the lock via the deploy gate +
 `scripts/sprint/push-main.sh --expect <your sprint ids>`, which takes the lock itself and
-refuses (exit 2) a range carrying another sprint's code; see ORCHESTRATION "Push policy". The
+refuses (exit 2) a range carrying another sprint's code; see `orchestration/push-policy.md`. The
 ledger scripts (`start.sh`, `unstart.sh`, `reserve-wave.sh`, `claims.mjs add`) push only through
 `scripts/sprint/ledger-push.sh`, which pushes **ledger-only or nothing**: if local `main` (shared
 by every session in the checkout) carries unpushed code commits, it keeps your ledger commit
@@ -138,7 +138,7 @@ Read the sprint file and extract YAML frontmatter: `sprint`, `status`, `goal`, `
 
 If `plan_date` is null the sprint was never certified implementation-ready by `/sprint plan` —
 warn (a solo start may proceed after asking; `/sprint wave` instead runs a planning pass over
-such sprints before dispatch, see `ORCHESTRATION.md`). If `plan_date` predates a dependency's
+such sprints before dispatch, see `orchestration/planning.md`). If `plan_date` predates a dependency's
 `end_date` (the waves output tags this `⚠ stale plan`), the plan's `file:line` premises may
 cite code that landed work has since moved — re-verify them before trusting the brief.
 The same holds for the proposal. If `proposal:` is set and `node scripts/sprint/decisions.mjs
@@ -184,7 +184,7 @@ Do NOT silently skip unmet dependencies.
    was withheld because local `main` carries someone else's code; proceed, the worktree
    branches from the printed SHA either way). It prints the new `main` SHA — the worktree
    branches from it. In wave mode the orchestrator passes `--no-push`, deferring this push to
-   the wave's checkpoint push (`scripts/sprint/push-main.sh`; see ORCHESTRATION "Push policy")
+   the wave's checkpoint push (`scripts/sprint/push-main.sh`; see `orchestration/push-policy.md`)
    — solo starts always push immediately.
 
    The inverse exists: `scripts/sprint/unstart.sh S-NNN` is the **only** sanctioned way to
@@ -300,7 +300,7 @@ lists them across sprints) in the **worktree's copy** (invariant 3
 permits the branch editing its own sprint file in place) and check off the resolved Open
 Questions item. The sprint file is the entire brief for whoever executes — an answer that
 lives only in this conversation never reaches them. (In wave flows this step is normally
-already done by the planning pass — see `ORCHESTRATION.md` Step 2.)
+already done by the planning pass — see `orchestration/planning.md` Step 2.)
 
 **Write back what changes the proposal.** Some answers change what the cited proposal,
 or one of its detail files, says. Examples: a departure the user chose, a Goal or stage
@@ -313,7 +313,7 @@ A solo sprint makes these edits in its worktree. Claim the proposal file first
 (`claims.mjs check --paths docs/proposals/NNN-….md`), and the edit lands with the sprint.
 A wave or train executor cannot edit the proposal. It ends the decision
 `— proposal: pending` instead, and the master writes it back at the wave's proposal stage
-check (ORCHESTRATION.md). A decision recorded only in the sprint leaves the proposal
+check (`orchestration/wave-close.md`). A decision recorded only in the sprint leaves the proposal
 stating something that is no longer true, and the next sprint cut from it inherits the
 drift.
 
@@ -337,7 +337,7 @@ drift.
   (stale premise, missing referenced file, unresolved decision, an acceptance criterion you
   cannot evaluate) → do not code around it: a solo session asks via AskUserQuestion with
   concrete alternatives; an execution subagent stops and returns **PLAN_GAP** per
-  `ORCHESTRATION.md`.
+  `orchestration/failure-handling.md`.
 - **Principles and structure before logic.** Read `docs/principles/README.md` once, and open
   `docs/principles/<name>.md` for each principle that applies to a deliverable. Choose the data
   shape before writing logic: a state machine over scattered booleans, a table or registry over
@@ -481,7 +481,7 @@ tick the three rows; then lint again **without** the flag — `land` runs that f
 refuses (exit 5) on an incomplete record, and close-check fails any row annotated
 `pending` / `awaiting` / `tbd` (`checklist-pending`). (Wave/train sprints: the run's
 Doc-sync phase does Steps 2–3 and hands the executor the outcomes to tick —
-ORCHESTRATION.md Step 4.)
+`orchestration/start-and-launch.md` Step 4.)
 
 ### Step 2: Doc Sync
 
@@ -525,7 +525,7 @@ and is not fixed here: record it `— pre-existing: TODOS #N` and add the `docs/
 (`review-calibration.md`, "Bounded re-review").
 (Wave/train sprints skip this step entirely — every one of them is reviewed independently
 by the orchestration layer on the alternate provider before it lands, and that review's record
-is written into `### Review` at land; see ORCHESTRATION.md Steps 4–5.)
+is written into `### Review` at land; see `orchestration/run-returns.md` and `orchestration/landing.md` (Steps 4–5).)
 
 ### Step 3.6: Proposal Stage Check (solo sprints only)
 
@@ -534,7 +534,7 @@ If the sprint cites a proposal (frontmatter `proposal:`, or a Context
 proposal + stage: Grep `backlog/` and `in-progress/` on `main` for the same citation (same
 `stage k/` when staged). Others remain → note "stage still in progress" and continue to
 Step 4. (Wave/train sprints skip this step — the master runs the check once at wave close /
-train close; see ORCHESTRATION.md.)
+train close; see `orchestration/wave-close.md` and `orchestration/train.md`.)
 
 **Where proposal state is written.** A proposal that opens with a `---` header (v1.18+):
 stage state is the stage's row in its `## Status` table (State column), and proposal
@@ -586,7 +586,7 @@ run that suite locally **before the code-bearing push** — CI is not the first 
 runs. Record the **pass / fail / skip counts** in the Completion Log, not the exit code: an e2e
 runner that skips everything (missing seed data, an unmet precondition) exits 0 and looks
 green. Specs that cannot run locally are listed by name with the reason. Wave mode runs this
-once, on the merged `main`, before checkpoint P3 (ORCHESTRATION Step 6) rather than per sprint.
+once, on the merged `main`, before checkpoint P3 (`orchestration/wave-close.md`, Step 6) rather than per sprint.
 
 ### Step 4: Prepare (locked)
 
@@ -672,10 +672,10 @@ the sprint branch.
      is the catch-up path and Step 6 rides the eventual push). Never ask while the lock is held —
      `finish` releases it first.
    - **Wave mode:** the push defers to the wave's gated checkpoint push
-     (ORCHESTRATION "Push policy" / checkpoint P3).
+     (`orchestration/push-policy.md`, checkpoint P3).
    - **Train mode:** Steps 4–6 run once **per checkpoint segment**, not per sprint:
      `land`/`finish` take `--sprints S-A,S-B,…` and one lock transaction lands the whole
-     segment; the push follows the T1 push policy (ORCHESTRATION "The serial train").
+     segment; the push follows the T1 push policy (`orchestration/train.md`).
 
 If anything goes wrong mid-land: `merge-sprint.sh abort S-NNN-kebab-name` rolls `main` back
 to the recorded pre-land SHA and releases the lock.
@@ -701,7 +701,7 @@ to the recorded pre-land SHA and releases the lock.
    green run IDs in the close summary. (No CI? skip this step.) The check runs against the
    **actual** push, whenever the deploy gate lets it happen — a held push carries this
    check with it. (Wave mode: this check runs
-   once, against the wave-end checkpoint push — see ORCHESTRATION Step 6 / checkpoint P3 —
+   once, against the wave-end checkpoint push — see `orchestration/wave-close.md` Step 6 and `orchestration/push-policy.md` checkpoint P3 —
    not after each sprint's `finish`.)
 2. `ExitWorktree {action: "keep"}` — returns the session to the primary checkout
    (path-entered worktrees are not auto-removed, so "keep" is correct here).

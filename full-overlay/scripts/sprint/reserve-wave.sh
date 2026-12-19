@@ -190,7 +190,7 @@ if [[ $MODE == reserve || $MODE == add ]]; then
 fi
 
 if [[ $MODE == reserve ]]; then
-  # Record the review base: ORCHESTRATION.md Step 6's post-wave reviewer later diffs
+  # Record the review base: the post-wave reviewer (orchestration/wave-close.md, Step 6) later diffs
   # pre_wave_sha..HEAD on main — without this, "review the merged wave result on main"
   # has no base and produces an empty diff.
   PRE_WAVE_SHA=$(git -C "$ROOT" rev-parse "$MAIN")
@@ -215,7 +215,7 @@ release) MSG="sprint: release wave $WAVE [skip ci]" ;;
 esac
 if [[ $MODE == reserve ]]; then
   # pre_wave_sha lands as a commit trailer — durable (git history, survives across
-  # sessions/machines) and unambiguous: ORCHESTRATION.md Step 6 and the train chapter
+  # sessions/machines) and unambiguous: orchestration/wave-close.md Step 6 and orchestration/train.md
   # look it up from this reservation commit.
   git -C "$ROOT" commit --no-verify -q -m "$MSG" -m "pre_wave_sha: $PRE_WAVE_SHA" -- "${REL_PATHS[@]}"
 else

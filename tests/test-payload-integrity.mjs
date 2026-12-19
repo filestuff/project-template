@@ -147,7 +147,7 @@ for (const [rel, needles] of Object.entries(SHADOWED)) {
   check(routing.roles.decider?.model === "fable" && geq(strength(routing.roles.decider), strength(routing.roles.arbiter)), "routing.json: the decider is the strongest model (fable) and at least as strong as the arbiter it takes taste questions from");
   eqList(routing.escalation, TIER_NAMES.map((t) => `executor.${t}`), "routing.json: escalation must climb the four tiers in order");
   // the rubric, the sprint-file guide and the lint must name the same four tiers
-  for (const rel of ["lite/docs/sprints/tier-rubric.md", "lite/docs/sprints/sprint-file-guide.md", "lite/scripts/sprint/plan-check.mjs", "full-overlay/docs/sprints/ORCHESTRATION.md"]) {
+  for (const rel of ["lite/docs/sprints/tier-rubric.md", "lite/docs/sprints/sprint-file-guide.md", "lite/scripts/sprint/plan-check.mjs", "full-overlay/docs/sprints/orchestration/roles-and-models.md"]) {
     const text = readFileSync(join(REPO, rel), "utf8");
     for (const t of TIER_NAMES) check(text.includes(t), `${rel}: does not mention tier "${t}"`);
   }
@@ -267,7 +267,7 @@ for (const l of modes) {
     check(!/orca (tab|snapshot|screenshot|goto)/.test(read(rel)), `${rel}: must not hard-wire Orca's browser`);
   }
   // the one new reason, everywhere reasons are enumerated
-  for (const rel of ["lite/scripts/sprint/cross-review.mjs", "lite/.claude/workflows/design-review.js", "full-overlay/.claude/workflows/sprint-flow.js", "full-overlay/docs/sprints/ORCHESTRATION.md", "full-overlay/scripts/sprint/routing.json"]) check(/quota-preempt/.test(read(rel)), `${rel}: must list the quota-preempt reason`);
+  for (const rel of ["lite/scripts/sprint/cross-review.mjs", "lite/.claude/workflows/design-review.js", "full-overlay/.claude/workflows/sprint-flow.js", "full-overlay/docs/sprints/orchestration/roles-and-models.md", "full-overlay/scripts/sprint/routing.json"]) check(/quota-preempt/.test(read(rel)), `${rel}: must list the quota-preempt reason`);
   check(JSON.parse(read("full-overlay/scripts/sprint/routing.json")).cross_review.quota.preflight === true, "routing.json: cross_review.quota.preflight must default to true");
 }
 
@@ -311,8 +311,8 @@ for (const l of modes) {
   check(js.includes("--host claude") && py.includes("--host gemini"), "the second opinion host is each harness's own (claude / gemini)");
   const policy = read("lite/docs/DECISION_POLICY.md");
   check(/## The decider/.test(policy) && /excluded_tiers/.test(policy) && /only yours/.test(policy) && /\| arbiter \| decider \|/.test(policy.replace(/`/g, "").replace(/\s+/g, " ")), "DECISION_POLICY: the decider section, its limits as the user's call, and the `decider` decider tag");
-  const orch = read("full-overlay/docs/sprints/ORCHESTRATION.md");
-  check(/#### The decider/.test(orch) && /decider\.mjs summary/.test(orch) && /decider\.mjs admit/.test(orch), "ORCHESTRATION: the decider flow and the wave-close summary");
+  const orch = read("full-overlay/docs/sprints/orchestration/run-returns.md");
+  check(/### The decider/.test(orch) && /decider\.mjs summary/.test(orch) && /decider\.mjs admit/.test(orch), "orchestration/run-returns.md: the decider flow and the wave-close summary");
   check(shipped("scripts/sprint/decider.mjs") && existsSync(join(REPO, "full-overlay/scripts/sprint/decider.mjs")), "decider.mjs ships in the full overlay (lite has no waves)");
 }
 

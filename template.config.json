@@ -41,7 +41,7 @@
     },
     "{{PACKAGE_MANAGER}}": {
       "prompt": "Package manager / dependency install command prefix (npm | pnpm | yarn | pip | cargo | ...)",
-      "files": [".claude/settings.json", "docs/sprints/PROTOCOL.md", "docs/sprints/ORCHESTRATION.md", "orca.yaml"]
+      "files": [".claude/settings.json", "docs/sprints/PROTOCOL.md", "docs/sprints/orchestration/start-and-launch.md", "docs/sprints/orchestration/train.md", "orca.yaml"]
     }
   },
   "tiers": {

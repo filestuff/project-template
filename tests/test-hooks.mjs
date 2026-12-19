@@ -193,6 +193,12 @@ for (const c of [
   "scripts/sprint/lock.sh acquire mine", "scripts/sprint/lock.sh steal --force", "bash scripts/sprint/reserve-wave.sh S-1 S-2", "bash scripts/sprint/push-main.sh",
   "bash scripts/sprint/unstart.sh S-001 --reason x", "node scripts/sprint/claims.mjs add S-001 src/b.ts --no-push", "cd /x && bash scripts/sprint/start.sh S-2",
   "git push origin S-001-thing", "git -C /wt push", "bash scripts/sprint/assemble-train.sh W-1 S-1",
+  // the wave driver: every subcommand that mutates, in the shapes a subagent could type it
+  "node scripts/sprint/wave.mjs open S-001 S-002 --autonomy gated --push ask", "node scripts/sprint/wave.mjs start", "node scripts/sprint/wave.mjs record /tmp/r.json",
+  "node scripts/sprint/wave.mjs relaunch S-001 --resume go", "node scripts/sprint/wave.mjs land", "node scripts/sprint/wave.mjs land --finish", "node scripts/sprint/wave.mjs close",
+  "node scripts/sprint/wave.mjs plan-record /tmp/plan.json", "node scripts/sprint/wave.mjs open", `node ${gr}/scripts/sprint/wave.mjs land --wave W-20260101-abcd`,
+  "cd /x && node ./scripts/sprint/wave.mjs close --abandon-ready", "node --no-warnings scripts/sprint/wave.mjs start", "bash -c 'node scripts/sprint/wave.mjs land'",
+  "node scripts/sprint/wave.mjs frobnicate", "FOO=1 node scripts/sprint/wave.mjs record /tmp/r.json --wave W-1", "timeout 60 node scripts/sprint/wave.mjs land --finish",
 ]) {
   const d = bash(c, SUB);
   check(denied(d) && /LIFECYCLE-GUARD/.test(d.reason), `lifecycle-guard should deny a subagent: ${c}`);
@@ -203,6 +209,11 @@ for (const c of [
   "scripts/sprint/gate.sh", "bash scripts/sprint/gate.sh && git -C /wt commit -m 'S-001: thing'", "node scripts/sprint/claims.mjs check --sprint S-001", "node scripts/sprint/claims.mjs waves",
   "scripts/sprint/lock.sh status", "node scripts/sprint/close-check.mjs docs/sprints/in-progress/S-001-thing.md", "git -C /wt commit -am 'S-001: fix -n handling'",
   "git -C /wt commit --amend --no-edit", "git -C /wt log --oneline -n 3", "cat scripts/sprint/start.sh", "grep -n lock scripts/sprint/merge-sprint.sh", "npm test",
+  // the wave driver: read-only and dry-run forms stay free, as does reading its source
+  "node scripts/sprint/wave.mjs status", "node scripts/sprint/wave.mjs status --wave W-20260101-abcd", "node scripts/sprint/wave.mjs status --json", "node scripts/sprint/wave.mjs --help", "node scripts/sprint/wave.mjs",
+  "node scripts/sprint/wave.mjs land --dry-run", "node scripts/sprint/wave.mjs open S-001 S-002 --autonomy gated --push ask --dry-run", "node scripts/sprint/wave.mjs plan-record /tmp/plan.json --dry-run",
+  "node scripts/sprint/wave.mjs close --dry-run --wave W-1", "node scripts/sprint/wave.mjs start --dry-run", "cat scripts/sprint/wave.mjs", "grep -n land scripts/sprint/wave/land.mjs", "node --check scripts/sprint/wave.mjs",
+  "node scripts/sprint/wave-other.mjs land", "git -C /wt commit -am 'S-001: document wave.mjs land'",
 ]) check(allowed(bash(c, SUB)), `lifecycle-guard should allow a subagent: ${c}`);
 check(allowed(bash("", SUB)) && allowed(hook(GUARD, gr, { tool_name: "Bash", tool_input: {}, ...SUB })), "an empty command is ignored");
 

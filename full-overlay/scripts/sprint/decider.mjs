@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The decider's rules, enforced in code (v1.29.0; docs/DECISION_POLICY.md, ORCHESTRATION.md).
+// The decider's rules, enforced in code (v1.29.0; docs/DECISION_POLICY.md, orchestration/run-returns.md "The decider").
 //
 // A wave or train run that meets a TASTE question may spend one strongest-model call (the
 // `decider` agent) instead of the user's attention. This script is the part of that flow a

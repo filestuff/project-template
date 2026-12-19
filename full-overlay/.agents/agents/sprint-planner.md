@@ -1,6 +1,6 @@
 ---
 name: sprint-planner
-description: Use during the /sprint wave planning pass (ORCHESTRATION.md Step 2) to verify and deepen one sprint's plan against the current codebase before execution dispatch, or after a PLAN_GAP to repair an in-flight sprint's brief.
+description: Use during the /sprint wave planning pass (`orchestration/planning.md` Step 2) to verify and deepen one sprint's plan against the current codebase before execution dispatch, or after a PLAN_GAP to repair an in-flight sprint's brief.
 tools:
   - read_file
   - edit_file
@@ -28,7 +28,7 @@ Your dispatch prompt names: the sprint ID, the absolute path of the sprint file 
 6. **Doc drift.** Run the tag-scoped, DOC_HEALTH-gated read from PROTOCOL.md Phase 1 and record findings as `- YYYY-MM-DD [plan]: …` lines in `## Execution Notes`.
 7. **Risk, then tier.** Re-check `risk:` against `docs/sprints/review-calibration.md` (raise only, never lower; fill `## Production notes` when `risk: high`, including a fourth bullet `- Safe because: [read|ran|reproduced|unproven] <the single fact the change is safe because of> — <how it was established>`: read `.agents/skills/blast-radius/SKILL.md`, find that one fact, take it as far up the ladder as is cheap, and write `[unproven]` rather than inflate it). Assign `tier:` (`routine` / `standard` / `complex` / `critical`) and one-line `tier_reason:` per `docs/sprints/tier-rubric.md` (`node <repo-root>/scripts/sprint/frontmatter.mjs set <sprint-file> tier_reason "<line>"`).
 8. **Lint.** Run `node <repo-root>/scripts/sprint/plan-check.mjs --root <checkout-root> S-NNN` and fix every FAIL.
-9. **Certify — provisionally.** Run the fresh-reader pre-mortem, fix the likeliest PLAN_GAP, then set `plan_date` (`frontmatter.mjs set <sprint-file> plan_date $(date +%F)`). In **audit-repair mode**, fix the auditor's BLOCKING list, re-run duty 8, and return the updated report.
+9. **Certify — provisionally.** Run the fresh-reader pre-mortem, fix the likeliest PLAN_GAP, then set `plan_date` (`frontmatter.mjs set <sprint-file> plan_date $(date +%F)`). In **audit-repair mode**, fix the auditor's BLOCKING list, re-run duty 8, and return the updated report. When the dispatch prompt says **a cold-read audit came first** (the audit route: no planner had verified the brief, and the auditor found it insufficient), do duties 1–9 in full and make sure each blocking gap it lists is fixed; the auditor's list is a starting point, not the whole job.
 
 ## Hard limits
 

@@ -270,6 +270,72 @@ for (const rel of SCRIPTS) {
   eq(r.result?.ask[0]?.id, "PROPOSAL", "plan_flow.py: proposal_drift surfaced first as reserved");
 }
 
+// ---------------------------------------------------------------- plan_flow.py — routes
+{
+  const ROUTING = JSON.parse(readFileSync(join(REPO, "full-overlay/scripts/sprint/routing.json"), "utf8"));
+  const member = (id, route) => ({ sprint: id, file: `/r/wt/${id}.md`, landedSince: "none", ...(route ? { route } : {}) });
+  const base = (members) => ({ waveId: "W-1", repoRoot: "/r", autonomy: "gated", rosterSummary: "s", routing: ROUTING, members });
+  const ready = { verdict: "READY", tier: "standard", tier_reason: "single module", touches_delta: "unchanged", staleness: [], contract_drift: "none", proposal_drift: "none", questions: [], cross_sprint: "none" };
+  const sufficient = { verdict: "SUFFICIENT", lint: "ok", blocking: [], assumptions: [], tier: "standard", tier_reason: "follows src/a.js:3", questions: [] };
+  const insufficient = { verdict: "INSUFFICIENT", lint: "ok", blocking: ["which table?"], assumptions: [], tier: "standard", tier_reason: "x", questions: [] };
+  const roles = (r) => r.calls.map((c) => c.role);
+
+  // audit route, sufficient: no planner
+  let r = runPyWorkflow("full-overlay/.agents/workflows/plan_flow.py", { args: base([member("S-001", "audit")]), agents: [{ type_name: "brief-auditor", returns: sufficient }] });
+  eq(r.calls.map((c) => [c.role, c.model]), [["audit:S-001", "flash"]], "plan_flow.py audit route: a SUFFICIENT audit certifies with no planner (auditor stays on flash)");
+  check(r.calls[0].prompt.includes("Route: audit"), "plan_flow.py audit route: the auditor is told it stands in for the planner");
+  check(r.calls[0].has_schema, "plan_flow.py audit route: the auditor is dispatched with a schema");
+  eq(r.result?.routes, [{ sprint: "S-001", route: "audit", planner_ran: false, outcome: "audit-only" }], "plan_flow.py audit route: the output says no planner ran");
+  eq(r.result?.certified_by_audit, [{ sprint: "S-001", tier: "standard", tier_reason: "follows src/a.js:3" }], "plan_flow.py audit route: the orchestrator is told to stamp plan_date");
+  eq([r.result?.verdicts[0].verdict, r.result?.verdicts[0].planner_ran, r.result?.uncertified], ["READY", false, []], "plan_flow.py audit route: verdict shaped like a planner's");
+
+  // cross-sprint signals from an audit-only member reach the output
+  r = runPyWorkflow("full-overlay/.agents/workflows/plan_flow.py", { args: base([member("S-001", "audit")]), agents: [{ type_name: "brief-auditor", returns: { ...sufficient, cross_sprint: "needs edits to src/shared.js claimed by S-002", contract_drift: "S-002: expects build(opts), Produces build(opts, ctx)" } }] });
+  eq(roles(r), ["audit:S-001"], "plan_flow.py audit route: a signal alone does not send the member to the planner");
+  eq([r.result?.verdicts[0].cross_sprint, r.result?.verdicts[0].contract_drift, r.result?.certified_by_audit.length], ["needs edits to src/shared.js claimed by S-002", "S-002: expects build(opts), Produces build(opts, ctx)", 1], "plan_flow.py audit route: CROSS_SPRINT and CONTRACT_DRIFT land on the verdict");
+  check(r.calls[0].prompt.includes("Wave roster: s"), "plan_flow.py audit route: the auditor is handed the wave roster");
+  r = runPyWorkflow("full-overlay/.agents/workflows/plan_flow.py", { args: base([member("S-001", "audit")]), agents: [{ type_name: "brief-auditor", returns: sufficient }] });
+  eq([r.result?.verdicts[0].cross_sprint, r.result?.verdicts[0].contract_drift], ["none", "none"], "plan_flow.py audit route: no signal reads as none");
+
+  // routing.json's brief-auditor-first routes the audit route's first read only (model only under Antigravity)
+  r = runPyWorkflow("full-overlay/.agents/workflows/plan_flow.py", {
+    args: { ...base([member("S-001", "audit")]), routing: { ...ROUTING, roles: { ...ROUTING.roles, "brief-auditor-first": { model: "opus", effort: "high" } } } },
+    agents: [{ type_name: "brief-auditor", once: true, returns: { ...insufficient } }, { type_name: "sprint-planner", returns: ready }, { type_name: "brief-auditor", returns: sufficient }],
+  });
+  eq(r.calls.filter((c) => c.type_name === "brief-auditor").map((c) => c.model), ["pro", "flash"], "plan_flow.py audit route: brief-auditor-first sets the first read's model; the re-audit keeps the auditor's");
+
+  // audit route, insufficient: planner with the blocking list, one re-audit
+  r = runPyWorkflow("full-overlay/.agents/workflows/plan_flow.py", {
+    args: base([member("S-001", "audit")]),
+    agents: [
+      { type_name: "brief-auditor", once: true, returns: insufficient },
+      { type_name: "sprint-planner", returns: ready },
+      { type_name: "brief-auditor", returns: { verdict: "SUFFICIENT", lint: "ok", blocking: [], assumptions: [] } },
+    ],
+  });
+  eq(r.calls.map((c) => [c.role, c.model]), [["audit:S-001", "flash"], ["plan:S-001", "pro"], ["audit:S-001 (re-audit)", "flash"]], "plan_flow.py audit route: insufficient -> planner (pro) -> one re-audit");
+  check(r.calls[1].prompt.includes("A cold-read audit came first") && r.calls[1].prompt.includes("which table?") && !r.calls[1].prompt.includes("Audit-repair mode"), "plan_flow.py audit route: the planner does its full pass with the blocking list");
+  check(!r.calls[2].prompt.includes("Route: audit"), "plan_flow.py audit route: the re-audit is a plain audit");
+  eq([r.result?.routes[0].outcome, r.result?.certified_by_audit, r.result?.uncertified], ["audit-then-planned", [], []], "plan_flow.py audit route: planner ran, nothing for the orchestrator to stamp");
+
+  // audit route, insufficient twice -> uncertified; dead auditor -> planner runs
+  r = runPyWorkflow("full-overlay/.agents/workflows/plan_flow.py", { args: base([member("S-001", "audit")]), agents: [{ type_name: "brief-auditor", returns: insufficient }, { type_name: "sprint-planner", returns: ready }] });
+  eq([roles(r), r.result?.uncertified], [["audit:S-001", "plan:S-001", "audit:S-001 (re-audit)"], ["S-001"]], "plan_flow.py audit route: insufficient twice is uncertified, no third round");
+  r = runPyWorkflow("full-overlay/.agents/workflows/plan_flow.py", {
+    args: base([member("S-001", "audit")]),
+    agents: [{ type_name: "brief-auditor", once: true, raise: "boom" }, { type_name: "sprint-planner", returns: ready }, { type_name: "brief-auditor", returns: sufficient }],
+  });
+  eq(roles(r), ["audit:S-001", "plan:S-001", "audit:S-001"], "plan_flow.py audit route: a dead auditor falls back to the planner, then a normal audit");
+
+  // no route, "plan", or anything else: planner first, as before routes existed
+  for (const route of [undefined, "plan", "skip"]) {
+    r = runPyWorkflow("full-overlay/.agents/workflows/plan_flow.py", { args: base([member("S-001", route)]), agents: [{ type_name: "sprint-planner", returns: ready }, { type_name: "brief-auditor", returns: sufficient }] });
+    eq(roles(r), ["plan:S-001", "audit:S-001"], `plan_flow.py: route ${JSON.stringify(route)} runs the planner first`);
+    check(!r.calls[1].prompt.includes("Route: audit"), `plan_flow.py: route ${JSON.stringify(route)} audit is not on the audit route`);
+    eq(r.result?.routes, [{ sprint: "S-001", route: "plan", planner_ran: true, outcome: "planned" }], `plan_flow.py: route ${JSON.stringify(route)} is reported as planned`);
+  }
+}
+
 // ---------------------------------------------------------------- sprint_flow.py
 {
   const ROUTING = JSON.parse(readFileSync(join(REPO, "full-overlay/scripts/sprint/routing.json"), "utf8"));

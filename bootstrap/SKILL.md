@@ -83,7 +83,8 @@ direct binary). Also ask which untracked env files a worktree needs copied (e.g.
 2. Full tier: copy `TEMPLATE/full-overlay/` contents on top (it overwrites
    `docs/sprints/PROTOCOL.md`, `docs/sprints/INDEX.md`, `.claude/skills/sprint/SKILL.md`,
    `.agents/skills/sprint/SKILL.md` and adds the agents, workflows, scripts, `ROADMAP.md`,
-   and `docs/sprints/ORCHESTRATION.md`).
+   `docs/sprints/ORCHESTRATION.md` (the run card) and the reference files under
+   `docs/sprints/orchestration/`, and the wave driver `scripts/sprint/wave.mjs` with `scripts/sprint/wave/`).
 2.5. Orca tier: copy `TEMPLATE/orca-overlay/` contents on top of that. It adds
    `scripts/orca/*`, `scripts/hooks/orca-sync.mjs` and `docs/sprints/ORCA.md`, and ships its own
    copies of `.claude/settings.json` and `.agents/hooks.json` (lite's plus the Orca hook). The
@@ -465,7 +466,7 @@ user the remaining first-run steps, in order — they are theirs, by hand
 2. Copy `TEMPLATE/full-overlay/` contents over the repo;
    `chmod +x scripts/sprint/*.sh scripts/hooks/*.mjs`;
    re-apply the `{{PROJECT_NAME}}` / `{{PACKAGE_MANAGER}}` placeholders to the overwritten/added
-   markdown files (PROTOCOL.md, INDEX.md, ROADMAP.md, ORCHESTRATION.md, sprint SKILL.md) and
+   markdown files (PROTOCOL.md, INDEX.md, ROADMAP.md, ORCHESTRATION.md and `orchestration/*.md`, sprint SKILL.md) and
    re-run the step-4 grep check.
 3. Migrate INDEX content: the lite INDEX's hand-maintained Backlog/In-Progress rows are
    regenerated from frontmatter in the full skeleton, so just verify, don't transcribe. The
