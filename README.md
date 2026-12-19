@@ -178,7 +178,7 @@ An opt-in layer on top of full, for repos that run their board from Orca (the ag
 desktop app) — anywhere its `orca` CLI is on PATH. Choose it at bootstrap, or add it later with
 `/bootstrap-project --upgrade` on a full repo; a repo that does not opt in is unaffected —
 nothing in lite or full changes behaviour. The shared edits are conditional on an add-on file
-existing: two sentences in `ORCHESTRATION.md` ("when `scripts/orca/escalate.mjs` exists, run it
+existing: two sentences in the orchestration reference (`docs/sprints/orchestration/run-returns.md` and `train.md`: "when `scripts/orca/escalate.mjs` exists, run it
 first") and the cross-review pre-flight in `cross-review.mjs` (it asks `scripts/orca/usage.mjs`
 only when that file exists). Separately, the optional `- Browser-visible:` brief line and its
 `close-check.mjs` warning (v1.27.0) are in every tier and inert unless a brief uses the line.
@@ -208,7 +208,8 @@ Operator guide: `docs/sprints/ORCA.md` (installed with the tier).
 - `full-overlay/` — **full-tier additions and overrides only**, copied on top of `lite/`.
   Overwrites exactly three files
   (`docs/sprints/PROTOCOL.md`, `.claude/skills/sprint/SKILL.md`, `docs/sprints/INDEX.md`)
-  and adds the agents, scripts, `ORCHESTRATION.md` + `ROADMAP.md`.
+  and adds the agents, scripts, `ORCHESTRATION.md` (the wave run card) with its reference files
+  in `docs/sprints/orchestration/`, and `ROADMAP.md`.
 - `orca-overlay/` — the **optional orca tier**, copied on top of `lite/` + `full-overlay/`:
   `scripts/orca/` (Linear mirror and capture inbox, escalation, sidebar status line, digest,
   automation precheck, usage, registration, worktree setup, per-repo `config.json`), a seeded `orca.yaml`,

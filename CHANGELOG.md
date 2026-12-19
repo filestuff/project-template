@@ -4,6 +4,53 @@ All notable changes to the project-template payload. Downstream repos read these
 entries during `/template-upgrade` — write every bullet for the person running a
 repo that installed this template, not for template maintainers.
 
+## [1.34.0] - 2026-12-19
+
+**Running a wave costs fewer tokens: one command per mechanical phase, a short run card, and the
+planner only where a brief needs it.** Full tier. In one measured repo the orchestrating session
+was a third of all tokens and the sprint planner another 15%. Every brief is still cold-read by
+the auditor before it is certified, and no review or gate changes.
+
+- **`scripts/sprint/wave.mjs`, the wave driver.** One command for each mechanical phase of a
+  wave: `open` (compute, reserve, ledger, planning worktree), `plan-record` (record the planning
+  run and stamp certified briefs), `start`, `record` (file a finished run's result and review
+  record), `relaunch`, `land` and `land --finish`, `close`, and `status`. It only sequences the
+  existing lifecycle scripts, stops at every point that needs your orchestrator's judgment or
+  your answer, names the exact command to resume from when a step fails, and is safe to re-run.
+  Every subcommand takes `--dry-run` and `--json`. Apart from the two ledger pushes the protocol
+  already made (reserve and start), it never pushes.
+- **`ORCHESTRATION.md` is now a run card of about 3,000 words.** The detail moved, unchanged, to
+  eleven reference files in `docs/sprints/orchestration/` that the run card points to by topic
+  (planning, start and launch, run returns, landing, wave close, failure handling, the train,
+  push policy, roles and models, sessions and ledger, the no-Workflow fallback). `/template-upgrade`
+  adds the new files; if you edited `ORCHESTRATION.md`, your edits will need moving to the
+  matching reference file when the upgrade reports the merge.
+- **Start each wave in a fresh session.** `wave.mjs status` prints what a new session needs to
+  resume a wave: each member's state, what is waiting on you, and the next command. The sprint
+  skill and the Orca unattended prompt say the same.
+- **The planner runs on demand.** `scripts/sprint/plan-route.mjs` gives each wave member a route.
+  `skip` is unchanged. `audit` sends a fresh `/plan` brief to the brief-auditor first, at high
+  effort; a sufficient brief is certified with no planner run, and an insufficient one goes to
+  the planner with the auditor's list. `plan` (the planner first, as before) is used when a file
+  the brief depends on changed since it was written, the brief is thin, it was not cut by
+  `/plan`, or the sprint is `risk: high`.
+- **The auditor checks more on that route:** that cited files and symbols exist where the brief
+  says, that `touches:` covers the files the brief lists, the tier for every value, and the
+  cross-sprint signals (`CROSS_SPRINT`, `CONTRACT_DRIFT`) against the wave roster.
+- **New `routing.json` role `brief-auditor-first`** (the auditor's model at high effort). An
+  install with no such entry gets the same default.
+- **The guard hook stops subagents running `wave.mjs`**, except `status` and `--dry-run`.
+- **What the audit route no longer does**, compared with a planner run: nobody re-derives claim
+  tokens or doc-sync targets for the sprint, nobody writes `[plan]` doc-drift notes, and staleness
+  is judged by file path, so a brief that relies on code it neither cites nor touches can look
+  fresh. The executor's check of its brief and the claim guard are the backstops.
+- **Not covered by the driver:** serial trains beyond `open` and `status`; they are run by hand
+  from `orchestration/train.md` as before.
+- **Not yet exercised:** the driver is tested against fixture repos, not a live wave. Its handling
+  of a landing batch with conflicting members and of `land` exits 5, 6 and 7 has no test.
+- **Known:** `wave.mjs close` marks the wave closed before the post-wave review and the final
+  push, so `status` stops showing it; the remaining close steps are listed in `wave-plan.md`.
+
 ## [1.33.0] - 2026-12-19
 
 **`/plan` cuts fewer, larger sprints, builds a working version first, and stops making sprints
