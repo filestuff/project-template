@@ -36,7 +36,7 @@ A proposal's **direction** and **scope appetite** are always reserved (Steps 1.5
 
 1. **Idea only** (no document exists): run the method below.
 2. **Finished plan/spec handed in**: ask via `ask_question` whether to file it as `docs/proposals/NNN-*.md` and continue to `/plan <NNN>`, or go straight to `/plan <path>`.
-3. **Proposal already exists** (`docs/proposals/*.md`): point to it and offer `/plan <NNN>`. Exception — **gate due**: if `status: active` and a stage is `delivered …` with no `gate:` decision, run the Gate flow (unless it is the LAST stage, where you mark the proposal `delivered` and commit). `/proposal NNN restructure` runs the Restructure flow.
+3. **Proposal already exists** (`docs/proposals/*.md`): point to it and offer `/plan <NNN>`. Exception — **gate due**: if `status: active` and a stage is `delivered …` with no `gate:` decision, run the Gate flow (unless it is the LAST stage, where you mark the proposal `delivered` and commit). `/proposal NNN restructure` runs the Restructure flow. A proposal whose next stage is still a sketch (routed here by `/plan`) runs the Gate flow's step 5 alone.
 
 ## Method (gate 1)
 
@@ -62,14 +62,18 @@ Use `search_web` for each new pattern/component introduced: framework built-ins,
 Draft 2–3 genuinely different approaches with equal weight (including minimal-viable cut and, where low-cost, "do nothing").
 - **Design it twice (`standard` and `critical` rigor)**: when adding a module, service, or data model, dispatch two `design-explorer` subagents in parallel via `invoke_subagent` (`TypeName: "design-explorer"`, Gemini 4 Neon / `pro`), one structurally different shape each, blind to each other. Include each explorer's `WEAKEST POINT` verbatim.
 - **Production readiness**: fill required subsections for the rigor tier.
-- Put the direction to the user via `ask_question` (recommended first); write the chosen approach as `## Direction` and log `D-1`. For staged directions, write `### Stage 1` only and keep later stages as sketches in `## Status`.
+- Put the direction to the user via `ask_question` (recommended first); write the chosen approach as `## Direction` and log `D-1`. For staged directions, write `### Stage 1` only and keep later stages as sketches in `## Status`. The stage block carries three things the user approves with the proposal:
+  - `Estimate: N–M sprints` — how many sprints the stage should take, spikes included, at 5–8 points each, derived from what the stage `Delivers`. `/plan` holds its cut to the upper bound; a recut or amend that passes it must say why in the Plan record.
+  - Evidence items written as `<signal> — could change: <option>`. An item that could change no option decides nothing; cut it.
+  - `Evidence cost:` — how many of the stage's estimated sprints exist only to produce gate evidence (a spike, a measurement tool the stage would not otherwise build); `0` when the gate session collects the evidence itself by running the named commands and reading landed Completion Logs. A nonzero cost also needs the tool named in `Delivers:`.
+  - **Measure now, spike later**: if an Evidence item or the Estimate rests on a number you can get read-only right now (a baseline, a count), get it during drafting and cite it. A measurement that needs code that does not exist is a `kind: spike` sprint (one named question, a measurement, a decision) and counts in the Estimate and the Evidence cost. Never specify a spike for something a command run in the gate session answers.
 
 ### Step 4 — Self-review before showing the draft
-Number and write `docs/proposals/{NNN}-{kebab-title}.md` (and `record.md` for staged/critical), rate 0–10 against the checklist (file under 400 lines, `## Summary` written last, all decisions in `## Decisions`), and run:
+Number and write `docs/proposals/{NNN}-{kebab-title}.md` (and `record.md` for staged/critical), rate 0–10 against the checklist (file under 400 lines, `## Summary` written last, all decisions in `## Decisions`, stage block has `Estimate:` and — unless last — `Evidence cost:`, each Evidence item tied to an option), and run:
 ```bash
 node scripts/sprint/proposal-check.mjs docs/proposals/{NNN}-{kebab-title}.md
 ```
-Fix until exit 0 and paste its SUMMARY line.
+Fix until exit 0 and paste its SUMMARY line. The lint checks the `Estimate:` and `Evidence cost:` lines of any stage block that carries either; older stage blocks with neither pass unchanged.
 
 ### Step 5 — Draft review with the user
 (Interactive mode; skipped in gated mode.) Present the draft and confirm via `ask_question`: **"Looks right — proceed to reviewer"** (recommended) / **"Needs changes"**.
@@ -108,10 +112,11 @@ run_workflow(
 ## Gate flow (staged proposals)
 
 1. Run `node scripts/sprint/decisions.mjs --proposal NNN --since <plan-date>`, write back every `PENDING` line and any untagged sprint deviation that changed the proposal, then re-ground against landed `docs/sprints/done/` Completion Logs.
-2. Decide via `ask_question` using the stage's Gate spec verbatim with gathered evidence.
-3. Update stage state (`gate: [choice] YYYY-MM-DD`, or `status: stopped`), add `D-n` to `## Decisions`, append to `## Gate record`.
-4. Update body sections to current truth, elaborate the next stage's `### Stage` block, run `proposal-check.mjs` until exit 0.
-5. Commit `docs: proposal {NNN} — stage {k} gate: [choice]` and offer `/plan {NNN}`.
+2. **Collect the evidence in this session**: run each command the Gate's Evidence spec names and read each landed Completion Log it points to, and write what each returned against its Evidence line. This is a step of the gate flow, never a sprint. If collecting needs code that does not exist, that code belonged in the stage's `Delivers:` line: say so, do not decide on a guess, and route to `/plan amend NNN "<gap>"`; decide the gate once it has landed.
+3. Decide via `ask_question` using the stage's Gate spec verbatim with the gathered evidence quoted against it.
+4. Update stage state (`gate: [choice] YYYY-MM-DD`, or `status: stopped`), add `D-n` to `## Decisions`, append to `## Gate record`.
+5. Update body sections to current truth, elaborate the next stage's `### Stage` block (Delivers, `Estimate:`, assumption tested, Gate spec with options, Evidence items each tied to an option, and `Evidence cost:`), run `proposal-check.mjs` until exit 0.
+6. Commit `docs: proposal {NNN} — stage {k} gate: [choice]` and offer `/plan {NNN}`.
 
 ## Restructure flow (`/proposal NNN restructure`)
 

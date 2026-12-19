@@ -199,14 +199,28 @@ Rollback: {how it is undone, and what undoing costs}
      A block describes OUTCOMES and the decision that gates the next stage — never
      deliverables, file lists, or acceptance criteria (/plan produces those). The Gate's
      evidence must be a measurable signal (a metric, a count, a removed failure mode), not
-     vibes. Do NOT write a Status line here — state lives in the Status table. -->
+     vibes. Do NOT write a Status line here — state lives in the Status table.
+
+     Estimate: how many sprints the stage should take, as `N–M sprints`, sized at 5–8 points
+     each and counting any spike. Be honest about it: /plan holds its cut to the upper bound
+     and a recut or amend that goes past it must say why in the Plan record.
+     Evidence: write each item as `<signal> — could change: <option>`. An item that could
+     change no option is not evidence for this gate; cut it.
+     Evidence cost: the number of this stage's estimated sprints that exist only to produce
+     gate evidence (a spike, a measurement tool the stage would not otherwise build). 0 when
+     the gate session collects the evidence itself by running the named commands and reading
+     the landed Completion Logs. Approving the proposal approves this cost.
+     Both lines are required on a new stage block; the last stage has no gate and no
+     Evidence cost. -->
 
 ### Stage 1 — {name}
 - Delivers: {the outcome this stage puts in users' hands}
+- Estimate: {N–M sprints, spikes included}
 - Tests: {the riskiest assumption this stage proves or kills}
 - Gate: {the question to decide once this stage's sprints land}
   - Options: {A (recommended: why)}, {B}, {stop here}
-  - Evidence: {measurable signal(s) that decide it — how collected}
+  - Evidence: {signal — could change: option; …}
+  - Evidence cost: {N of this stage's estimated sprints exist only to produce gate evidence}
 
 ## Decisions
 
@@ -250,8 +264,10 @@ ADR; or "none apply — searched docs/decisions/ for [terms]"}
        requires it once status has left `draft`.
      ## Plan record — appended by /plan when it consumes this proposal. One dated entry
        per breakdown or recut: the sprints created, a requirement→sprint coverage map, a
-       scope-decisions table (ACCEPTED/DEFERRED/CUT with reasoning), review inputs
-       consumed, and a machine-checkable last line — exactly `NO UNRESOLVED DECISIONS`, or
+       scope-decisions table (ACCEPTED/DEFERRED/CUT with reasoning), a `Sizing:` line
+       (sprints under 5 points, each with its reason), an `Over estimate:` line when the
+       stage's sprint count passed its Estimate, review inputs consumed, and a
+       machine-checkable last line — exactly `NO UNRESOLVED DECISIONS`, or
        an `UNRESOLVED DECISIONS:` bullet list.
      ## Gate record — appended by /proposal's gate flow. One dated entry per gate: the
        evidence read against the Gate's evidence line, the option chosen, and the D-n

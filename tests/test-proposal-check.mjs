@@ -485,6 +485,38 @@ rejects("v2 row with too few cells", v2({ top: TABLE().replace("| 2 | warm resta
 rejects("v2 block with no row", v2({ top: TABLE(), mid: BLOCK1 + "### Stage 3 — Extra\n- Delivers: more\n\n" }), "stage-table-invalid");
 rejects("v2 Status line inside a block", v2({ top: TABLE(), mid: BLOCK1.replace("- Tests:", "- Status: pending\n- Tests:") }), "stage-table-invalid");
 rejects("v2 non-last stage without Gate", v2({ top: TABLE(), mid: BLOCK1.replace(GATE, "") }), "stage-gate-missing");
+// v1.33: a stage commits to a sprint estimate and says what its gate evidence costs. A stage
+// binds only once its block carries one of the two lines — pre-v1.33 proposals have neither.
+{
+  const COST = "\n  - Evidence cost: 1 of this stage's 3–5 sprints exists only to produce the gate evidence";
+  const EST = "- Delivers: faster reads\n- Estimate: 3–5 sprints, spikes included\n";
+  const newBlock = (est = EST, cost = COST) => BLOCK1.replace("- Delivers: faster reads\n", est).replace(GATE, GATE + cost);
+  const staged = (block) => v2({ top: TABLE(), mid: block });
+  const ok = run("v133-ok.md", staged(newBlock()));
+  check("v1.33: a stage with an Estimate and an Evidence cost passes", ok.code === 0, ok.out);
+  const zero = run("v133-zero.md", staged(newBlock(EST, "\n  - Evidence cost: 0 — the gate session collects it")));
+  check("v1.33: an Evidence cost of 0 passes", zero.code === 0, zero.out);
+  const single = run("v133-single.md", staged(newBlock("- Delivers: faster reads\n- Estimate: 4 sprints\n", "\n  - Evidence cost: 1 of 4")));
+  check("v1.33: a single-number estimate passes", single.code === 0, single.out);
+  const hyphen = run("v133-hyphen.md", staged(newBlock("- Delivers: faster reads\n- Estimate: 3-5 sprints\n")));
+  check("v1.33: a hyphen range passes", hyphen.code === 0, hyphen.out);
+  const last = run("v133-last.md", withReview(v2({ status: "active", top: TABLE("gate: A 2026-09-11", "planned (S-010..S-012)"), mid: newBlock() + "### Stage 2 — Persist\n- Delivers: warm restarts\n- Estimate: 2–3 sprints\n\n" })));
+  check("v1.33: the last stage needs no Evidence cost (it has no gate)", last.code === 0, last.out);
+  const v1 = run("v133-v1.md", proposal({ mid: STAGES(GATE + COST).replace("- Delivers: faster reads", EST.trimEnd()) }));
+  check("v1.33: a v1 proposal's stage blocks follow the same rules", v1.code === 0, v1.out);
+  rejects("v1.33 a gated stage with an Estimate and no Evidence cost", staged(newBlock(EST, "")), "evidence-cost-missing");
+  rejects("v1.33 an Evidence cost with no Estimate", staged(newBlock("- Delivers: faster reads\n")), "estimate-missing");
+  rejects("v1.33 an Estimate that is not a sprint count", staged(newBlock("- Delivers: faster reads\n- Estimate: about a month\n")), "estimate-malformed");
+  rejects("v1.33 an Estimate whose range runs backwards", staged(newBlock("- Delivers: faster reads\n- Estimate: 5–3 sprints\n")), "estimate-malformed");
+  rejects("v1.33 an Estimate of zero", staged(newBlock("- Delivers: faster reads\n- Estimate: 0 sprints\n", "\n  - Evidence cost: 0")), "estimate-malformed");
+  rejects("v1.33 an Evidence cost with no number", staged(newBlock(EST, "\n  - Evidence cost: some of them")), "evidence-cost-invalid");
+  rejects("v1.33 an Evidence cost larger than the whole estimate", staged(newBlock(EST, "\n  - Evidence cost: 6 of 5")), "evidence-cost-invalid");
+  // pre-existing proposals: neither line anywhere, and nothing fails
+  const old = run("v133-old.md", staged(BLOCK1));
+  check("v1.33: a stage block with neither line (written before v1.33) passes", old.code === 0 && !/estimate|evidence-cost/.test(old.out), old.out);
+  const mixed = run("v133-mixed.md", withReview(v2({ status: "active", top: TABLE("gate: A 2026-09-11", "planned (S-010..S-012)"), mid: BLOCK1 + "### Stage 2 — Persist\n- Delivers: warm restarts\n- Estimate: 2–3 sprints\n\n" })));
+  check("v1.33: an old stage 1 beside a new stage 2 — only the new block is held to the rules", mixed.code === 0, mixed.out);
+}
 // review record: status words, and where the record lives
 rejects("v2 review-missing past draft", v2({ status: "active" }), "review-missing");
 for (const s of ["rejected", "parked"]) {

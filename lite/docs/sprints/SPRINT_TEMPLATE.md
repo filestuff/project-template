@@ -23,7 +23,9 @@ touches: []
 # S-NNN: [Sprint Name]
 
 <!-- guide: docs/sprints/sprint-file-guide.md holds the rules for every section below.
-     Delete these guide comments when creating a sprint from this template. -->
+     Delete these guide comments when creating a sprint from this template.
+     Optional frontmatter key, not listed above: `kind: spike`, for a sprint that answers one
+     named question with a measurement (§Spikes). Leave the key out for an ordinary sprint. -->
 
 ## Context
 

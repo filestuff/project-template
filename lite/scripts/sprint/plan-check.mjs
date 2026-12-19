@@ -19,7 +19,8 @@
 //   duplicate-id            another file holds the same sprint number (any state)
 //   frontmatter-invalid     sprint is S-NNN and matches the filename prefix; story_points is
 //                           one of 1,2,3,5,8,13 (0/missing fails); risk (if present) low|high;
-//                           tier (if present) routine|standard|complex|critical; depends_on/blocks are flow
+//                           tier (if present) routine|standard|complex|critical; kind (if present)
+//                           spike (absent = an ordinary build sprint); depends_on/blocks are flow
 //                           arrays of S-NNN ids (a key that is absent counts as empty)
 //   dependency-unknown      a depends_on id has no sprint file anywhere
 //   dependency-rejected     a depends_on id lives in rejected/
@@ -78,6 +79,22 @@
 //                           record file's number is not mentioned in the latest entry — or,
 //                           when the latest entries are `— amend` entries (/plan amend), in
 //                           them or in the breakdown/recut entry they follow
+// Sizing rules (v1.33). They read the latest entry's heading for the sprints it cut — the
+// parenthesised ids, `(S-001..S-004)`, or the replacements after the arrow in a recut — and
+// bind ONLY what opts in, so every older record, sprint and proposal passes unchanged:
+//   - an entry opts in by carrying a `Sizing:` line (the planner writes one in every new entry);
+//   - a proposal stage opts in by carrying an `Estimate: N–M sprints` line in its stage block,
+//     which only a stage written under v1.33 has, and which also makes `Sizing:` mandatory.
+//   record-sizing-missing   the entry cut sprints of a stage whose block has an Estimate, but has
+//                           no `Sizing:` line
+//   record-undersized       the entry has a `Sizing:` line and cut a sprint under 5 points (a
+//                           `kind: spike` sprint and a `tags: [hardening]` sprint — the stage's
+//                           follow-up collector — are exempt) whose id the Sizing block does not
+//                           name with a reason of at least three words
+//   record-over-estimate    a stage the entry cut sprints for has an Estimate, and the sprints cut
+//                           for it so far (breakdown + every recut and amend; rejected ones not
+//                           counted) exceed its upper bound, with no `Over estimate:` line carrying
+//                           a reason in the entry
 //
 // Human output: `FAIL <rule> <S-NNN> L<n>: <excerpt>` / `WARN …` lines, then
 // `SUMMARY plan-check: <ok|FAILED> — <k> sprint(s), <n> failure(s), <w> warning(s)`.
@@ -324,6 +341,8 @@ for (const t of targets) {
     if (risk && !["low", "high"].includes(risk.value)) fail("frontmatter-invalid", risk.line, `risk: ${risk.value} — must be low | high`);
     const tier = fm.get("tier");
     if (tier && !["routine", "standard", "complex", "critical"].includes(tier.value)) fail("frontmatter-invalid", tier.line, `tier: ${tier.value} — must be routine | standard | complex | critical`);
+    const kind = fm.get("kind");
+    if (kind && !["", "null", "~", "spike"].includes(kind.value)) fail("frontmatter-invalid", kind.line, `kind: ${kind.value} — the only value is spike (leave the key out for an ordinary build sprint)`);
     for (const key of ["depends_on", "blocks"]) {
       const h = fm.get(key);
       if (!h) continue;
@@ -585,6 +604,134 @@ for (const t of targets) {
   for (const r of results) if (!color.has(r.id)) visit(r.id, r);
 }
 
+// --- sizing rules (v1.33) -----------------------------------------------------------------------------
+// See the header: these bind only a record entry that carries a `Sizing:` line, or a proposal
+// stage whose block carries an `Estimate:` line. Everything written before v1.33 has neither.
+const labelRe = (label) => new RegExp(`^\\s*(?:[-*]\\s*)?(?:\\*\\*)?${label}(?:\\*\\*)?:\\s*(.*)$`, "i");
+const indentOf = (l) => /^\s*/.exec(l)[0].length;
+const wordsOf = (t) => t.replace(/\bS-\d+\b/g, " ").replace(/\(\s*\d+\s*(?:pts?|points?)?\s*\)/gi, " ").replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter(Boolean).length;
+// A labelled line and what hangs under it: indented continuation lines and deeper bullets,
+// up to a blank line, a heading, or a sibling bullet.
+function labelBlock(doc, idxs, label) {
+  const re = labelRe(label);
+  const at = idxs.find((i) => re.test(doc.lines[i]));
+  if (at === undefined) return null;
+  const ind = indentOf(doc.lines[at]);
+  const out = [at];
+  for (let j = at + 1; j < doc.lines.length; j++) {
+    if (doc.isBlank(j) || doc.hset.has(j)) break;
+    if (indentOf(doc.lines[j]) <= ind && /^\s*[-*]\s/.test(doc.lines[j])) break;
+    out.push(j);
+  }
+  return { at, idx: out, text: out.map((i) => doc.lines[i]).join("\n") };
+}
+// The sprint ids a Plan record entry cut, from its heading: `(S-001..S-004)`, `(S-003)`, or the
+// replacements after the arrow in `recut (S-002 → S-006)`.
+function cutIds(heading) {
+  const m = /\(([^)]*S-\d+[^)]*)\)/.exec(heading);
+  if (!m) return [];
+  const arrow = /(?:→|->)/.exec(m[1]);
+  const part = arrow ? m[1].slice(arrow.index + arrow[0].length) : m[1];
+  const ids = [];
+  for (const r of part.matchAll(/S-(\d+)(?:\s*\.\.\s*S-(\d+))?/g)) {
+    const a = Number(r[1]);
+    const b = r[2] === undefined ? a : Number(r[2]);
+    for (let n = a; n <= b && n - a < 200; n++) ids.push(`S-${String(n).padStart(3, "0")}`);
+  }
+  return ids;
+}
+// `Estimate: 13–18 sprints` / `Estimate: 6 sprints` → {lo, hi}; anything else → null.
+function parseEstimate(text) {
+  const m = /^~?\s*(\d+)(?:\s*[–-]\s*(\d+))?\s+sprints?\b/i.exec(text.trim());
+  if (!m) return null;
+  const lo = Number(m[1]);
+  const hi = m[2] === undefined ? lo : Number(m[2]);
+  return lo >= 1 && hi >= lo ? { lo, hi } : null;
+}
+// stage id → {lo, hi} for every `### Stage k` block of the proposal that carries a valid Estimate.
+function stageEstimates(file) {
+  let raw;
+  try { raw = readFileSync(file, "utf8"); } catch { return new Map(); }
+  const d = parseDoc(stripComments(raw));
+  const stages = d.sectionOf("Stages", 2);
+  const out = new Map();
+  if (!stages) return out;
+  for (const h of d.headings) {
+    if (h.level !== 3 || h.i < stages.start || h.i >= stages.end) continue;
+    const id = /^stage\s*(\d+[a-z]?)\b/i.exec(h.title)?.[1]?.toLowerCase();
+    if (!id) continue;
+    const next = d.headings.find((x) => x.i > h.i && x.level <= 3);
+    const end = Math.min(next ? next.i : d.lines.length, stages.end);
+    const idxs = [];
+    for (let i = h.i + 1; i < end; i++) if (!d.fence[i]) idxs.push(i);
+    const b = labelBlock(d, idxs, "Estimate");
+    const est = b ? parseEstimate(d.lines[b.at].replace(labelRe("Estimate"), "$1")) : null;
+    if (est) out.set(id, est);
+  }
+  return out;
+}
+const hasTag = (id, tag) => {
+  const loc = (index.get(id) ?? []).find((l) => l.dir !== "rejected");
+  if (!loc) return false;
+  const fm = load(loc.file).fm;
+  const flow = /^\[(.*)\]$/.exec(fm.get("tags")?.value ?? "");
+  const tags = flow ? flow[1].split(",").map((t) => t.trim().replace(/^(["'])(.*)\1$/, "$2")) : fm.block("tags");
+  return tags.includes(tag);
+};
+const sprintField = (id, key) => {
+  const loc = (index.get(id) ?? []).find((l) => l.dir !== "rejected");
+  if (!loc) return null;
+  return load(loc.file).fm.get(key)?.value ?? null;
+};
+function sizingChecks({ doc, sec, subs, es, entry, owner, propFile, fail }) {
+  if (subs.length === 0) return;
+  const heading = doc.lines[subs[subs.length - 1].i];
+  const cut = cutIds(heading).filter((id) => (index.get(id) ?? []).some((l) => l.dir !== "rejected"));
+  const num = /^(\d+)/.exec(owner)?.[1];
+  const estimates = num ? stageEstimates(propFile) : new Map();
+  // The estimated stages this entry cut sprints for (sprint `proposal:` = this proposal, `stage:` = k).
+  const covered = new Set();
+  for (const id of cut) {
+    const p = sprintField(id, "proposal");
+    const st = sprintField(id, "stage");
+    if (num && p && /^\d+$/.test(p) && Number(p) === Number(num) && st && estimates.has(st.toLowerCase())) covered.add(st.toLowerCase());
+  }
+  const sizing = labelBlock(doc, entry, "Sizing");
+  if (covered.size > 0 && !sizing) {
+    fail("record-sizing-missing", es, `entry cuts sprints for stage ${[...covered].join(", ")}, which has an Estimate, but has no \`Sizing:\` line — state each sprint under 5 points with its reason, or that none is`);
+  }
+  if (sizing) {
+    for (const id of cut) {
+      const pts = Number(sprintField(id, "story_points"));
+      const kind = sprintField(id, "kind");
+      if (!(pts >= 1 && pts < 5) || kind === "spike" || hasTag(id, "hardening")) continue;
+      // The reason is what follows the id on its line: "S-002 (3) — S-003 is blocked on it and merging would hold it up".
+      const reasoned = sizing.idx.some((i) => {
+        const l = doc.lines[i].replace(labelRe("Sizing"), "$1");
+        const m = new RegExp(`\\b${id}\\b`).exec(l);
+        return m !== null && wordsOf(l.slice(m.index + id.length)) >= 3;
+      });
+      if (!reasoned) fail("record-undersized", sizing.at, `${id} is ${pts} points (under 5) and the Sizing block gives no reason — merge it into a neighbour, or say why it stands alone (e.g. "${id} (${pts}) — S-NNN is blocked on it and merging would hold that one up")`);
+    }
+  }
+  // Cumulative count per covered stage: every sprint cut for it, in any folder but rejected/.
+  for (const k of covered) {
+    const { lo, hi } = estimates.get(k);
+    let count = 0;
+    for (const id of index.keys()) {
+      const p = sprintField(id, "proposal");
+      const st = sprintField(id, "stage");
+      if (p && /^\d+$/.test(p) && Number(p) === Number(num) && st && st.toLowerCase() === k) count++;
+    }
+    if (count <= hi) continue;
+    const over = labelBlock(doc, entry, "Over estimate");
+    const range = lo === hi ? `${hi}` : `${lo}–${hi}`;
+    if (!over || wordsOf(over.text.replace(labelRe("Over estimate"), "$1")) < 3) {
+      fail("record-over-estimate", over ? over.at : es, `stage ${k}: ${count} sprints cut so far (rejected excluded) against an estimate of ${range} — add an \`Over estimate:\` line to this entry giving the reason, or merge sprints`);
+    }
+  }
+}
+
 // --- plan record ---------------------------------------------------------------------------------------
 let record = null;
 let recordFailures = 0;
@@ -596,8 +743,11 @@ if (recordArg !== null) {
   // `owner` names the proposal the record belongs to (its number drives coverage-ghost);
   // `rf` becomes the file the record is actually read from.
   let owner = basename(rf);
-  if (owner === "record.md") owner = basename(dirname(rf));
-  else {
+  let propFile = rf; // the proposal document (its stage blocks carry the Estimate lines)
+  if (owner === "record.md") {
+    owner = basename(dirname(rf));
+    propFile = join(dirname(dirname(rf)), `${owner}.md`);
+  } else {
     const side = join(rf.replace(/\.md$/i, ""), "record.md");
     let sideRaw = null;
     try { sideRaw = readFileSync(side, "utf8"); } catch { /* no record folder */ }
@@ -636,6 +786,7 @@ if (recordArg !== null) {
       if (u !== -1 && bullets) fail("record-unresolved", u, "Plan record lists UNRESOLVED DECISIONS — resolve them before execution");
       else fail("record-sentinel-missing", last === -1 ? sec.heading : last, "Plan record must end with exactly `NO UNRESOLVED DECISIONS` (or an `UNRESOLVED DECISIONS:` bullet list)");
     }
+    sizingChecks({ doc, sec, subs, es, entry, owner, propFile, fail });
   }
   // coverage-ghost: backlog mode only
   if (!explicit && sec) {
