@@ -53,7 +53,7 @@ backlog sprint.
 | `reserve-wave.sh [--train] S-A S-B… \| --drop W-<id> S-NNN \| --release W-<id>` | Locked wave reservation: mints `W-<id>`, writes `wave:` into backlog members so concurrent sessions can't take them or overlapping claims. Members must be pairwise disjoint unless `--train` | 2 = member gone/reserved/overlap, 3 = committed, push withheld, 75 = busy |
 | `merge-sprint.sh prepare\|land\|finish\|abort <branch>` | The locked completion (merge queue); `land`/`finish` take `--sprints S-A,S-B,…` in train mode to land a whole segment in one merge + one completion commit. `finish` never pushes | 3 = re-run gate, 4 = author docs, 5 = incomplete record, 6 = outside claims, 7 = full gate red at land (scoped gate configured), 75 = busy |
 | `frontmatter.mjs get\|set` | Read/write sprint frontmatter fields round-trip-safely | |
-| `plan-route.mjs S-NNN… [--json]` | Per wave member: `skip`, `audit` (cold-read first, planner only if it fails) or `plan` (stale, thin or never cut by `/plan`), with the reason. Read-only; an error prints `plan` | exits 0 (1 = usage) |
+| `plan-route.mjs S-NNN… [--json]` | Per wave member: `skip`, `audit` (cold-read first, planner only if it fails) or `plan` (stale, thin, never cut by `/plan`, or `risk: high`), with the reason. Read-only; an error prints `plan` | exits 0 (1 = usage) |
 | `push-main.sh [--wait <secs>] [--expect <ids>] [--allow-foreign]` | The only code-bearing pusher: classifies the range by sprint id **before** pushing; with `--expect`, refuses another sprint's code; guards against a `[skip ci]` HEAD hiding a code push; prints the `verify-ci.sh` command | 2 = FOREIGN code (ask before `--allow-foreign`), 75 = busy |
 | `ledger-push.sh <root> <branch>` | Ledger-only push used by the lifecycle scripts (caller holds the lock): pushes only if every unpushed commit is `docs/`/`.claude/` | 3 = withheld (code on local main), 1 = error |
 | `verify-ci.sh <sha> --base <old>` | Waits for the required CI workflows (`ci-gates.json`) + optional deploy; fails closed | 0 = green, 1 = red, 2 = not verifiable (not green) |
@@ -335,7 +335,7 @@ Run the backlog's parallel-safe work as a **rolling wave**. **Defer to
    (`docs/DECISION_POLICY.md` — gated by default) and the push policy in the same
    confirmation; **reserve** the roster (`reserve-wave.sh` — checkpoint P1).
 3. **Plan**: first `node scripts/sprint/plan-route.mjs <roster ids>` — each member is `skip`,
-   `audit` or `plan`. Then one `plan-flow` workflow run in a planning worktree, passing each
+   `audit` or `plan` (`risk: high` is always `plan`). Then one `plan-flow` workflow run in a planning worktree, passing each
    member's route — per member a `brief-auditor` cold read and a `sprint-planner` (the
    planner first on `plan`; only when the audit fails on `audit`), and `arbiter` rulings on
    open questions.

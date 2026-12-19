@@ -58,7 +58,7 @@ const lines = (n) => `${Array.from({ length: n }, (_, i) => `line ${i + 1}`).joi
 
 // A brief that passes plan-check and has every section filled. `touches` defaults to the
 // two source files it names; override pieces to break one thing at a time.
-function brief({ id, planDate = "null", touches, depends = "[]", why = "Callers wait on a cold cache; after this they hit a warm one.", cite = "src/ref.js:2-4", deliverable, verification, extra = "", tier = "standard" } = {}) {
+function brief({ id, planDate = "null", touches, depends = "[]", why = "Callers wait on a cold cache; after this they hit a warm one.", cite = "src/ref.js:2-4", deliverable, verification, extra = "", tier = "standard", risk = "low" } = {}) {
   const n = String(Number(id.replace("S-", "")));
   const own = `src/m${n}.js`;
   const t = touches ?? [own, `tests/m${n}.test.js`];
@@ -74,7 +74,7 @@ depends_on: ${depends}
 blocks: []
 tags: []
 story_points: 3
-risk: low
+risk: ${risk}
 tier: ${tier}
 tier_reason: null
 plan_date: ${planDate}
@@ -206,6 +206,14 @@ expect("audit", repo, "S-020", "audit", /fresh \/plan brief/);
   commit(repo, "sprint: reserve wave W-20261201-abcd — S-020 [skip ci]");
   expect("a wave: reservation commit does not move the brief's date", repo, "S-020", "audit");
 }
+
+// ---- plan: risk: high is never audit-first; a certified one still skips --------------------------------
+addBrief(repo, "S-014", { risk: "high" });
+expect("risk: high goes to the planner", repo, "S-014", "plan", /^risk-high/);
+addBrief(repo, "S-015", { risk: "high", planDate: "2026-12-01" });
+expect("a certified risk: high member still skips", repo, "S-015", "skip");
+addBrief(repo, "S-016", { risk: "low" });
+expect("risk: low is unaffected", repo, "S-016", "audit");
 
 // ---- plan: touches empty ----------------------------------------------------------------------------
 addBrief(repo, "S-021", { touches: [] });

@@ -152,6 +152,9 @@ def agy_tier(role_spec, default="pro"):
 
 planner_model = agy_tier(roles.get("planner"), "pro")
 auditor_model = agy_tier(roles.get("brief-auditor"), "flash")
+# The audit route's first read stands in for the planner: routing.json's `brief-auditor-first` role,
+# else the auditor's own model. Antigravity routes the model only, so there is no effort to raise here.
+auditor_first_model = agy_tier(roles.get("brief-auditor-first") or roles.get("brief-auditor"), "flash")
 arbiter_model = agy_tier(roles.get("arbiter"), "pro")
 
 log(f"planning {len(members)} member(s) of {wave_id} ({autonomy})")
@@ -218,7 +221,7 @@ async def run_audit(m, round_num, on_audit_route=False):
             schema=AUDIT_ROUTE_SCHEMA if on_audit_route else AUDIT_SCHEMA,
             role=f"audit:{m['sprint']}{suffix}",
             type_name="brief-auditor",
-            model=auditor_model,
+            model=auditor_first_model if on_audit_route else auditor_model,
         )
     except Exception:
         return None

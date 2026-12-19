@@ -266,7 +266,10 @@ or cannot run, treat every member as `plan`.
   without that cold read.
 - **`plan`** — the brief is stale (a `touches:` path, a cited path, or a dependency changed
   or landed after it was written), thin (an empty or template-text section, or a lint
-  failure), has no `touches:`, or was never cut by `/plan`. The planner runs first, as before.
+  failure), has no `touches:`, was never cut by `/plan`, or is `risk: high` (an already
+  certified high-risk member still `skip`s). On a high-risk brief the planner proves the
+  safety fact by running something; the auditor only checks that it is stated. The planner
+  runs first, as before.
 
 Pass each non-skipped member's route to `plan-flow` (2b). 2c can still pull a `skip` or
 `audit` member back to a planner (a CROSS_SPRINT signal that implicates it): re-launch
@@ -308,7 +311,9 @@ member runs Plan then Audit; an `audit` member runs Audit first and Plan only if
    the planner would have: it spot-checks the brief's citations and symbols, confirms
    `touches:` covers the `Files:` lists, and confirms the `tier:` (a tier it cannot confirm,
    or a citation that does not resolve, is a blocking item). `SUFFICIENT` certifies the brief
-   with **no planner run**. `INSUFFICIENT` sends the member to the planner — a full pass,
+   with **no planner run**. That first read runs at the `brief-auditor-first` effort in
+   `routing.json` (`high`), above the ordinary audit's, because it carries the planner's
+   verification. `INSUFFICIENT` sends the member to the planner — a full pass,
    given the auditor's blocking list — then one re-audit.
 3. **Decide** (gated runs) — each open question goes to the `arbiter`, which classifies
    it under `docs/DECISION_POLICY.md`. On the audit route the questions are the ones the

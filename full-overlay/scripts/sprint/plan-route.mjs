@@ -18,6 +18,8 @@
 //          signal is a planner report and cannot be seen here — the orchestrator re-routes
 //          a skipped member to `plan` when one implicates it.)
 //   plan   the brief is stale or thin, or it was never cut by /plan:
+//            risk-high            `risk: high` — checked after skip, so a certified high-risk
+//                                 member still skips
 //            touches-empty        `touches:` has no entries
 //            uncommitted          the sprint file differs from what is committed
 //            no-plan-provenance   no commit that touched the file has `(from /plan` in its
@@ -283,6 +285,9 @@ function routeMember(root, id) {
     return { route: "skip", reason: `plan_date ${planDate}, no dependency landed since, touches populated` };
   }
 
+  // On a high-risk brief the planner proves the safety fact by running something; the auditor
+  // only checks it is present and specific. So high risk is never audit-first.
+  if (fields.risk === "high") return { route: "plan", reason: "risk-high: the planner proves the safety fact by running it; the auditor only checks it is stated" };
   if (touches.length === 0) return { route: "plan", reason: "touches-empty: `touches:` has no entries" };
   if (git(root, ["status", "--porcelain", "--", found.rel]).trim() !== "") return { route: "plan", reason: "uncommitted: the sprint file differs from what is committed" };
 

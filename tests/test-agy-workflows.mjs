@@ -289,6 +289,13 @@ for (const rel of SCRIPTS) {
   eq(r.result?.certified_by_audit, [{ sprint: "S-001", tier: "standard", tier_reason: "follows src/a.js:3" }], "plan_flow.py audit route: the orchestrator is told to stamp plan_date");
   eq([r.result?.verdicts[0].verdict, r.result?.verdicts[0].planner_ran, r.result?.uncertified], ["READY", false, []], "plan_flow.py audit route: verdict shaped like a planner's");
 
+  // routing.json's brief-auditor-first routes the audit route's first read only (model only under Antigravity)
+  r = runPyWorkflow("full-overlay/.agents/workflows/plan_flow.py", {
+    args: { ...base([member("S-001", "audit")]), routing: { ...ROUTING, roles: { ...ROUTING.roles, "brief-auditor-first": { model: "opus", effort: "high" } } } },
+    agents: [{ type_name: "brief-auditor", once: true, returns: { ...insufficient } }, { type_name: "sprint-planner", returns: ready }, { type_name: "brief-auditor", returns: sufficient }],
+  });
+  eq(r.calls.filter((c) => c.type_name === "brief-auditor").map((c) => c.model), ["pro", "flash"], "plan_flow.py audit route: brief-auditor-first sets the first read's model; the re-audit keeps the auditor's");
+
   // audit route, insufficient: planner with the blocking list, one re-audit
   r = runPyWorkflow("full-overlay/.agents/workflows/plan_flow.py", {
     args: base([member("S-001", "audit")]),

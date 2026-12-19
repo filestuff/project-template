@@ -144,6 +144,9 @@ const autonomy = args.autonomy || 'gated'
 if (!Array.isArray(members) || members.length === 0) throw new Error('args.members must be a non-empty array')
 const roles = (routing && routing.roles) || {}
 const pick = (r) => (r ? { ...(r.model ? { model: r.model } : {}), ...(r.effort ? { effort: r.effort } : {}) } : {})
+// The audit route's first read stands in for the planner, so it runs at `high` effort: the
+// `brief-auditor-first` role in routing.json, else the `brief-auditor` model at `high`.
+const firstAuditRole = roles['brief-auditor-first'] || { ...(roles['brief-auditor'] || {}), effort: 'high' }
 log(`planning ${members.length} member(s) of ${waveId} (${autonomy})`)
 
 const plannerPrompt = (m, repair, findings) =>
@@ -183,7 +186,7 @@ ${
 Cold-read the brief as the agent that must execute it and return your verdict via the structured output.`
 
 const audit = (m, round, onAuditRoute) =>
-  agent(auditPrompt(m, onAuditRoute), { agentType: 'brief-auditor', schema: onAuditRoute ? AUDIT_ROUTE_SCHEMA : AUDIT_SCHEMA, label: `audit:${m.sprint}${round > 1 ? ' (re-audit)' : ''}`, phase: 'Audit', ...pick(roles['brief-auditor']) })
+  agent(auditPrompt(m, onAuditRoute), { agentType: 'brief-auditor', schema: onAuditRoute ? AUDIT_ROUTE_SCHEMA : AUDIT_SCHEMA, label: `audit:${m.sprint}${round > 1 ? ' (re-audit)' : ''}`, phase: 'Audit', ...pick(onAuditRoute ? firstAuditRole : roles['brief-auditor']) })
 
 const certifiable = (v) => v.verdict === 'READY' || v.verdict === 'READY_WITH_QUESTIONS'
 

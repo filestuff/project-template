@@ -304,7 +304,15 @@ for (const rel of scripts) {
     r = await run(c, withRoute(["S-001"], "audit"), (o) => (o.agentType === "brief-auditor" ? aud("SUFFICIENT") : verdict("READY")));
     eq(types(r), ["audit:S-001"], "plan-flow audit route: a SUFFICIENT audit certifies with no planner run");
     check(r.calls[0].prompt.includes("Route: audit") && r.calls[0].prompt.includes("Audit route"), "plan-flow audit route: the auditor is told it stands in for the planner");
-    eq(r.calls.map((x) => [x.agentType, x.model, x.effort]), [["brief-auditor", "sonnet", "medium"]], "plan-flow audit route: the auditor keeps its routed model and effort");
+    eq(r.calls.map((x) => [x.agentType, x.model, x.effort]), [["brief-auditor", "sonnet", "high"]], "plan-flow audit route: the first read keeps the routed model and runs at high effort (default when routing.json has no brief-auditor-first)");
+    r = await run(c, { ...withRoute(["S-001"], "audit"), routing: { roles: { ...ROUTING.roles, "brief-auditor-first": { model: "opus", effort: "xhigh" } } } }, () => aud("SUFFICIENT"));
+    eq(r.calls.map((x) => [x.model, x.effort]), [["opus", "xhigh"]], "plan-flow audit route: routing.json's brief-auditor-first overrides the default");
+    r = await run(c, { ...withRoute(["S-001"], "audit"), routing: undefined }, () => aud("SUFFICIENT"));
+    eq(r.calls.map((x) => [x.model, x.effort]), [[undefined, "high"]], "plan-flow audit route: without routing the effort is still high and the model is the definition's");
+    {
+      const shipped = JSON.parse(readFileSync(join(REPO, "full-overlay/scripts/sprint/routing.json"), "utf8")).roles;
+      eq([shipped["brief-auditor-first"]?.model === shipped["brief-auditor"].model, shipped["brief-auditor-first"]?.effort, shipped["brief-auditor"].effort], [true, "high", "medium"], "routing.json: brief-auditor-first is the auditor's model at high, the ordinary audit stays medium");
+    }
     eq(r.result?.verdicts.map((v) => [v.sprint, v.verdict, v.tier, v.route, v.planner_ran, v.audit.verdict]), [["S-001", "READY", "standard", "audit", false, "SUFFICIENT"]], "plan-flow audit route: the verdict is shaped like a planner's, with route and planner_ran");
     eq(r.result?.routes, [{ sprint: "S-001", route: "audit", planner_ran: false, outcome: "audit-only" }], "plan-flow audit route: the return says which route and that no planner ran");
     eq([r.result?.certified_by_audit, r.result?.uncertified, r.result?.missing], [[{ sprint: "S-001", tier: "standard", tier_reason: "follows src/a.js:3 — same shape" }], [], []], "plan-flow audit route: the orchestrator is told to stamp plan_date for it");
@@ -314,6 +322,7 @@ for (const rel of scripts) {
     eq(seenSchema?.required.includes("tier") && seenSchema?.required.includes("questions"), true, "plan-flow audit route: the auditor is dispatched with the audit-route schema");
     r = await run(c, withRoute(["S-001"], "plan"), (o) => ((seenSchema = o.agentType === "brief-auditor" ? o.schema : seenSchema), o.agentType === "brief-auditor" ? audit("SUFFICIENT") : verdict("READY")));
     eq(seenSchema?.required.includes("tier"), false, "plan-flow plan route: the plain audit schema, as before");
+    eq(r.calls.filter((x) => x.agentType === "brief-auditor").map((x) => [x.model, x.effort]), [["sonnet", "medium"]], "plan-flow plan route: the audit stays at the routed medium effort");
 
     // the auditor's open questions reach the arbiter, with no planner in between
     r = await run(c, withRoute(["S-001"], "audit"), (o) => {
@@ -334,6 +343,7 @@ for (const rel of scripts) {
     eq(types(r), ["audit:S-001", "plan:S-001", "audit:S-001 (re-audit)"], "plan-flow audit route: insufficient → one planner pass → one re-audit");
     check(r.calls[1].prompt.includes("A cold-read audit came first") && r.calls[1].prompt.includes("which table?") && !r.calls[1].prompt.includes("Audit-repair mode"), "plan-flow audit route: the planner runs its full pass and is handed the blocking list");
     check(r.calls[0].prompt.includes("Route: audit") && !r.calls[2].prompt.includes("Route: audit"), "plan-flow audit route: only the first read is on the audit route");
+    eq(r.calls.filter((x) => x.agentType === "brief-auditor").map((x) => x.effort), ["high", "medium"], "plan-flow audit route: the re-audit after the planner is back at the routed medium effort");
     eq(r.result?.routes, [{ sprint: "S-001", route: "audit", planner_ran: true, outcome: "audit-then-planned" }], "plan-flow audit route: the return says the planner ran");
     eq([r.result?.certified_by_audit, r.result?.uncertified], [[], []], "plan-flow audit route: a planned-then-audited brief is not stamped by the orchestrator (the planner set plan_date)");
 
