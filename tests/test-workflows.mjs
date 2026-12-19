@@ -296,6 +296,92 @@ for (const rel of scripts) {
     }
     check(/required: \[[^\]]*'proposal_drift'/.test(c.src), "plan-flow: the verdict schema requires proposal_drift");
 
+    // ---- routes (plan-route.mjs): `audit` reads cold first, the planner only if it fails ----
+    const withRoute = (ids, route, extra = {}) => ({ ...args(ids, extra), members: ids.map((x) => ({ sprint: x, file: `/r/wt/${x}.md`, landedSince: "none", ...(route ? { route } : {}) })) });
+    const aud = (v, blocking = [], extra = {}) => ({ verdict: v, lint: "SUMMARY plan-check: ok", blocking, assumptions: [], tier: "standard", tier_reason: "follows src/a.js:3 — same shape", questions: [], ...extra });
+
+    // sufficient on the audit route: no planner at all
+    r = await run(c, withRoute(["S-001"], "audit"), (o) => (o.agentType === "brief-auditor" ? aud("SUFFICIENT") : verdict("READY")));
+    eq(types(r), ["audit:S-001"], "plan-flow audit route: a SUFFICIENT audit certifies with no planner run");
+    check(r.calls[0].prompt.includes("Route: audit") && r.calls[0].prompt.includes("Audit route"), "plan-flow audit route: the auditor is told it stands in for the planner");
+    eq(r.calls.map((x) => [x.agentType, x.model, x.effort]), [["brief-auditor", "sonnet", "medium"]], "plan-flow audit route: the auditor keeps its routed model and effort");
+    eq(r.result?.verdicts.map((v) => [v.sprint, v.verdict, v.tier, v.route, v.planner_ran, v.audit.verdict]), [["S-001", "READY", "standard", "audit", false, "SUFFICIENT"]], "plan-flow audit route: the verdict is shaped like a planner's, with route and planner_ran");
+    eq(r.result?.routes, [{ sprint: "S-001", route: "audit", planner_ran: false, outcome: "audit-only" }], "plan-flow audit route: the return says which route and that no planner ran");
+    eq([r.result?.certified_by_audit, r.result?.uncertified, r.result?.missing], [[{ sprint: "S-001", tier: "standard", tier_reason: "follows src/a.js:3 — same shape" }], [], []], "plan-flow audit route: the orchestrator is told to stamp plan_date for it");
+    check(/required: \[[^\]]*'tier', 'tier_reason', 'questions'\]/.test(c.src) || /AUDIT_ROUTE_SCHEMA = \{[\s\S]*'tier', 'tier_reason', 'questions'/.test(c.src), "plan-flow: the audit-route schema requires tier, tier_reason and questions");
+    let seenSchema;
+    r = await run(c, withRoute(["S-001"], "audit"), (o) => ((seenSchema = o.schema), aud("SUFFICIENT")));
+    eq(seenSchema?.required.includes("tier") && seenSchema?.required.includes("questions"), true, "plan-flow audit route: the auditor is dispatched with the audit-route schema");
+    r = await run(c, withRoute(["S-001"], "plan"), (o) => ((seenSchema = o.agentType === "brief-auditor" ? o.schema : seenSchema), o.agentType === "brief-auditor" ? audit("SUFFICIENT") : verdict("READY")));
+    eq(seenSchema?.required.includes("tier"), false, "plan-flow plan route: the plain audit schema, as before");
+
+    // the auditor's open questions reach the arbiter, with no planner in between
+    r = await run(c, withRoute(["S-001"], "audit"), (o) => {
+      if (o.agentType === "brief-auditor") return aud("SUFFICIENT", [], { questions: [Q("Q-A")] });
+      if (o.agentType === "arbiter") return { class: "taste", decision: "a", principle: "KISS", rejected: "b", undo: "swap", record: "- 2026-12-15 (wave, taste, arbiter): a" };
+      return verdict("READY");
+    });
+    eq(types(r), ["audit:S-001", "decide:S-001:Q-A"], "plan-flow audit route: open questions go to the arbiter without a planner");
+    eq([r.result?.verdicts[0].verdict, r.result?.decided.length, r.result?.certified_by_audit.length], ["READY_WITH_QUESTIONS", 1, 1], "plan-flow audit route: a brief with decision-ready questions is READY_WITH_QUESTIONS");
+    check(r.calls[1].prompt.includes("A brief-auditor found this question open"), "plan-flow audit route: the arbiter is told who raised the question");
+
+    // insufficient → the planner, given the auditor's list, then exactly one re-audit
+    audits = 0;
+    r = await run(c, withRoute(["S-001"], "audit"), (o) => {
+      if (o.agentType === "brief-auditor") return ++audits === 1 ? aud("INSUFFICIENT", ["deliverable 2 — which table?"]) : audit("SUFFICIENT");
+      return verdict("READY");
+    });
+    eq(types(r), ["audit:S-001", "plan:S-001", "audit:S-001 (re-audit)"], "plan-flow audit route: insufficient → one planner pass → one re-audit");
+    check(r.calls[1].prompt.includes("A cold-read audit came first") && r.calls[1].prompt.includes("which table?") && !r.calls[1].prompt.includes("Audit-repair mode"), "plan-flow audit route: the planner runs its full pass and is handed the blocking list");
+    check(r.calls[0].prompt.includes("Route: audit") && !r.calls[2].prompt.includes("Route: audit"), "plan-flow audit route: only the first read is on the audit route");
+    eq(r.result?.routes, [{ sprint: "S-001", route: "audit", planner_ran: true, outcome: "audit-then-planned" }], "plan-flow audit route: the return says the planner ran");
+    eq([r.result?.certified_by_audit, r.result?.uncertified], [[], []], "plan-flow audit route: a planned-then-audited brief is not stamped by the orchestrator (the planner set plan_date)");
+
+    // still insufficient after the planner → uncertified, no third read
+    r = await run(c, withRoute(["S-001"], "audit"), (o) => (o.agentType === "brief-auditor" ? aud("INSUFFICIENT", ["x"]) : verdict("READY")));
+    eq([types(r), r.result?.uncertified], [["audit:S-001", "plan:S-001", "audit:S-001 (re-audit)"], ["S-001"]], "plan-flow audit route: insufficient twice is uncertified, with no further round");
+
+    // the planner says NOT_READY after a failed audit: not audited again
+    audits = 0;
+    r = await run(c, withRoute(["S-001"], "audit"), (o) => (o.agentType === "brief-auditor" ? aud("INSUFFICIENT", ["x"]) : verdict("NOT_READY")));
+    eq([types(r), r.result?.verdicts[0].audit], [["audit:S-001", "plan:S-001"], null], "plan-flow audit route: NOT_READY from the planner is not re-audited");
+
+    // a dead auditor on the audit route falls back to the planner, then the usual audit
+    audits = 0;
+    r = await run(c, withRoute(["S-001"], "audit"), (o) => {
+      if (o.agentType === "brief-auditor") return ++audits === 1 ? null : audit("SUFFICIENT");
+      return verdict("READY");
+    });
+    eq(types(r), ["audit:S-001", "plan:S-001", "audit:S-001"], "plan-flow audit route: an auditor that never returns is not a certificate — the planner runs, then a normal audit");
+    check(!r.calls[1].prompt.includes("A cold-read audit came first"), "plan-flow audit route: no auditor list to hand the planner when the auditor died");
+    eq(r.result?.routes[0].outcome, "audit-then-planned", "plan-flow audit route: that member is reported as having needed the planner");
+
+    // a dead planner after a failed audit is `missing`, as before
+    r = await run(c, withRoute(["S-001"], "audit"), (o) => (o.agentType === "brief-auditor" ? aud("INSUFFICIENT", ["x"]) : null));
+    eq([r.result?.missing, r.result?.verdicts.length], [["S-001"], 0], "plan-flow audit route: a dead planner is reported missing");
+
+    // no route / route "plan" / any other value = today's behaviour exactly
+    for (const route of [undefined, "plan", "skip", "bogus"]) {
+      r = await run(c, withRoute(["S-001"], route), (o) => (o.agentType === "brief-auditor" ? audit("SUFFICIENT") : verdict("READY")));
+      eq(types(r), ["plan:S-001", "audit:S-001"], `plan-flow: route ${JSON.stringify(route)} runs the planner first, as before routes existed`);
+      check(!r.calls[1].prompt.includes("Route: audit"), `plan-flow: route ${JSON.stringify(route)} does not tell the auditor it is on the audit route`);
+      eq(r.result?.routes, [{ sprint: "S-001", route: "plan", planner_ran: true, outcome: "planned" }], `plan-flow: route ${JSON.stringify(route)} is reported as planned`);
+    }
+
+    // members are independent: one audit-only, one planned, one audit-then-planned
+    const seen = {};
+    r = await run(c, { ...args(["S-001", "S-002", "S-003"]), members: [{ sprint: "S-001", file: "/r/wt/S-001.md", route: "audit" }, { sprint: "S-002", file: "/r/wt/S-002.md", route: "plan" }, { sprint: "S-003", file: "/r/wt/S-003.md", route: "audit" }] }, (o) => {
+      const sp = o.label.split(":")[1].split(" ")[0];
+      if (o.agentType === "brief-auditor") {
+        seen[sp] = (seen[sp] || 0) + 1;
+        return sp === "S-003" && seen[sp] === 1 ? aud("INSUFFICIENT", ["gap"]) : sp === "S-001" ? aud("SUFFICIENT") : audit("SUFFICIENT");
+      }
+      return verdict("READY");
+    });
+    eq(r.result?.routes.map((x) => [x.sprint, x.outcome]), [["S-001", "audit-only"], ["S-002", "planned"], ["S-003", "audit-then-planned"]], "plan-flow: each member takes its own route in one run");
+    eq(r.calls.filter((x) => x.agentType === "sprint-planner").length, 2, "plan-flow: the planner ran for two of three members");
+    eq(r.result?.certified_by_audit.map((x) => x.sprint), ["S-001"], "plan-flow: only the audit-only member is for the orchestrator to stamp");
+
     r = await run(c, { ...args([]), members: [] }, () => null);
     check(r.error instanceof Error, "plan-flow: empty roster throws");
     // the planner must return the tier it assigned and why — the schema enforces it

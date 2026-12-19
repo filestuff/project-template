@@ -248,30 +248,49 @@ can neither reserve them nor reserve/start anything whose `touches:` overlap the
 The sprint file is each execution subagent's **entire brief** — a thin file makes a thin
 agent. This step brings every member's file to execution-ready before anything starts.
 
-**2a — Skip check (mechanical, no body reads).** A member skips the planning subagent iff
-ALL hold: `plan_date` is set; no `depends_on` sprint has `end_date` after it (i.e. not
-`⚠ stale plan`); `touches:` is populated; and no cross-sprint signal implicates it (2c). For
-skipped members, still grep their unchecked `## Open Questions` items (`- [ ]` lines) and
-feed any into the decision round (2e). A wave planned just-in-time via `/sprint plan`
-typically skips everything; later waves typically re-plan — that is the intended cost
-profile. If **every** member skips, no planning worktree is needed — go straight to 2e.
+**2a — Route (mechanical, no body reads).** One call for the whole wave, from the primary
+checkout, before the planning worktree exists:
+`node scripts/sprint/plan-route.mjs S-A S-B …`. It prints one line per member — `skip`,
+`audit` or `plan` — with its reason, and reads only git history and the files; it never fails
+(an error for a member prints `plan` with the error as the reason). If the script is missing
+or cannot run, treat every member as `plan`.
+
+- **`skip`** — the old skip conditions, unchanged: `plan_date` is set, no `depends_on` sprint
+  has `end_date` after it (i.e. not `⚠ stale plan`), `touches:` is populated. For skipped
+  members, still grep their unchecked `## Open Questions` items (`- [ ]` lines) and feed any
+  into the decision round (2e). A wave planned just-in-time via `/sprint plan` typically
+  skips everything.
+- **`audit`** — a fresh brief that `/plan` cut: nothing it stands on has changed on `main`
+  since it was last written, and no section is thin. A `brief-auditor` cold-reads it
+  **first**; the planner runs only if the audit finds it insufficient. Nothing is certified
+  without that cold read.
+- **`plan`** — the brief is stale (a `touches:` path, a cited path, or a dependency changed
+  or landed after it was written), thin (an empty or template-text section, or a lint
+  failure), has no `touches:`, or was never cut by `/plan`. The planner runs first, as before.
+
+Pass each non-skipped member's route to `plan-flow` (2b). 2c can still pull a `skip` or
+`audit` member back to a planner (a CROSS_SPRINT signal that implicates it): re-launch
+`plan-flow` for it with `route: "plan"`. If **every** member skips, no planning worktree is
+needed — go straight to 2e.
 
 **2b — Planning pass (one workflow run, in a planning worktree).** First create the wave's
 planning worktree:
 `git worktree add .claude/worktrees/wave-W-<id>-plan -b wave-W-<id>-plan main`.
-Then launch the **`plan-flow`** workflow over the non-skipped members:
+Then launch the **`plan-flow`** workflow over the non-skipped members, each with its 2a route:
 
 ```
 Workflow({ name: "plan-flow", args: {
   waveId: "W-<id>", repoRoot: "<abs repo root>", autonomy: "<gated | interactive>",
   rosterSummary: "S-AAA touches [...]; S-BBB touches [...]",
   members: [{ sprint: "S-NNN", file: "<abs backlog-file path INSIDE the planning worktree>",
-              landedSince: "S-CCC (docs/sprints/done/…), …" }],     // or "none"
+              landedSince: "S-CCC (docs/sprints/done/…), …",      // or "none"
+              route: "<audit | plan — from 2a>" }],                // absent = "plan"
   routing: <the parsed contents of scripts/sprint/routing.json>
 } })
 ```
 
-Each member flows on its own through three stages — no member waits for another:
+Each member flows on its own through three stages — no member waits for another. A `plan`
+member runs Plan then Audit; an `audit` member runs Audit first and Plan only if it fails:
 
 1. **Plan** — a `sprint-planner` verifies and deepens the member's file against current
    code, and **assigns its `tier:`** — how hard the work is, which decides the model and
@@ -285,16 +304,30 @@ Each member flows on its own through three stages — no member waits for anothe
    that does not hold is a blocking item). A planner
    cannot certify the brief it wrote: its `plan_date` is provisional until a fresh reader
    agrees. `INSUFFICIENT` → one planner repair round with the auditor's blocking list →
-   one re-audit.
+   one re-audit. On the **audit route** the auditor is the only reader, so it also does what
+   the planner would have: it spot-checks the brief's citations and symbols, confirms
+   `touches:` covers the `Files:` lists, and confirms the `tier:` (a tier it cannot confirm,
+   or a citation that does not resolve, is a blocking item). `SUFFICIENT` certifies the brief
+   with **no planner run**. `INSUFFICIENT` sends the member to the planner — a full pass,
+   given the auditor's blocking list — then one re-audit.
 3. **Decide** (gated runs) — each open question goes to the `arbiter`, which classifies
-   it under `docs/DECISION_POLICY.md`.
+   it under `docs/DECISION_POLICY.md`. On the audit route the questions are the ones the
+   auditor found open in the file.
 
-The run returns `verdicts` (each with its `audit`), `missing` (planners that died —
-re-launch for those members, or `--drop` them), `uncertified`, `decided` and `ask`.
+The run returns `verdicts` (each with its `audit`, its `route` and `planner_ran`), `routes`
+(per member: the route, whether the planner ran, and `outcome` — `planned`, `audit-only` or
+`audit-then-planned`; show the user that line, it is the saving), `certified_by_audit`,
+`missing` (planners that died — re-launch for those members, or `--drop` them),
+`uncertified`, `decided` and `ask`.
+For every **`certified_by_audit`** member — no planner ran, so no one has written `plan_date`
+— the orchestrator stamps the file in the planning worktree (2d copies it with the planners'
+edits): `node scripts/sprint/frontmatter.mjs set <planning-worktree file> plan_date $(date +%F)`,
+and, when the file's `tier_reason:` is null, `… set <file> tier_reason "<the returned
+tier_reason>"`.
 For every **`uncertified`** member — still insufficient after the repair round — run
 `node scripts/sprint/frontmatter.mjs set <planning-worktree file> plan_date null` and
 surface it in the decision round (2e) as defer / proceed-anyway, exactly like a
-`NOT_READY` verdict. Record each verdict and audit in wave-plan.md.
+`NOT_READY` verdict. Record each verdict, route and audit in wave-plan.md.
 
 **2c — Wave constraints check.** Always (orchestrator, mechanical): after the planners
 return, re-run the wave math **against the planning worktree** (it holds the corrected
@@ -315,7 +348,7 @@ standalone work; then `/sprint plan` it, add the edges with `frontmatter.mjs set
 recompute waves; affected members drop out of this wave — `--drop` them).
 
 **2d — Locked commit #1 (deepen).** `lock.sh acquire wave-plan-deepen-W-<id>` → copy the
-planners' edits onto the ledger:
+planners' edits (and 2b's `plan_date` stamps) onto the ledger:
 `cp <planning-worktree>/docs/sprints/backlog/<file> <root>/docs/sprints/backlog/<file>`
 per roster file (a plain copy — the planners' edits are uncommitted working-tree state in
 the planning worktree, so `git checkout <branch> -- <path>` would NOT see them; the copy is
@@ -547,11 +580,13 @@ answers across the sprint files; each carries its own `undo:`.
 When the Workflow tool is not available, do by hand what the runs do — the roles, the
 order and the rules are identical; only the dispatcher changes:
 
-- **Plan** (2b): dispatch one `sprint-planner` per member in a single message (Planning
-  dispatch prompt, below); then one `brief-auditor` per `READY` / `READY_WITH_QUESTIONS`
-  member in a single message (prompt: the sprint file path in the planning worktree and
-  the repo root, nothing else); `INSUFFICIENT` → continue that planner via SendMessage
-  with the blocking list, then one fresh auditor. In a gated wave, dispatch one `arbiter`
+- **Plan** (2b): dispatch one `sprint-planner` per `plan`-route member in a single message
+  (Planning dispatch prompt, below); then one `brief-auditor` per `READY` /
+  `READY_WITH_QUESTIONS` member in a single message (prompt: the sprint file path in the
+  planning worktree and the repo root, nothing else); `INSUFFICIENT` → continue that planner
+  via SendMessage with the blocking list, then one fresh auditor. `audit`-route members go
+  to a `brief-auditor` first (add `Route: audit` to its prompt); only an `INSUFFICIENT` one
+  gets a planner, with the blocking list. In a gated wave, dispatch one `arbiter`
   per open question in a single message.
 - **Execute** (4): dispatch one `sprint-executor` per sprint in a single message
   (Execution dispatch prompt, below), passing as spawn-time `model` what routing.json's
@@ -1061,7 +1096,8 @@ close-the-train review uses it as the diff base. Create `.claude/sprint-orchestr
 lines are `S-NNN | started | DONE boundary=<sha> | report=… | landed@ckpt-n`).
 
 **T3 — Plan the train upfront.** Wave Step 2 (2a–2f) verbatim over **all** members: one
-planning worktree, parallel `sprint-planner` fan-out, constraints check (2c's per-member
+`plan-route.mjs` call over the whole chain (each car's route goes to `plan-flow`), one
+planning worktree, parallel `sprint-planner` / `brief-auditor` fan-out by route, constraints check (2c's per-member
 `claims.mjs check` takes `--train W-<id>` — overlap between cars is expected), locked deepen
 commit, **one batched decision round covering the entire chain** (the single biggest
 autonomy lever), locked decisions commit. A CROSS_SPRINT "shared foundation" signal in a

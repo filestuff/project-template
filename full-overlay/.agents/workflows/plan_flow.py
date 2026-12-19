@@ -1,9 +1,18 @@
 # plan_flow — Antigravity dynamic workflow for the wave/train planning pass
 # (ORCHESTRATION.md Step 2b-2e).
 #
-# Each member flows independently through:
+# Each member flows independently through, in the order its `route` says (the route comes
+# from scripts/sprint/plan-route.mjs; absent means "plan"):
+#   route "plan"   Plan, then Audit. A stale or thin brief needs the planner first.
+#   route "audit"  Audit, then Plan only if the audit finds the brief insufficient. A fresh
+#                  /plan brief is cold-read first; a SUFFICIENT audit certifies it with no
+#                  planner run (the auditor has then also done the planner's verification:
+#                  citations, touches, tier), and the orchestrator stamps plan_date (the
+#                  `certified_by_audit` list in the output).
 #   Plan    sprint-planner (Gemini 4 Neon / pro) verifies & deepens the sprint file
 #   Audit   brief-auditor (Gemini 4 Hydrogen / flash) cold-reads it; max 1 repair round
+#           (audit route: INSUFFICIENT -> the planner's full pass, given the auditor's
+#           blocking list -> one re-audit)
 #   Decide  arbiter (Gemini 4 Neon / pro) classifies open questions (gated/unattended runs)
 #
 # Invoke via Antigravity `run_workflow`:
@@ -13,7 +22,8 @@
 #     Args={
 #       "waveId": "W-...", "repoRoot": "/abs/repo", "autonomy": "gated",
 #       "rosterSummary": "S-AAA touches [...]; ...",
-#       "members": [{"sprint": "S-NNN", "file": "/abs/.../S-NNN-....md", "landedSince": "none"}],
+#       "members": [{"sprint": "S-NNN", "file": "/abs/.../S-NNN-....md", "landedSince": "none",
+#                    "route": "audit"}],   # "audit" | "plan" (from plan-route.mjs); absent = "plan"
 #       "routing": <parsed scripts/sprint/routing.json>
 #     },
 #   )
@@ -76,6 +86,20 @@ AUDIT_SCHEMA = {
     },
 }
 
+# The audit route's verdict also stands in for the planner's verification: it must name the
+# tier it confirmed and hand back the decision-ready open questions it found (the decision
+# round needs them, and no planner is going to harvest them).
+AUDIT_ROUTE_SCHEMA = {
+    **AUDIT_SCHEMA,
+    "required": [*AUDIT_SCHEMA["required"], "tier", "tier_reason", "questions"],
+    "properties": {
+        **AUDIT_SCHEMA["properties"],
+        "tier": {"enum": ["routine", "standard", "complex", "critical"]},
+        "tier_reason": {"type": "string"},
+        "questions": VERDICT_SCHEMA["properties"]["questions"],
+    },
+}
+
 RULING_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
@@ -133,7 +157,7 @@ arbiter_model = agy_tier(roles.get("arbiter"), "pro")
 log(f"planning {len(members)} member(s) of {wave_id} ({autonomy})")
 
 
-def planner_prompt(m, repair=None):
+def planner_prompt(m, repair=None, findings=None):
     base = (
         f"You are the sprint-planner subagent for **{m['sprint']}**. Follow your agent "
         "instructions (.agents/agents/sprint-planner.md).\n\n"
@@ -150,33 +174,48 @@ def planner_prompt(m, repair=None):
             "it without guessing. Fix exactly these gaps in the file, re-run the lint, and return "
             f"your report again:\n{lines}"
         )
-    return (
+    prompt = (
         base
         + "\nVerify and deepen the sprint file against the CURRENT code, set plan_date if it "
         "reaches the readiness bar, and return your findings via finish."
     )
+    if findings:
+        lines = "\n".join(f"  - {b}" for b in findings)
+        prompt += (
+            "\n\n**A cold-read audit came first.** No planner had verified this brief; a "
+            "brief-auditor read it and found it insufficient. Do your full duties, and make sure "
+            f"each of these blocking gaps is fixed in the file:\n{lines}"
+        )
+    return prompt
 
 
-def audit_prompt(m):
-    return (
+def audit_prompt(m, on_audit_route=False):
+    prompt = (
         "You are the brief-auditor subagent. Follow your agent instructions "
         "(.agents/agents/brief-auditor.md).\n\n"
         f"- Sprint file: {m['file']}\n"
-        f"- Repo root: {repo_root}\n\n"
-        "Cold-read the brief as the agent that must execute it and return your verdict via finish."
+        f"- Repo root: {repo_root}\n"
     )
+    if on_audit_route:
+        prompt += (
+            "- Route: audit — no sprint-planner has verified this brief; your cold read stands in "
+            'for the planner\'s verification. Do the "Audit route" checks in your agent instructions '
+            "as well (citations and symbols, touches against Files, the tier), and return tier, "
+            "tier_reason and questions.\n"
+        )
+    return prompt + "\nCold-read the brief as the agent that must execute it and return your verdict via finish."
 
 
 def certifiable(v):
     return v.get("verdict") in ("READY", "READY_WITH_QUESTIONS")
 
 
-async def run_audit(m, round_num):
+async def run_audit(m, round_num, on_audit_route=False):
     suffix = " (re-audit)" if round_num > 1 else ""
     try:
         return await agent(
-            audit_prompt(m),
-            schema=AUDIT_SCHEMA,
+            audit_prompt(m, on_audit_route),
+            schema=AUDIT_ROUTE_SCHEMA if on_audit_route else AUDIT_SCHEMA,
             role=f"audit:{m['sprint']}{suffix}",
             type_name="brief-auditor",
             model=auditor_model,
@@ -185,12 +224,13 @@ async def run_audit(m, round_num):
         return None
 
 
-async def decide_question(m, q):
+async def decide_question(m, q, planner_ran=True):
     opts = " | ".join(q.get("options") or [])
     prompt = (
         "You are the arbiter subagent. Follow your agent instructions (.agents/agents/arbiter.md) "
         "and docs/DECISION_POLICY.md.\n\n"
-        f"A sprint-planner left this question open while planning **{m['sprint']}**. "
+        + ("A sprint-planner left this question open while planning" if planner_ran else "A brief-auditor found this question open in the brief of")
+        + f" **{m['sprint']}**. "
         "Classify it and, if it is mechanical or taste, decide it.\n\n"
         f"- Sprint file: {m['file']}\n"
         f"- Repo root: {repo_root}\n"
@@ -198,7 +238,7 @@ async def decide_question(m, q):
         "- Mode tag for your RECORD line (one word, exactly): wave\n"
         f"- Question {q['id']}: {q['question']}\n"
         f"- Options: {opts}\n"
-        f"- The planner recommends: {q['recommended']}\n\n"
+        f"- {'The planner recommends' if planner_ran else 'The brief recommends'}: {q['recommended']}\n\n"
         "Return via finish."
     )
     try:
@@ -213,43 +253,85 @@ async def decide_question(m, q):
         return None
 
 
-async def process_member(m):
+def certified_by_audit_verdict(a):
+    """The audit route's SUFFICIENT audit, shaped as the verdict a planner would have returned."""
+    questions = a.get("questions") or []
+    return {
+        "verdict": "READY_WITH_QUESTIONS" if questions else "READY",
+        "tier": a.get("tier"),
+        "tier_reason": a.get("tier_reason"),
+        "lint": a.get("lint", ""),
+        "touches_delta": "unchanged",
+        "staleness": [],
+        "contract_drift": "none",
+        "proposal_drift": "none",
+        "questions": questions,
+        "cross_sprint": "none",
+    }
+
+
+async def run_planner(m, label, repair=None, findings=None):
     try:
-        v = await agent(
-            planner_prompt(m),
+        return await agent(
+            planner_prompt(m, repair, findings),
             schema=VERDICT_SCHEMA,
-            role=f"plan:{m['sprint']}",
+            role=f"{label}:{m['sprint']}",
             type_name="sprint-planner",
             model=planner_model,
         )
     except Exception:
-        v = None
+        return None
+
+
+async def process_member(m):
+    on_audit_route = m.get("route") == "audit"
+    route = "audit" if on_audit_route else "plan"
+    first_audit = None
+    planner_ran = True
+    if on_audit_route:
+        # Cold read first; the planner only when it finds the brief insufficient. A dead
+        # auditor falls back to the planner: unaudited and unplanned is not a brief anyone read.
+        first_audit = await run_audit(m, 1, True)
+        if first_audit and first_audit.get("verdict") == "SUFFICIENT":
+            log(f"{m['sprint']}: audit route — SUFFICIENT, no planner run")
+            planner_ran = False
+            v = certified_by_audit_verdict(first_audit)
+        else:
+            if first_audit:
+                log(
+                    f"{m['sprint']}: audit route — insufficient ({len(first_audit.get('blocking') or [])} blocking): "
+                    "planner runs with the auditor's list"
+                )
+            else:
+                log(f"{m['sprint']}: audit route — the auditor did not return: planner runs")
+            v = await run_planner(m, "plan", findings=(first_audit or {}).get("blocking"))
+    else:
+        v = await run_planner(m, "plan")
     if not v:
         return None
 
-    if not certifiable(v):
+    if not planner_ran:
+        entry = dict(v)
+        entry["sprint"] = m["sprint"]
+        entry["audit"] = first_audit
+    elif not certifiable(v):
         entry = dict(v)
         entry["sprint"] = m["sprint"]
         entry["audit"] = None
     else:
-        a = await run_audit(m, 1)
-        if a and a.get("verdict") == "INSUFFICIENT":
-            blocking = a.get("blocking") or []
-            log(f"{m['sprint']}: brief insufficient ({len(blocking)} blocking) — one planner repair round")
-            try:
-                repaired = await agent(
-                    planner_prompt(m, blocking),
-                    schema=VERDICT_SCHEMA,
-                    role=f"repair:{m['sprint']}",
-                    type_name="sprint-planner",
-                    model=planner_model,
-                )
-            except Exception:
-                repaired = None
-            if repaired:
-                v = repaired
-            if certifiable(v):
-                a = (await run_audit(m, 2)) or a
+        if first_audit:
+            # The planner's full pass was the repair: one re-audit.
+            a = (await run_audit(m, 2)) or first_audit
+        else:
+            a = await run_audit(m, 1)
+            if a and a.get("verdict") == "INSUFFICIENT":
+                blocking = a.get("blocking") or []
+                log(f"{m['sprint']}: brief insufficient ({len(blocking)} blocking) — one planner repair round")
+                repaired = await run_planner(m, "repair", repair=blocking)
+                if repaired:
+                    v = repaired
+                if certifiable(v):
+                    a = (await run_audit(m, 2)) or a
         entry = dict(v)
         entry["sprint"] = m["sprint"]
         entry["audit"] = a or {
@@ -258,12 +340,14 @@ async def process_member(m):
             "blocking": ["brief-auditor did not return — brief is unaudited"],
             "assumptions": [],
         }
+    entry["route"] = route
+    entry["planner_ran"] = planner_ran
 
     questions = entry.get("questions") or []
     if autonomy == "interactive" or len(questions) == 0:
         entry["questions"] = [dict(q, ruling=None) for q in questions]
     else:
-        rulings = await asyncio.gather(*(decide_question(m, q) for q in questions))
+        rulings = await asyncio.gather(*(decide_question(m, q, planner_ran) for q in questions))
         entry["questions"] = [dict(q, ruling=rulings[i]) for i, q in enumerate(questions)]
     return entry
 
@@ -283,6 +367,27 @@ uncertified = [
 ]
 if uncertified:
     log(f"audit INSUFFICIENT after repair: {', '.join(uncertified)} — reset their plan_date (ORCHESTRATION 2c)")
+
+# What each member's route cost, so the saving is visible: which ran a planner and which did not.
+routes = [
+    {
+        "sprint": v["sprint"],
+        "route": v["route"],
+        "planner_ran": v["planner_ran"],
+        "outcome": "planned" if v["route"] != "audit" else ("audit-then-planned" if v["planner_ran"] else "audit-only"),
+    }
+    for v in verdicts
+]
+n_audit_only = sum(1 for r in routes if r["outcome"] == "audit-only")
+n_audit_then = sum(1 for r in routes if r["outcome"] == "audit-then-planned")
+n_planned = sum(1 for r in routes if r["outcome"] == "planned")
+log(f"routes: {n_audit_only} audit-only (no planner), {n_audit_then} audit then planner, {n_planned} planner first")
+# Certified by the audit alone: no planner wrote plan_date, so the orchestrator stamps it.
+certified_by_audit = [
+    {"sprint": v["sprint"], "tier": v.get("tier"), "tier_reason": v.get("tier_reason")}
+    for v in verdicts
+    if not v["planner_ran"] and v.get("audit") and v["audit"].get("verdict") == "SUFFICIENT"
+]
 
 decided = []
 ask = []
@@ -352,6 +457,8 @@ print(
         {
             "waveId": wave_id,
             "verdicts": verdicts,
+            "routes": routes,
+            "certified_by_audit": certified_by_audit,
             "missing": missing,
             "uncertified": uncertified,
             "decided": decided,

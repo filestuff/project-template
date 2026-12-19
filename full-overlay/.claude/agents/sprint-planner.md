@@ -127,6 +127,10 @@ against the code — its premises are claims to check, not facts to transcribe.
    it after you return. In **audit-repair mode** (the dispatch prompt carries an auditor's
    BLOCKING list) fix exactly those gaps in the file — a gap only the user can settle
    becomes a decision-ready Open Question — re-run duty 8, and return the same report.
+   When the dispatch prompt says **a cold-read audit came first** (the audit route: no planner
+   had verified the brief, and the auditor found it insufficient), do duties 1–9 in full and
+   make sure each blocking gap it lists is fixed. The auditor's list is a starting point, not
+   the whole job.
 
 ## Hard limits
 

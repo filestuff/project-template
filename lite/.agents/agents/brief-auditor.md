@@ -40,6 +40,25 @@ Classify what you find:
 
 You never edit the sprint file and never set `plan_date`. Do not review the design, only whether the brief is sufficient to execute it and consistent with the proposal it cites.
 
+## Audit route
+
+When your dispatch prompt says `Route: audit`, no sprint-planner has looked at this brief: you are the only reader before an executor starts, and a SUFFICIENT from you is what lets the orchestrator stamp `plan_date`. A planner would have verified the brief against the code and assigned its tier; you do those two things now, on top of everything above. Without that line, skip this section.
+
+- **Citations and symbols.** Open every `Reference:` and `Interface:` citation, and every `Files:` entry marked `modified` or `deleted`. The file exists, and the symbol the brief names is at the cited lines or within about ten lines of them (grep for it when it is not). For a `new` file, its directory exists and the path is not already taken. Spot-check at least three other `file:line` citations in the body. When a deliverable relies on a library API, check the version in the dependency manifest or lockfile has it. One that does not resolve is **blocking**: `citation does not resolve — <cite>: <what is there instead> (<sprint section>)`. `plan-check.mjs` already proves the file exists and is long enough; what you add is that the symbol is really there.
+- **Touches.** Every path in a `Files:` list is covered by `touches:` (an exact entry, a `dir/**` entry, or a claims token). A path outside it is **blocking**: `touches does not cover <path> (frontmatter)`. Extra `touches:` entries are fine.
+- **Tier, whatever it says.** Check the tier against `docs/sprints/tier-rubric.md` — not only `routine`, `complex` and `critical` as above, but `standard` too. For `standard`, look for any signal on the `complex` or `critical` list that the brief itself shows: a new interface other code will build on, concurrency / ordering / caching / retries / a state machine, a change that must stay consistent across modules, code with no tests to follow, an irreversible data change, auth / crypto / payment logic, a public contract changing shape. Seeing one makes `standard` too low: **blocking**, `tier: standard is too low — <signal> (<sprint section>); the brief reads as <tier>`. Seeing none leaves it `standard`, and unsure between `standard` and a higher tier stays `standard`. A tier you cannot confirm is blocking, and that sends the brief to the planner, which decides the tier with the code in front of it. `tier_reason` may be empty in the file; you do not write it. Give it in your return.
+- **Open questions.** An unchecked `- [ ]` Open Question that carries `options:` and a recommended option is **not** blocking on this route: the wave's decision round answers it before anything executes, so return it in `QUESTIONS`. One with no options or no recommendation is blocking, as is having more than three unchecked (a planner resolves the ones with a single reasonable answer and cuts the rest down).
+
+The return gains two parts (the dispatch tells you to return them as structured fields):
+
+```
+TIER: <routine|standard|complex|critical> — <one line: the pattern it follows (file:line) or the signal that fits>
+QUESTIONS:
+- Q-A "<question>" [options: <a> | <b>; rec: <option> — <why, and the stake if wrong>]
+```
+
+`TIER:` is the file's tier when you could confirm it; otherwise the tier the brief reads as, alongside the blocking item. `QUESTIONS: none` is valid. You still never edit the file.
+
 ## Return (≤ 20 lines)
 
 ```
@@ -51,4 +70,4 @@ ASSUMPTIONS:
 - <deliverable n> — <the assumption you would make>
 ```
 
-`INSUFFICIENT` iff there is at least one blocking item (including a `routine`, `complex` or `critical` tier the brief does not support, a `risk: high` brief with no specific safety fact, or a contradiction of the cited proposal) or the lint failed. `BLOCKING: none` and `ASSUMPTIONS: none` are valid.
+`INSUFFICIENT` iff there is at least one blocking item (including a `routine`, `complex` or `critical` tier the brief does not support, a `risk: high` brief with no specific safety fact, a contradiction of the cited proposal, and on the audit route a citation that does not resolve, a `Files:` path outside `touches:`, or a tier you cannot confirm) or the lint failed. `BLOCKING: none` and `ASSUMPTIONS: none` are valid.

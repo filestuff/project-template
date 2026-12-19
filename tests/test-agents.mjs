@@ -61,6 +61,9 @@ try {
   // sprint-planner / brief-auditor: the one safety fact for risk: high
   pair("sprint-planner", "full-overlay", "reads blast-radius and writes Safe because", /blast-radius\/SKILL\.md/, /Safe because/, /\[unproven\]/);
   pair("brief-auditor", "lite", "requires a specific Safe because on risk: high", /Safe because/, /blast-radius/, /\*\*blocking\*\*/);
+  // brief-auditor on the audit route stands in for the planner's verification: citations, touches, tier
+  pair("brief-auditor", "lite", "audit route: spot-checks citations and symbols, touches against Files, confirms every tier, returns questions", /## Audit route/, /Route: audit/, /citation does not resolve/, /touches does not cover/, /tier: standard is too low/, /TIER:/, /QUESTIONS:/, /more than three unchecked/);
+  pair("sprint-planner", "full-overlay", "audit route: a failed audit gets the full pass, not only the repair", /cold-read audit came first/, /duties 1.9 in full/);
 
   // reviewer: the sharper lenses and repro (claude carries the in-agent text; agy defers to the runner)
   has("lite/.claude/agents/reviewer.md", "sharper lenses + repro", /two-edit test/, /bug-hider/, /fix-root-causes\.md/, /migrate-callers-then-delete-legacy-apis\.md/, /test-behavior-not-implementation\.md/, /repro/);
