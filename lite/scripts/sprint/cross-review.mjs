@@ -11,9 +11,9 @@
 // to built-in defaults matching the template's routing table (lite tier).
 //
 // Budgeted: cross-provider quota is limited, so only some passes go cross-provider (the
-// `cross_review.budget` policy): the single-pass `review` lens and `correctness` always;
-// `security` / `tests` only on `critical`-tier sprints, else on the HOST provider in a fresh
-// context; in a design panel only the first lens (`--panel-index 0`). Every result names who
+// `cross_review.budget` policy): the single-pass `review` lens, `correctness` and a spike's one
+// `spike` lens always; `security` / `tests` only on `critical`-tier sprints, else on the HOST
+// provider in a fresh context; in a design panel only the first lens (`--panel-index 0`). Every result names who
 // actually reviewed it and why it was not the planned cross-provider model
 // (`reviewed_by.reason`: budget | quota-step-down | quota-fallback | quota-preempt).
 //
@@ -21,6 +21,12 @@
 // once after a short wait, then stepped down to the next smaller model of the same provider,
 // then — unless the sprint is tier `critical` / `--risk high`, or `--no-host-fallback` — run on
 // the host provider in a fresh context. A quota failure with no fallback allowed exits 5.
+//
+// Gemini reviewer class (1.33.0): `providers.gemini.role_models.<role>` names the Gemini model a ROLE runs
+// on, whatever the tier's own class would pick (the `reviewer` role is pinned to `gemini-4-hydrogen`;
+// the tier still sets the effort). It applies to that role on the Gemini provider only — the Claude
+// provider, the `design-reviewer` panel and the decider's `opinion` are untouched unless their role
+// is added to the map. A `null` value switches it off for that role.
 //
 // Pre-flight (1.27.0, orca tier only): when `<repo-root>/scripts/orca/usage.mjs` exists, it is asked
 // ONCE — short timeout, any failure = "unknown" = exactly the behaviour above — for the cross
@@ -67,7 +73,7 @@ import { join, resolve } from "node:path";
 // matches as a whole number.
 const DEFAULT_CROSS_REVIEW = {
   budget: {
-    always_lenses: ["review", "correctness"],
+    always_lenses: ["review", "correctness", "spike"],
     all_lenses_tiers: ["critical"],
     design_panel_slots: 1,
   },
@@ -129,6 +135,7 @@ const DEFAULT_ROUTING = {
         opus: { agy: "gemini-4-neon", tier: "pro" },
         fable: { agy: "gemini-4-neon", tier: "pro" },
       },
+      role_models: { reviewer: "gemini-4-hydrogen" },
       review_provider: "claude",
     },
   },
@@ -224,9 +231,11 @@ const CODE_LENS_FOCUS = {
   correctness:
     "correctness and logic — high-risk: deep pass. Trace the callers of changed shared code; run the failure-modes check per new codepath. Name any bug-hider the diff adds — a guard for a state that should never exist, a retry, a swallowed error, a clamp, discarded state (docs/principles/fix-root-causes.md) — and any leftover compatibility shim or parallel old+new API with no external users (docs/principles/migrate-callers-then-delete-legacy-apis.md). Also flag inheritance used for reuse and comments that narrate code (docs/ENGINEERING_PRINCIPLES.md, Shape limits).",
   security:
-    "security and data — auth and permissions, input crossing a trust boundary, secrets, irreversible data mutation, migrations, and any cross-sprint or public contract this diff changes. High-risk: deep pass.",
+    "security and data — auth and permissions, input crossing a trust boundary, secrets, irreversible data mutation, migrations, and any public contract, or existing contract that has consumers, this diff changes. High-risk: deep pass.",
   tests:
     "tests — do they assert the observable behaviour the change introduces; was any test loosened, skipped or deleted to make the diff pass; is each acceptance criterion actually demonstrated. Apply the two-edit test (docs/principles/test-behavior-not-implementation.md): break the behaviour and the test must fail; change only internals and it must keep passing. Flag a test whose expected value is computed by the code under test, or that asserts on data the test built itself.",
+  spike:
+    "a measurement spike (kind: spike) — the one question it answers is named in the sprint file. Judge four things: is the question answered (or does the result say plainly that it could not be); is the method sound (it measures what the question asks, on enough representative input, with the comparison it needs); can every number the result quotes be reproduced from a committed command in the diff (a number with no such command is a finding); and does the diff leave production behaviour unchanged. If the diff changes a production code path or switches behaviour on, report that as a Critical finding: then it is not a spike.",
   review:
     "the standard pass across correctness, security, tests and quality. Two things in brief: tests must fail when the behaviour breaks and survive an internals-only change (docs/principles/test-behavior-not-implementation.md); and flag bug-hiders the diff adds (guards for impossible states, retries, swallowed errors, clamps — docs/principles/fix-root-causes.md) and compatibility shims or parallel old+new APIs with no external users (docs/principles/migrate-callers-then-delete-legacy-apis.md). Also flag inheritance used for reuse and comments that narrate code (docs/ENGINEERING_PRINCIPLES.md, Shape limits).",
 };
@@ -292,6 +301,10 @@ function loadRouting(repoRoot) {
             ...DEFAULT_ROUTING.providers.gemini.models,
             ...(parsed.providers?.gemini?.models || {}),
           },
+          role_models: {
+            ...DEFAULT_ROUTING.providers.gemini.role_models,
+            ...(parsed.providers?.gemini?.role_models && typeof parsed.providers.gemini.role_models === "object" ? parsed.providers.gemini.role_models : {}),
+          },
           review_provider:
             parsed.providers?.gemini?.review_provider || DEFAULT_ROUTING.providers.gemini.review_provider,
         },
@@ -352,16 +365,19 @@ function clampGeminiEffort(effort) {
 
 // One concrete way to invoke a model: kind is "agy" (Gemini via agy), "claude" (claude -p) or
 // "agy-claude" (Claude hosted by agy).
-function buildTransport(kind, modelClass, effort, routing) {
+function buildTransport(kind, modelClass, effort, routing, role) {
   if (kind === "agy") {
     const entry = routing.providers.gemini.models[modelClass] || routing.providers.gemini.models.opus;
     const eff = clampGeminiEffort(effort);
+    // A role pinned to one Gemini model (providers.gemini.role_models) ignores the tier's class.
+    const pinned = role ? routing.providers.gemini.role_models?.[role] : null;
     return {
       transport: "agy",
       provider: "gemini",
       modelClass,
+      role,
       bin: process.env.CROSS_REVIEW_AGY_BIN || "agy",
-      model: `${entry.agy}-${eff}`,
+      model: `${typeof pinned === "string" && pinned ? pinned : entry.agy}-${eff}`,
       effort: eff,
     };
   }
@@ -392,14 +408,14 @@ function buildTransport(kind, modelClass, effort, routing) {
 function stepDownTransport(t, routing) {
   const at = MODEL_LADDER.indexOf(t.modelClass);
   for (let i = (at < 0 ? MODEL_LADDER.indexOf("opus") : at) + 1; i < MODEL_LADDER.length; i++) {
-    const next = buildTransport(t.transport, MODEL_LADDER[i], t.effort, routing);
+    const next = buildTransport(t.transport, MODEL_LADDER[i], t.effort, routing, t.role);
     if (next.model !== t.model) return next;
   }
   return null;
 }
 
-function resolveTransports(provider, modelClass, effort, routing, noFallback) {
-  if (provider === "gemini") return [buildTransport("agy", modelClass, effort, routing)];
+function resolveTransports(provider, modelClass, effort, routing, noFallback, role) {
+  if (provider === "gemini") return [buildTransport("agy", modelClass, effort, routing, role)];
   if (provider === "claude") {
     const list = [buildTransport("claude", modelClass, effort, routing)];
     const entry = routing.providers.claude.models[modelClass] || routing.providers.claude.models.opus;
@@ -414,6 +430,9 @@ function resolveTransports(provider, modelClass, effort, routing, noFallback) {
 function budgetRoute(flags, role, lens, tier, policy) {
   if (role === "opinion") return { route: "cross", why: "a second opinion is always the other provider" };
   if (role === "reviewer") {
+    // A spike's one lens is its whole review, so it is always cross-provider, even where a routing.json
+    // written before `spike` existed does not list it.
+    if (lens === "spike") return { route: "cross", why: "a spike's only lens is always cross-provider" };
     if (policy.always_lenses.includes(lens)) return { route: "cross", why: "always-cross lens" };
     if (policy.all_lenses_tiers.includes(tier)) return { route: "cross", why: `every lens goes cross-provider on tier ${tier}` };
     return { route: "host", why: `lens ${lens} is budgeted to the host provider below tier ${policy.all_lenses_tiers.join("/")}` };
@@ -949,9 +968,9 @@ function main() {
 
   const policy = routing.cross_review;
   const { modelClass, effort, tier, lens } = resolveModelAndEffort(flags, routing);
-  const crossTransports = resolveTransports(provider, modelClass, effort, routing, Boolean(flags["no-fallback"]));
+  const crossTransports = resolveTransports(provider, modelClass, effort, routing, Boolean(flags["no-fallback"]), role);
   // The host provider, in a fresh context: `claude -p` on a Claude host, `agy -p` on a Gemini host.
-  const hostTransports = resolveTransports(host, modelClass, effort, routing, true);
+  const hostTransports = resolveTransports(host, modelClass, effort, routing, true, role);
   const sameProvider = provider === host; // only reachable through an explicit --provider
   const budget = sameProvider ? { route: "cross", why: "--provider equals host" } : budgetRoute(flags, role, lens, tier, policy.budget);
 

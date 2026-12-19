@@ -45,6 +45,21 @@ check(summarize([]) === null && summarize([ev("start", 0)]) === null && summariz
 const restarted = summarize([ev("start", 0), ev("execute", 100), ev("start", 1000), ev("execute", 1100), ev("done", 1150)]);
 check(restarted.phases.execute === 100 && restarted.start === at(1000), `an unstart + start resets the clock: ${JSON.stringify(restarted)}`);
 
+// wait / resume (v1.33.0): parked time is reported apart from the working phases
+const parkedRun = summarize([ev("start", 0), ev("execute", 600), ev("close", 700), ev("wait", 800), ev("resume", 40_000), ev("fix", 40_300), ev("land", 40_400), ev("done", 40_460)]);
+check(parkedRun.waiting_s === 39_200, `waiting is the wait→resume stretch: ${parkedRun.waiting_s}`);
+check(parkedRun.phases.review_fix === 400 && parkedRun.phases.review === 100 && parkedRun.phases.land === 60 && parkedRun.phases.close === 100, `the other phases are untouched: ${JSON.stringify(parkedRun.phases)}`);
+check(parkedRun.wall_s === 40_460 && Object.values(parkedRun.phases).reduce((a, b) => a + b, 0) + parkedRun.waiting_s === parkedRun.wall_s, "phases + waiting = wall, exactly");
+const parkedInReview = summarize([ev("start", 0), ev("execute", 600), ev("close", 700), ev("wait", 720), ev("resume", 30_720), ev("land", 30_900), ev("done", 30_960)]);
+check(parkedInReview.phases.review === 200 && parkedInReview.waiting_s === 30_000, `a sprint parked overnight no longer inflates review: ${JSON.stringify(parkedInReview)}`);
+const unclosed = summarize([ev("start", 0), ev("execute", 100), ev("wait", 200), ev("close", 1000), ev("done", 1100)]);
+check(unclosed.waiting_s === 800 && unclosed.phases.close === 100, `a wait with no resume ends at the next phase mark: ${JSON.stringify(unclosed)}`);
+const stray = summarize([ev("start", 0), ev("resume", 50), ev("wait", 100), ev("wait", 150), ev("resume", 300), ev("resume", 350), ev("done", 400)]);
+check(stray.waiting_s === 200 && stray.phases.execute === 200, `a stray resume and a doubled wait are ignored: ${JSON.stringify(stray)}`);
+const unparked = summarize([ev("start", 0), ev("execute", 100), ev("done", 200)]);
+check(!("waiting_s" in unparked), "a sprint that never parked has no waiting_s (the old line shape)");
+check(summarize([ev("start", 0), ev("wait", 10), ev("resume", 20)]) === null, "wait/resume alone are not phase marks");
+
 // ---------------------------------------------------------------- stamping in a real repo
 function repo(name) {
   const root = join(tmp, name);
@@ -165,6 +180,24 @@ check(Math.abs(row("execute").share - 1600 / 3000) < 1e-9 && rep.wall_s === 3000
 check(rep.fix_rounds.total === 2 && rep.fix_rounds.max === 2 && rep.gate.runs === 2 && rep.gate.s === 20, `fix rounds and gate: ${JSON.stringify(rep.fix_rounds)} ${JSON.stringify(rep.gate)}`);
 r = node(Q, "timings.mjs", "report", "--root", Q);
 check(r.status === 0 && /2 of 5 done sprints carry timings/.test(r.stdout) && /^execute /m.test(r.stdout) && /^SUMMARY timings:/m.test(r.stdout), `text report: ${r.stdout}`);
+// waiting is shown apart from the phases; old lines (no waiting_s) report as before
+write(Q, "docs/sprints/done/0100-0199/S-103-parked.md", sprintFile("S-103", "done", withTimings(40_000, { execute: 600, review: 400 }, { waiting_s: 39_000 })));
+r = node(Q, "timings.mjs", "report", "--json", "--root", Q);
+const rep2 = JSON.parse(r.stdout);
+check(rep2.waiting.total_s === 39_000 && rep2.waiting.sprints === 1, `report totals waiting: ${JSON.stringify(rep2.waiting)}`);
+check(!rep2.phases.some((p) => p.phase === "waiting") && rep2.phases.find((p) => p.phase === "review").total_s === 700, "waiting is not folded into a phase row");
+r = node(Q, "timings.mjs", "report", "--root", Q);
+check(/^waiting \(parked/m.test(r.stdout) && /39000s|10\.8h/.test(r.stdout), `text report shows waiting on its own line: ${r.stdout}`);
+check(rep.waiting.total_s === 0, "without parked sprints the totals are zero");
+rmSync(join(Q, "docs/sprints/done/0100-0199/S-103-parked.md"));
+r = node(Q, "timings.mjs", "report", "--root", Q);
+check(!/waiting/.test(r.stdout), "no waiting line when nothing was parked (old output unchanged)");
+// the stamp command accepts the new marks
+r = node(R, "timings.mjs", "stamp", "S-001", "wait");
+check(r.status === 0 && r.stderr === "", `stamp wait is accepted: ${r.stderr}`);
+r = node(R, "timings.mjs", "stamp", "S-001", "resume");
+check(r.status === 0 && r.stderr === "" && readFileSync(join(R, ".git/sprint-timings/S-001.jsonl"), "utf8").includes('"resume"'), "stamp resume is accepted and recorded");
+node(R, "timings.mjs", "reset", "S-001");
 const none = repo("none");
 write(none, "docs/sprints/done/0000-0099/S-001-old.md", sprintFile("S-001", "done"));
 r = node(none, "timings.mjs", "report", "--root", none);

@@ -15,14 +15,17 @@ another) after implementation is complete and before opening a PR.
 ## Cross-provider execution (mandatory in Claude Code)
 
 When running in **Claude Code**, sprint, wave, and train code reviews MUST execute through
-the shared runner, which sends them to a **Gemini 4** model (`gemini-4-neon-*` or
-`gemini-4-hydrogen-*` per tier/lens) so the reviewer is from a different provider than the
-author. Cross-provider quota is limited, so the runner budgets it: the `review` and
-`correctness` lenses always go to Gemini; `security` and `tests` go to Gemini only on a
-`critical` sprint, otherwise the runner runs them itself on the host provider in a fresh
-context. On a quota or rate-limit error it retries once, steps down a Gemini model, then
-falls back to the host provider — except on `critical` / `risk: high` sprints, where it
-exits `5` instead. The choice is the runner's, never yours; every result says who reviewed
+the shared runner, which sends them to a **Gemini 4** model so the reviewer is from a different
+provider than the author. The Gemini reviewer runs on the **Hydrogen** class
+(`gemini-4-hydrogen-<effort>`) at every tier; the tier still sets the effort
+(`providers.gemini.role_models.reviewer` in `scripts/sprint/routing.json`; set it to `null` to go
+back to the tier's own class, Neon from `standard` up). Cross-provider quota is
+limited, so the runner budgets it: the `review`, `correctness` and `spike` lenses always go to
+Gemini; `security` and `tests` go to Gemini only on a `critical` sprint, otherwise the runner
+runs them itself on the host provider in a fresh context. On a quota or rate-limit error it
+retries once, then falls back to the host provider (Hydrogen is the smallest Gemini model, so
+there is no step down) — except on `critical` / `risk: high` sprints, where it exits `5`
+instead. The choice is the runner's, never yours; every result says who reviewed
 it (`reviewed_by`, or the `reviewed-by` comment line). After checking
 the diff-base guard below (never review an empty diff on the default branch), do NOT
 review the diff yourself — on your first turn run:
@@ -33,7 +36,7 @@ node <repo-root>/scripts/sprint/cross-review.mjs \
   --host claude \
   --tier <routine|standard|complex|critical> \
   --risk <low|high> \
-  --lens <review|correctness|security|tests> \
+  --lens <review|correctness|security|tests|spike> \
   --worktree "<abs-worktree-or-repo-path>" \
   --diff-spec "<exact git diff command>" \
   [--sprint-file "<abs-sprint-file-path>"] \
@@ -106,11 +109,18 @@ when a finding is contested or symbol-existence is in question.
 ## Risk tiering
 
 Scan the diff's paths against the risk-tier table in `docs/sprints/review-calibration.md`
-(auth/permissions, schema/migrations, public or cross-sprint contracts, test
-deletion/loosening, secrets, payment/irreversible mutation, trust-boundary parsing). On a
+(auth/permissions, schema/migrations, public contracts or a changed contract that already has
+consumers, test deletion/loosening, secrets, payment/irreversible mutation, trust-boundary
+parsing; a new internal contract that only later sprints consume is not a hit). On a
 hit, run the **deep pass**: trace the callers of changed shared code and apply the
 failure-modes check (per new codepath: failure test? error handling? silent?). Otherwise
 one standard pass — do not add depth to low-risk diffs.
+
+A sprint with `kind: spike` gets the single **`spike` lens** whatever its risk: is the named
+question answered, is the method sound, can every quoted number be reproduced from a committed
+command, and does the diff leave production behaviour unchanged. A diff that changes a
+production code path or switches behaviour on is a **Critical** finding (it is not a spike).
+The checklist is in `docs/sprints/review-calibration.md`, "Spike review".
 
 Mandate: report gaps that affect correctness, security, or the sprint's stated acceptance
 criteria. "Could be more general" is not a finding; scope and architecture preferences

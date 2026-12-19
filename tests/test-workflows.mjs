@@ -331,6 +331,13 @@ for (const rel of scripts) {
         const h = all[k];
         if (h === undefined) throw new Error(`unexpected agent call ${o.label}`);
         const v = typeof h === "function" ? h(o, n[k]) : Array.isArray(h) ? h[Math.min(n[k], h.length) - 1] : h;
+        // a verifier returns one entry per finding id its prompt names: a script that scripts one flat
+        // verdict / result answers every id in the prompt with it (a script giving `verdicts` / `results`
+        // itself is passed through untouched)
+        if (v && (k === "verify" || k === "recheck") && !v.verdicts && !v.results) {
+          const ids = [...o.prompt.matchAll(/^(F\d+)$/gm)].map((m) => m[1]);
+          return k === "verify" ? { verdicts: ids.map((fid) => ({ id: fid, ...v })) } : { results: ids.map((fid) => ({ id: fid, ...v })) };
+        }
         // an executor echoes the stage its prompt names (the schema requires it)
         return v && STAGE[k] && v.status && v.stage === undefined ? { ...v, stage: STAGE[k] } : v;
       };
@@ -629,7 +636,7 @@ for (const rel of scripts) {
       // schemas (JS source): repro is optional on a review finding; method/command/output on a verdict
       check(/repro: \{\s*type: 'object'/.test(c.src) && /required: \['command', 'expected'\]/.test(c.src), "sprint-flow: REVIEW_SCHEMA findings may carry repro {command, expected}");
       check(/required: \['severity', 'confidence', 'location', 'quote', 'description', 'fix'\]/.test(c.src), "sprint-flow: repro is not required (old findings stay valid)");
-      check(/method: \{ enum: \['ran', 'read'\]/.test(c.src) && /required: \['verdict', 'evidence', 'note'\]/.test(c.src), "sprint-flow: VERDICT_SCHEMA gains optional method (ran | read); required fields unchanged");
+      check(/method: \{ enum: \['ran', 'read'\]/.test(c.src) && /required: \['id', 'verdict', 'evidence', 'note'\]/.test(c.src), "sprint-flow: a verdict has an optional method (ran | read); id, verdict, evidence and note are required");
       // the verifier is handed the repro, and told to run it
       r = await runSF(c, A(), play({ exec: st("DONE"), review: { findings: [FR], summary: "s" }, verify: { verdict: "confirmed", evidence: "src/a.ts:3", note: "reproduced", method: "ran", command: REPRO.command, output: "TypeError: Cannot read properties of null" }, fix: st("DONE", { fixes: [{ id: "F1", disposition: "fixed", detail: "def" }] }), recheck: { resolved: true, evidence: "src/a.ts:3 guarded" } }));
       const vcall = r.calls.find((x) => x.label.startsWith("verify:"));
@@ -706,6 +713,85 @@ for (const rel of scripts) {
         const rc2 = r.calls.find((x) => x.label.startsWith("recheck:")).prompt;
         check(rc2.includes("diff main...HEAD") && !rc2.includes("rm -rf"), `sprint-flow: reviewed_head ${JSON.stringify(head)} falls back to the sprint diff`);
       }
+    }
+
+    // 24. v1.33.0 — one verifier per round, not per finding: each Critical alone, the Important findings
+    //     together (at most 6 to a verifier), one verdict per finding, a missing verdict is `unverified`
+    {
+      const idsIn = (o) => [...o.prompt.matchAll(/^(F\d+)$/gm)].map((m) => m[1]);
+      const imp = (n) => F("Important", `src/i${n}.ts:1`, `issue ${n}`);
+      // F1 Critical, F2..F8 Important (7), F9 Critical, F10 Minor
+      const found = [F("Critical", "src/c1.ts:1", "crit one"), ...[1, 2, 3, 4, 5, 6, 7].map(imp), F("Critical", "src/c2.ts:1", "crit two"), F("Minor", "src/m.ts:1", "nit")];
+      const verdicts = (o) => {
+        const ids = idsIn(o);
+        if (!o.label.includes("batch")) return { verdicts: ids.map((id) => ({ id, verdict: "confirmed", evidence: "e", note: "real", method: "read" })) };
+        const out = ids
+          .filter((id) => id !== "F5") // the batch verifier returns nothing for F5
+          .map((id) => (id === "F3" ? { id, verdict: "refuted", evidence: "src/i2.ts:1", note: "handled", method: "ran", command: "node t.js", output: "ok" } : id === "F4" ? { id, verdict: "downgrade-minor", evidence: "e", note: "cosmetic" } : { id, verdict: "confirmed", evidence: "e", note: "real" }));
+        // a verdict for an id nobody asked about is ignored; the first verdict for an id wins
+        return { verdicts: [{ id: "F99", verdict: "refuted", evidence: "e", note: "n" }, { id: "F2", verdict: "confirmed", evidence: "e", note: "first" }, { id: "F2", verdict: "refuted", evidence: "e", note: "second" }, ...out] };
+      };
+      const fixAll = (o) => st("DONE", { fixes: [...o.prompt.matchAll(/^(F\d+) \[/gm)].map((m) => ({ id: m[1], disposition: "fixed", detail: "def" })) });
+      const results = (o) => ({ results: idsIn(o).map((id) => ({ id, resolved: true, evidence: "guarded" })) });
+      r = await runSF(c, A(), play({ exec: st("DONE"), review: { findings: found, summary: "many" }, verify: verdicts, fix: fixAll, recheck: results }));
+      const vcalls = r.calls.filter((x) => x.label.startsWith("verify:"));
+      eq(vcalls.map((x) => x.label), ["verify:S-001#1", "verify:S-001#9", "verify:S-001#batch1", "verify:S-001#batch2"], "sprint-flow: each Critical gets its own verifier; the Important findings share one, six to a verifier");
+      eq(vcalls.map((x) => idsIn(x)), [["F1"], ["F9"], ["F2", "F3", "F4", "F5", "F6", "F7"], ["F8"]], "sprint-flow: the verifier prompts name exactly their own findings (the Minor goes to none)");
+      check(vcalls.every((x) => x.agentType === "finding-verifier" && x.hasSchema && x.model === "sonnet"), "sprint-flow: batch verifiers are finding-verifiers on the routed model");
+      check(/Judge each finding on its own evidence/.test(vcalls[2].prompt) && /exactly one verdict per finding id/.test(vcalls[2].prompt) && /treated as unverified/.test(vcalls[2].prompt), "sprint-flow: a batch prompt says to refute each finding on its own evidence and what a missing verdict means");
+      check(!/Judge each finding/.test(vcalls[0].prompt) && vcalls[0].prompt.includes("crit one") && !vcalls[0].prompt.includes("issue 1"), "sprint-flow: a Critical's prompt is its own finding only");
+      const byId = Object.fromEntries(r.result.review.findings.map((f) => [f.id, f]));
+      eq([byId.F3.disposition, byId.F3.method, byId.F4.severity, byId.F4.disposition], ["refuted", "ran", "Minor", "noted"], "sprint-flow: each finding takes its own verdict from the batch (refuted, downgraded)");
+      eq([byId.F2.disposition, byId.F10.disposition], ["fixed", "noted"], "sprint-flow: the first verdict for an id wins, an unknown id is ignored, and the Minor is never verified");
+      check(r.calls.find((x) => x.label.startsWith("fix:")).prompt.includes("F5 [Important, unverified]"), "sprint-flow: a finding the batch returned no verdict for is unverified, and goes to the executor flagged as such");
+      eq(r.result?.review.counts.refuted, 1, "sprint-flow: only the finding the verifier refuted is refuted");
+      // the re-check batches the same way: F1 and F9 alone, the five open Important findings together
+      const rcalls = r.calls.filter((x) => x.label.startsWith("recheck:"));
+      eq(rcalls.map((x) => x.label), ["recheck:S-001:F1", "recheck:S-001:F9", "recheck:S-001:batch1"], "sprint-flow: the re-check gives a Critical its own verifier and batches the Important findings");
+      eq(idsIn(rcalls[2]), ["F2", "F5", "F6", "F7", "F8"], "sprint-flow: the re-check batch holds the open Important findings only");
+      eq([r.result?.status, r.result?.review.counts.fixed, r.result?.review.counts.open], ["READY_TO_LAND", 7, 0], "sprint-flow: every confirmed finding lands fixed via the batched re-check");
+      check(c.src.includes("const VERIFY_BATCH_MAX = 6"), "sprint-flow: the batch ceiling is 6");
+
+      // a re-check batch that returns nothing for a finding leaves it open
+      r = await runSF(c, A(), play({ exec: st("DONE"), review: { findings: [imp(1), imp(2)], summary: "s" }, verify: verdicts, fix: fixAll, recheck: (o) => ({ results: idsIn(o).filter((x) => x === "F1").map((id) => ({ id, resolved: true, evidence: "guarded" })) }) }));
+      eq([r.result?.status, r.result?.review.findings.map((f) => f.disposition)], ["PARKED", ["fixed", "open"]], "sprint-flow: a re-check with no result for a finding leaves that finding open");
+      check(/F2.*re-check did not return/.test(r.result?.question.context + r.result?.review_record.join("\n")) || /OPEN: re-check did not return/.test(r.result?.review_record.join("\n")), "sprint-flow: …and the record says the re-check did not return");
+
+      // a verifier that dies leaves its whole batch unverified, never refuted
+      r = await runSF(c, A(), play({ exec: st("DONE"), review: { findings: [imp(1), imp(2)], summary: "s" }, verify: null, fix: fixAll, recheck: results }));
+      eq([r.result?.status, r.calls.filter((x) => x.label.startsWith("verify:")).length, r.result?.review.counts.refuted], ["READY_TO_LAND", 1, 0], "sprint-flow: two Important findings cost one verifier; a dead verifier refutes nothing");
+      check(r.calls.find((x) => x.label.startsWith("fix:")).prompt.includes("F1 [Important, unverified]") && r.calls.find((x) => x.label.startsWith("fix:")).prompt.includes("F2 [Important, unverified]"), "sprint-flow: a dead verifier leaves both findings unverified");
+
+      // exactly 6 Important findings are one batch; 7 are two
+      r = await runSF(c, A(), play({ exec: st("DONE"), review: { findings: [1, 2, 3, 4, 5, 6].map(imp), summary: "s" }, verify: verdicts, fix: fixAll, recheck: results }));
+      eq(r.calls.filter((x) => x.label.startsWith("verify:")).length, 1, "sprint-flow: six Important findings are a single verifier");
+    }
+
+    // 25. v1.33.0 — kind: spike gets one review lens whatever its risk
+    {
+      for (const risk of ["low", "high"]) {
+        r = await runSF(c, A({}, { risk, kind: "spike" }), play({ exec: st("DONE"), review: clean }));
+        eq(labels(r), ["exec:S-001", "review:S-001:spike"], `sprint-flow: a ${risk}-risk spike is reviewed by the one spike lens`);
+        const sp = r.calls[1].prompt;
+        check(/--lens spike /.test(sp) && new RegExp(`--risk ${risk} `).test(sp), `sprint-flow: the spike review passes --lens spike and keeps --risk ${risk}`);
+        check(/is the question answered/.test(sp) && /reproduced from a committed command/.test(sp) && /production behaviour unchanged/.test(sp) && /Critical finding/.test(sp) && /not a spike/.test(sp), "sprint-flow: the spike lens asks the four questions and makes a changed production path Critical");
+        check(/spike review/.test(r.result?.review_record[0]) && !/high-risk deep pass/.test(r.result?.review_record[0]), "sprint-flow: a clean spike record names the spike review");
+      }
+      // args.kind at the top level is read too; any other kind is an ordinary sprint
+      r = await runSF(c, A({ kind: "spike" }), play({ exec: st("DONE"), review: clean }));
+      eq(labels(r), ["exec:S-001", "review:S-001:spike"], "sprint-flow: a top-level args.kind: spike is accepted");
+      r = await runSF(c, A({}, { risk: "high", kind: "feature" }), play({ exec: st("DONE"), review: clean }));
+      eq(labels(r).slice(1), ["review:S-001:correctness", "review:S-001:security", "review:S-001:tests"], "sprint-flow: a kind other than spike is an ordinary sprint (three lenses at risk high)");
+      r = await runSF(c, A({}, { risk: "high" }), play({ exec: st("DONE"), review: clean }));
+      eq(labels(r).length, 4, "sprint-flow: no kind is an ordinary sprint");
+      // a Critical the spike lens raises (production path changed) goes through verify and fix like any finding
+      r = await runSF(c, A({}, { kind: "spike" }), play({ exec: st("DONE"), review: { findings: [F("Critical", "src/prod.ts:9", "spike switches a production path on")], summary: "not a spike" }, verify: { verdict: "confirmed", evidence: "src/prod.ts:9", note: "real" }, fix: st("DONE", { fixes: [{ id: "F1", disposition: "fixed", detail: "def" }] }), recheck: { resolved: true, evidence: "reverted" } }));
+      eq([r.result?.status, labels(r).filter((l) => l.startsWith("verify:")).length], ["READY_TO_LAND", 1], "sprint-flow: a Critical from the spike lens is verified and fixed like any other");
+      // the lens text must match the one cross-review.mjs prompts with
+      const xr2 = readFileSync(join(REPO, "lite/scripts/sprint/cross-review.mjs"), "utf8");
+      const spikeJs = /const SPIKE_FOCUS = '([^']*)'/.exec(c.src)?.[1];
+      const spikeXr = /\n  spike:\s*\n?\s*"([^"]*)"/.exec(xr2)?.[1];
+      check(spikeJs && spikeJs === spikeXr, "sprint-flow: the spike lens focus is identical in sprint-flow.js and cross-review.mjs");
     }
 
     // 21. bad arguments

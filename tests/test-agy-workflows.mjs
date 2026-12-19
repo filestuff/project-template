@@ -37,7 +37,7 @@ const HARNESS = join(tmp, "harness.py");
 writeFileSync(
   HARNESS,
   `
-import asyncio, json, os, sys
+import asyncio, json, os, re, sys
 
 script_path = sys.argv[1]
 spec_path = sys.argv[2]
@@ -73,7 +73,14 @@ async def _run_agent(prompt, schema=None, role=None, type_name="self", workspace
             rule["used"] = True
         if rule.get("raise"):
             raise RuntimeError(rule["raise"])
-        return rule.get("returns")
+        ret = rule.get("returns")
+        # A verifier returns one entry per finding id its prompt names: a rule that scripts one flat
+        # verdict / result answers every id in the prompt with it (verdicts / results pass through).
+        if isinstance(ret, dict) and (role or "").startswith(("verify:", "recheck:")) and "verdicts" not in ret and "results" not in ret:
+            ids = re.findall(r"^(F\\d+)$", prompt or "", re.M)
+            if ids:
+                return {("verdicts" if role.startswith("verify:") else "results"): [dict(ret, id=i) for i in ids]}
+        return ret
     raise RuntimeError(f"No canned response for agent role={role} type_name={type_name}")
 
 def agent(prompt=None, schema=None, role=None, type_name="self", workspace="inherit", model=None):
@@ -358,7 +365,7 @@ for (const rel of SCRIPTS) {
 
   // the VERDICT_SCHEMA grew optional method/command/output only
   const src = readFileSync(join(REPO, "full-overlay/.agents/workflows/sprint_flow.py"), "utf8");
-  check(/"required": \["verdict", "evidence", "note"\]/.test(src) && /"method": \{"enum": \["ran", "read"\]\}/.test(src), "sprint_flow.py: VERDICT_SCHEMA gains optional method; required fields unchanged");
+  check(/"required": \["id", "verdict", "evidence", "note"\]/.test(src) && /"method": \{"enum": \["ran", "read"\]\}/.test(src), "sprint_flow.py: a verdict has an optional method; id, verdict, evidence and note are required");
 }
 
 // ---------------------------------------------------------------- sprint_flow.py: bounded re-review (v1.31.0)
@@ -403,6 +410,84 @@ for (const rel of SCRIPTS) {
     const rc2 = r.calls.find((c) => (c.role ?? "").startsWith("recheck:")).prompt;
     check(rc2.includes("diff main...HEAD") && !rc2.includes("rm -rf"), `sprint_flow.py: reviewed_head ${JSON.stringify(head)} falls back to the sprint diff`);
   }
+}
+
+// ---------------------------------------------------------------- sprint_flow.py: one verifier per round, spikes (v1.33.0)
+{
+  const ROUTING = JSON.parse(readFileSync(join(REPO, "full-overlay/scripts/sprint/routing.json"), "utf8"));
+  const args = (sprint = {}, extra = {}) => ({ waveId: "W-1", repoRoot: "/r", ledgerDir: "/r/l/", mode: "wave", autonomy: "gated", routing: ROUTING, sprint: { id: "S-001", worktree: "/r/wt/S-001-x", risk: "low", tier: "standard", ...sprint }, ...extra });
+  const doneSt = (stage, extra = {}) => ({ status: "DONE", stage, sprint: "S-001", worktree: "/r/wt/S-001-x", commits: ["abc S-001: ok"], gate: "gate ok", close_check: "SUMMARY ok", concerns: "", ...extra });
+  const syncOk = { docs_synced: "none: clean", new_docs_registered: "none: no new docs", adr_check: "none: no decision", doc_edits: [], adr_needed: "no", evidence: "ok" };
+  const f = (severity, n) => ({ severity, confidence: 9, location: `a${n}.ts:1`, quote: "bad()", description: `issue ${n}`, fix: "guard" });
+  const idsIn = (p) => [...p.matchAll(/^(F\d+)$/gm)].map((m) => m[1]);
+  const base = [
+    { role_exact: "exec:S-001", returns: doneSt("execute") },
+    { type_name: "doc-sync", returns: syncOk },
+    { role_exact: "close:S-001", returns: doneSt("close") },
+  ];
+  const roles = (r) => r.calls.map((c) => c.role ?? "");
+
+  // F1 Critical, F2..F8 Important (7), F9 Critical, F10 Minor
+  const found = [f("Critical", 1), ...[2, 3, 4, 5, 6, 7, 8].map((n) => f("Important", n)), f("Critical", 9), f("Minor", 10)];
+  // the harness shim answers every id in a prompt with a flat verdict; F3 / F5 get their own verdicts via roles
+  let r = runPyWorkflow(
+    "full-overlay/.agents/workflows/sprint_flow.py",
+    {
+      args: args(),
+      agents: [
+        ...base,
+        { role_exact: "verify:S-001#batch1", returns: { verdicts: [{ id: "F99", verdict: "refuted", evidence: "e", note: "n" }, { id: "F2", verdict: "confirmed", evidence: "e", note: "first" }, { id: "F2", verdict: "refuted", evidence: "e", note: "second" }, { id: "F3", verdict: "refuted", evidence: "a3.ts:1", note: "handled", method: "ran", command: "node t.js", output: "ok" }, { id: "F4", verdict: "downgrade-minor", evidence: "e", note: "cosmetic" }, { id: "F6", verdict: "confirmed", evidence: "e", note: "real" }, { id: "F7", verdict: "confirmed", evidence: "e", note: "real" }] } },
+        { role_prefix: "verify:", returns: { verdict: "confirmed", evidence: "e", note: "real" } },
+        { role_prefix: "fix:", returns: doneSt("fix", { fixes: ["F1", "F2", "F5", "F6", "F7", "F8", "F9"].map((id) => ({ id, disposition: "fixed", detail: "def" })) }) },
+        { role_prefix: "recheck:", returns: { resolved: true, evidence: "guarded" } },
+      ],
+    },
+    { review: { findings: found, summary: "many" } },
+  );
+  const v = r.calls.filter((c) => (c.role ?? "").startsWith("verify:"));
+  eq(v.map((c) => c.role), ["verify:S-001#1", "verify:S-001#9", "verify:S-001#batch1", "verify:S-001#batch2"], "sprint_flow.py: each Critical gets its own verifier; the Important findings share one, six to a verifier");
+  eq(v.map((c) => idsIn(c.prompt)), [["F1"], ["F9"], ["F2", "F3", "F4", "F5", "F6", "F7"], ["F8"]], "sprint_flow.py: the verifier prompts name exactly their own findings (the Minor goes to none)");
+  check(v.every((c) => c.type_name === "finding-verifier" && c.model === "flash"), "sprint_flow.py: verifiers run on the routed Gemini tier");
+  check(/Judge each finding on its own evidence/.test(v[2].prompt) && /exactly one verdict per finding id/.test(v[2].prompt) && /treated as unverified/.test(v[2].prompt) && !/Judge each finding/.test(v[0].prompt), "sprint_flow.py: a batch prompt says to refute each finding on its own evidence; a Critical's prompt does not");
+  const byId = Object.fromEntries((r.result?.review.findings ?? []).map((x) => [x.id, x]));
+  eq([byId.F3?.disposition, byId.F3?.method, byId.F4?.severity, byId.F4?.disposition, byId.F10?.disposition], ["refuted", "ran", "Minor", "noted", "noted"], "sprint_flow.py: each finding takes its own verdict from the batch");
+  eq(byId.F2?.disposition, "fixed", "sprint_flow.py: the first verdict for an id wins and an unknown id is ignored");
+  check(r.calls.find((c) => (c.role ?? "").startsWith("fix:")).prompt.includes("F5 [Important, unverified]"), "sprint_flow.py: a finding the batch returned no verdict for is unverified");
+  const rc = r.calls.filter((c) => (c.role ?? "").startsWith("recheck:"));
+  eq(rc.map((c) => c.role), ["recheck:S-001:F1", "recheck:S-001:F9", "recheck:S-001:batch1"], "sprint_flow.py: the re-check gives a Critical its own verifier and batches the Important findings");
+  eq(idsIn(rc[2].prompt), ["F2", "F5", "F6", "F7", "F8"], "sprint_flow.py: the re-check batch holds the open Important findings only");
+  eq([r.result?.status, r.result?.review.counts.fixed, r.result?.review.counts.open], ["READY_TO_LAND", 7, 0], "sprint_flow.py: every confirmed finding lands fixed via the batched re-check");
+
+  // a re-check batch that omits a finding leaves it open; a dead verifier leaves its batch unverified
+  r = runPyWorkflow(
+    "full-overlay/.agents/workflows/sprint_flow.py",
+    { args: args(), agents: [...base, { role_prefix: "verify:", returns: { verdicts: [{ id: "F1", verdict: "confirmed", evidence: "e", note: "n" }, { id: "F2", verdict: "confirmed", evidence: "e", note: "n" }] } }, { role_prefix: "fix:", returns: doneSt("fix", { fixes: [{ id: "F1", disposition: "fixed", detail: "d" }, { id: "F2", disposition: "fixed", detail: "d" }] }) }, { role_prefix: "recheck:", returns: { results: [{ id: "F1", resolved: true, evidence: "ok" }] } }] },
+    { review: { findings: [f("Important", 1), f("Important", 2)], summary: "s" } },
+  );
+  eq([r.result?.status, r.result?.review.findings.map((x) => x.disposition)], ["PARKED", ["fixed", "open"]], "sprint_flow.py: a re-check with no result for a finding leaves that finding open");
+  r = runPyWorkflow(
+    "full-overlay/.agents/workflows/sprint_flow.py",
+    { args: args(), agents: [...base, { role_prefix: "verify:", raise: "verifier died" }, { role_prefix: "fix:", returns: doneSt("fix", { fixes: [{ id: "F1", disposition: "fixed", detail: "d" }, { id: "F2", disposition: "fixed", detail: "d" }] }) }, { role_prefix: "recheck:", returns: { resolved: true, evidence: "ok" } }] },
+    { review: { findings: [f("Important", 1), f("Important", 2)], summary: "s" } },
+  );
+  eq([r.result?.status, roles(r).filter((x) => x.startsWith("verify:")).length, r.result?.review.counts.refuted], ["READY_TO_LAND", 1, 0], "sprint_flow.py: two Important findings cost one verifier; a dead verifier refutes nothing");
+  const fixPrompt = r.calls.find((c) => (c.role ?? "").startsWith("fix:")).prompt;
+  check(fixPrompt.includes("F1 [Important, unverified]") && fixPrompt.includes("F2 [Important, unverified]"), "sprint_flow.py: a dead verifier leaves both findings unverified");
+  r = runPyWorkflow("full-overlay/.agents/workflows/sprint_flow.py", { args: args(), agents: [...base, { role_prefix: "verify:", returns: { verdict: "refuted", evidence: "e", note: "n" } }] }, { review: { findings: [1, 2, 3, 4, 5, 6].map((n) => f("Important", n)), summary: "s" } });
+  eq(roles(r).filter((x) => x.startsWith("verify:")).length, 1, "sprint_flow.py: six Important findings are a single verifier");
+
+  // spikes: one lens whatever the risk
+  for (const risk of ["low", "high"]) {
+    r = runPyWorkflow("full-overlay/.agents/workflows/sprint_flow.py", { args: args({ risk, kind: "spike" }), agents: base }, { "*": { findings: [], summary: "no material issues found" } });
+    eq([r.crCalls.map((c) => c.lens), r.crCalls.map((c) => c.risk)], [["spike"], [risk]], `sprint_flow.py: a ${risk}-risk spike is reviewed by the one spike lens and keeps --risk ${risk}`);
+    check(/spike review/.test(r.result?.review_record[0] ?? "") && !/high-risk deep pass/.test(r.result?.review_record[0] ?? ""), "sprint_flow.py: a clean spike record names the spike review");
+  }
+  r = runPyWorkflow("full-overlay/.agents/workflows/sprint_flow.py", { args: args({}, { kind: "spike" }), agents: base }, { "*": { findings: [], summary: "clean" } });
+  eq(r.crCalls.map((c) => c.lens), ["spike"], "sprint_flow.py: a top-level args.kind: spike is accepted");
+  r = runPyWorkflow("full-overlay/.agents/workflows/sprint_flow.py", { args: args({ risk: "high", kind: "feature" }), agents: base }, { "*": { findings: [], summary: "clean" } });
+  eq(r.crCalls.map((c) => c.lens).sort(), ["correctness", "security", "tests"], "sprint_flow.py: a kind other than spike is an ordinary sprint");
+  r = runPyWorkflow("full-overlay/.agents/workflows/sprint_flow.py", { args: args({ risk: "high" }), agents: base }, { "*": { findings: [], summary: "clean" } });
+  eq(r.crCalls.length, 3, "sprint_flow.py: no kind is an ordinary sprint");
 }
 
 // ---------------------------------------------------------------- sprint_flow.py: the decider (v1.29.0)

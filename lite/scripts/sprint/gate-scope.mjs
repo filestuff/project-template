@@ -15,6 +15,13 @@
 //   gate-scope.mjs implicate --base <ref> --branch <ref> --output <file>
 //                                            which sprints' files a gate failure names
 //   gate-scope.mjs configure --command "<cmd with {files}>" [--include g,g] [--ignore g,g] [--always-full g,g]
+//   gate-scope.mjs suggest [--root <repo>] [--json] [--apply [--runner <name>] | --decline]
+//                                            look at the repo's test runner (pytest, vitest, jest, go test,
+//                                            cargo test) and print the scoped command it would use; --apply
+//                                            writes it (what `configure` does), --decline records that the
+//                                            owner said no, so an upgrade does not ask again. With more than
+//                                            one runner found, --apply needs --runner <name> to pick one.
+//                                            Exit 0 for a read; 1 when --apply has nothing to apply
 //
 // Config: scripts/sprint/gate.json (next to this script; --config overrides). Without a scoped
 // `command`, `run` always exits 3 — `gate.sh --scoped` is then exactly `gate.sh`. A broken
@@ -23,18 +30,27 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { isScoped, loadConfig, writeConfig } from "./gate-scope/config.mjs";
+import { isScoped, loadConfig, markOfferDeclined, offerWasDeclined, writeConfig } from "./gate-scope/config.mjs";
 import { hasRecord, implicate, treeOf, workingTreeId, writeRecord } from "./gate-scope/record.mjs";
 import { changedFiles, decide, sprintInfo } from "./gate-scope/select.mjs";
+import { suggest } from "./gate-scope/suggest.mjs";
 import { git } from "./quality/changes.mjs";
 import { currentSprintId } from "./timings/store.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FALL_THROUGH = 3;
 
+const SWITCHES = new Set(["json", "apply", "decline"]); // flags that take no value
+
 function parse(argv) {
   const flags = {};
-  for (let i = 0; i < argv.length; i++) if (argv[i].startsWith("--")) flags[argv[i].slice(2)] = argv[++i];
+  const args = [...argv];
+  while (args.length) {
+    const a = args.shift();
+    if (!a.startsWith("--")) continue;
+    const name = a.slice(2);
+    flags[name] = SWITCHES.has(name) ? true : args.shift();
+  }
   return flags;
 }
 
@@ -136,7 +152,40 @@ function configure(flags) {
   return 0;
 }
 
-const COMMANDS = { run, record, mark, "landing-check": landingCheck, implicate: implicateCommand, configure };
+// What the scoped gate would be for this repo, and whether to offer it at all.
+//   already-set  a command is configured          declined  the owner said no once
+//   proposal     one runner found (command, include, note)    multiple / none  nothing to apply
+function suggestCommand(flags) {
+  const root = flags.root ?? toplevel();
+  const path = configPath(flags);
+  let offer;
+  if (loadConfig(path).command.trim() !== "") offer = { status: "already-set" };
+  else if (offerWasDeclined(path) && !flags.apply) offer = { status: "declined", note: "the owner declined this once; do not offer it again unless asked" };
+  else offer = suggest(root);
+
+  if (flags.decline) {
+    markOfferDeclined(path);
+    console.log("gate: scoped gate offer recorded as declined — it will not be offered again");
+    return 0;
+  }
+  if (flags.apply) {
+    const pick = offer.status === "proposal" ? offer : offer.status === "multiple" ? offer.candidates.find((c) => c.runner === flags.runner) : null;
+    if (!pick) {
+      console.error(`gate: nothing to apply (${offer.status}${offer.status === "multiple" ? ` — pass --runner <${offer.candidates.map((c) => c.runner).join(" | ")}>` : offer.note ? ` — ${offer.note}` : ""})`);
+      return 1;
+    }
+    writeConfig(path, { command: pick.command, include: pick.include });
+    console.log(`gate: scoped command set in ${path} — ${pick.runner}: ${pick.command}`);
+    return 0;
+  }
+  if (flags.json) console.log(JSON.stringify(offer, null, 2));
+  else if (offer.status === "proposal") {
+    console.log(`scoped gate for ${offer.runner} (${offer.evidence}):\n  command: ${offer.command}\n  include: ${offer.include.join(", ")}\n  ${offer.note}\napply with: node scripts/sprint/gate-scope.mjs suggest --apply`);
+  } else console.log(`scoped gate: ${offer.status}${offer.candidates ? ` (${offer.candidates.map((c) => c.runner).join(", ")})` : ""}${offer.note ? ` — ${offer.note}` : ""}`);
+  return 0;
+}
+
+const COMMANDS = { run, record, mark, "landing-check": landingCheck, implicate: implicateCommand, configure, suggest: suggestCommand };
 
 function main() {
   const [cmd, ...argv] = process.argv.slice(2);

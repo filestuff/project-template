@@ -2,6 +2,7 @@
 // Phase timings — where does a sprint's wall time go? Zero-dep; ships in both tiers.
 //
 //   timings.mjs stamp [S-NNN] <start|execute|close|fix|land|done>   one mark, now
+//   timings.mjs stamp [S-NNN] wait|resume   the sprint is parked / picks up again (see below)
 //   timings.mjs gate  [S-NNN] --kind full|scoped|reduced --seconds N [--rc N]   one gate run
 //   timings.mjs fold  [S-NNN] [--file <sprint file>]   write the `timings:` line into the sprint file
 //   timings.mjs reset [S-NNN]                          forget a sprint's stamps (unstart)
@@ -12,6 +13,12 @@
 // at land. S-NNN is optional: omitted, it comes from the branch name or the one in-progress
 // sprint. Stamping NEVER fails a lifecycle step: any error prints one line to stderr and
 // exits 0. Missing timings are never an error anywhere.
+//
+// wait / resume: stamp `wait` when a sprint is parked on something that is not work (a question
+// for the user, an overnight pause, a quota stop) and `resume` when it picks up. The time
+// between them is reported as waiting, apart from the working phases, so a sprint parked
+// overnight no longer inflates its review phase. A `wait` never closed by a `resume` ends at
+// the next phase mark.
 import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { findSprint, repoRoot } from "./paths.mjs";
@@ -19,7 +26,7 @@ import { summarize, writeTimings } from "./timings/fold.mjs";
 import { collect, render, summarizeAll } from "./timings/report.mjs";
 import { appendEvent, clearEvents, currentSprintId, readEvents } from "./timings/store.mjs";
 
-const MARKS = new Set(["start", "execute", "close", "fix", "land", "done"]);
+const MARKS = new Set(["start", "execute", "close", "fix", "land", "done", "wait", "resume"]);
 const ID = /^S-\d+$/;
 
 function parse(argv) {
@@ -58,7 +65,7 @@ function fold({ flags, rest }, cwd) {
   if (!summary) return console.log(`timings: nothing recorded for ${id} — sprint file left as it is`);
   const file = flags.file ?? findSprint(repoRoot(), id)?.file;
   if (!(file && writeTimings(file, summary))) return console.log(`timings: no sprint file with frontmatter found for ${id} — not written`);
-  console.log(`timings: ${id} recorded — wall ${summary.wall_s}s, ${Object.entries(summary.phases).map(([k, v]) => `${k} ${v}s`).join(", ")}`);
+  console.log(`timings: ${id} recorded — wall ${summary.wall_s}s, ${Object.entries(summary.phases).map(([k, v]) => `${k} ${v}s`).join(", ")}${summary.waiting_s ? `, waiting ${summary.waiting_s}s` : ""}`);
 }
 
 function report({ flags }, cwd) {
