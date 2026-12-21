@@ -4,6 +4,33 @@ All notable changes to the project-template payload. Downstream repos read these
 entries during `/template-upgrade` — write every bullet for the person running a
 repo that installed this template, not for template maintainers.
 
+## [1.37.0] - 2026-12-21
+
+**Each project gets a one-page architecture, a glossary, and decision records you can scan in
+one table.** All tiers. One migration (v1.37.0), which only adds files.
+
+- **`docs/ARCHITECTURE.md` (new, yours to fill).** One page: components, where data is stored,
+  main flows and dependency rules, each rule with what enforces it. It ships unfilled. The
+  first `/adr` or sprint doc sync that touches a component fills the rows it touched, from the code as it is. Change it only together with an ADR. If your repo already has
+  a root `ARCHITECTURE.md`, that one is used and nothing is copied.
+- **`docs/glossary.md` (new, yours to fill).** One name per concept. Agents name things from it,
+  a new concept gets an entry in the same commit, and `/review` flags a second name for a
+  concept the glossary already names. A root `GLOSSARY.md` or `glossary.md` is kept instead.
+- **The migration** copies both unfilled templates into an existing install when they are
+  missing, records them as seeded (upgrades never rewrite them), and stages only what it wrote.
+- **Sprint doc sync always checks three files:** `docs/ARCHITECTURE.md`, `docs/glossary.md` and
+  the `## Hard rules` table in your instruction file (a sprint that adds a lint, hook or test
+  enforcing a rule updates that row).
+- **Stronger ADRs.** `/adr create` now asks for a one-line **Summary**; Context that says what
+  is known, estimated or still unverified; **Revisit when** (the result or event that would
+  reopen the decision) and **Fallback** (what you switch to, named in advance); and "Not
+  recorded" when no alternative was weighed. Each record gets a row in a new `## Index` table at
+  the end of `docs/decisions/README.md`, so agents read one table instead of opening every
+  record. A decision that changes `docs/ARCHITECTURE.md` updates it in the same commit.
+  **After upgrading, run `/adr list` once**: it adds index rows for your existing records.
+- **`/review` checks names and architecture:** a new name for a concept the glossary already
+  names is a finding, and breaking an `ARCHITECTURE.md` rule without an ADR is a `[BUG]`.
+
 ## [1.36.0] - 2026-12-21
 
 **The template works in repos that use `AGENTS.md`, and you can check which instruction files

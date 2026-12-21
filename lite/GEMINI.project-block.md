@@ -18,6 +18,8 @@
 | Work that was deferred | `docs/TODOS.md` |
 | Running or checking the app | `docs/sprints/VERIFY.md` |
 | Whether a doc is current | `docs/DOC_HEALTH.md` (read first during pre-sprint) |
+| What the system is made of, where data is stored, which code may import which | `docs/ARCHITECTURE.md` (changed only together with an ADR) |
+| A name for a concept | `docs/glossary.md`: use its names, and add a new concept there in the same commit |
 | Agent instructions, rules or docs | `docs/AGENT_DOCS.md` |
 
 ## The project's own instructions

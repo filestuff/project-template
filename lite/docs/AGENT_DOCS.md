@@ -17,7 +17,9 @@ session and goes stale; the code already shows its own layout.
 | Root instruction file (`CLAUDE.md`, or `AGENTS.md`) | The template block, then the project's `## Hard rules` and `## Read this when working on` sections | Short. No directory listing. The block is replaced on every upgrade; the sections after it are the project's |
 | A folder's own `AGENTS.md` or `CLAUDE.md` | Only what is unusual in that folder: its invariants, forbidden imports, data it must not touch | Under 50 lines. Written only where something is unusual |
 | `.claude/rules/*.md` | One-line pointer rules, scoped with `paths:` | Loaded only when Claude works on matching files. Point at a doc; don't copy it |
-| `docs/decisions/` | Why each decision was made | Never edited after acceptance, only superseded |
+| `docs/ARCHITECTURE.md` | Components, where data is stored, main flows, dependency rules | One page, from the code as it is. Changed only together with an ADR |
+| `docs/glossary.md` | One name per concept | Agents name things from it; a new concept gets an entry in the same commit |
+| `docs/decisions/` | Why each decision was made | Never edited after acceptance, only superseded. The README's index gives each one line |
 | `docs/proposals/` | A feature's goal, options and decisions before it is built | See `docs/proposals/README.md` |
 | `docs/sprints/` | The work: board, protocol, sprint files | See `docs/sprints/PROTOCOL.md` |
 | `.claude/skills/` | Procedures done often | One per procedure; loaded only when relevant |

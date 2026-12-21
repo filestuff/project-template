@@ -494,6 +494,15 @@ external service → architecture + deployment docs.
 Apply Claude-readability rules: full paths for every file/service/table mentioned; relative
 links between docs; add `<!-- last-verified: YYYY-MM-DD by S-NNN -->` to updated sections.
 
+Always check three files whatever the triggers say:
+- `docs/ARCHITECTURE.md`: a new component, store, flow or dependency rule, or a changed one.
+  If it is unfilled and the sprint built or changed a component, fill the rows the sprint
+  touched.
+- `docs/glossary.md`: a concept the sprint named for the first time gets an entry; a renamed
+  one is renamed there.
+- The instruction file's `## Hard rules` (in `CLAUDE.md` or `AGENTS.md`): if the sprint added
+  a lint, hook or test that enforces a rule, update that row's "Enforced by".
+
 **If the sprint created a new doc, register it**: add a `DOC_HEALTH.md` row and a tag→doc
 row in Phase 1 Step 5 — that's the `New docs registered` Close checklist row (the
 DOC_HEALTH row itself is written on `main` at Step 5; the row names it now).

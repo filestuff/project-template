@@ -34,46 +34,52 @@ RFCs). `/adr check`'s "none — [reason]" is the required null output — no pad
 **Status**: Accepted
 **Date**: {today}
 **Sprint**: {current in-progress sprint, if any, else —}
+**Summary**: {the decision in one line; it becomes the index row}
 
 ## Context
-{Problem statement.}
+{The problem and the constraints as they stand now. Say which facts are known, which are
+estimated and which are still unverified.}
 
 ## Decision
-{The decision, stated clearly.}
+{What was chosen, stated precisely: name the components, paths and versions it applies to.}
 
 ## Consequences
-- {What changes as a result}
-- {New constraints or capabilities}
-- {Impact on other systems or sprints}
+- {Costs, limits and known risks}
+- {New constraints or capabilities; impact on other systems or sprints}
+- **Revisit when**: {the test result, threshold or event that would reopen this decision}
+- **Fallback**: {what we switch to if it fails, named now — or "none"}
 
 ## Alternatives Considered
 ### {Alternative 1}
 {Description and why not chosen.}
 ### {Alternative 2}
 {Description and why not chosen.}
+{Write "Not recorded" in place of these if no alternative was weighed.}
 
 ## Implementation
 {Which sprints implement this, or "N/A" if already implemented.}
 ```
 
-5. Commit: `docs: ADR-{NNN} — {title}`.
+5. Add the record's row to the `## Index` table at the end of `docs/decisions/README.md`:
+   `| [{NNN}]({NNN}-{kebab-title}.md) | {Title} | {Summary} | Accepted |`. Agents read the index
+   instead of opening every record.
+6. If the decision changes a component, store, flow or dependency rule in
+   `docs/ARCHITECTURE.md` (or a root `ARCHITECTURE.md`), update that file too.
+7. Commit all of it together: `docs: ADR-{NNN} — {title}`.
 
 ### `/adr list`
 
-Glob `docs/decisions/*.md`; for each read the title line + Status; print a table sorted by
-number ascending:
+Read the `## Index` table at the end of `docs/decisions/README.md`, then check it against
+`docs/decisions/*.md`: add a row for any record that has none (its `**Summary**` line, or the
+first sentence of its Decision for an older record without one) and correct any stale Status.
+Print the table. If it changed, commit: `docs: refresh ADR index`.
 
-```
-| # | Title | Status | Date | Sprint |
-|---|-------|--------|------|--------|
-```
-
-If none exist, say "No ADRs yet."
+If no records exist, say "No ADRs yet."
 
 ### `/adr supersede [NNN] [new-title]`
 
 1. Find `docs/decisions/{NNN}-*.md`; read it fully.
-2. Set its Status to `Superseded by ADR-{new}`.
+2. Set its Status, and its row's Status in the README index, to `Superseded by ADR-{new}`.
 3. Create the replacement via the `/adr create` flow, adding:
 
 ```markdown
