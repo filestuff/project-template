@@ -99,7 +99,8 @@ lost to every reader after the first.
    here too. Exception — **gate due**: if the proposal's status is `active` and a stage's
    state reads `delivered …` with no `gate:` decision, run the Gate flow (below) instead
    of just pointing — unless it is the LAST stage, which has no gate by design: there,
-   set the proposal's status to delivered (and `closed:` to the date), commit
+   run the sprint protocol's success signal check (`docs/sprints/PROTOCOL.md` Step 3.6)
+   and, only if it passes, set the proposal's status to delivered (and `closed:` to the date), commit
    (`docs: proposal {NNN} — delivered`), and say so. Unknown or legacy statuses (e.g.
    `accepted → ADR-NNN`) get the plain pointer. Two more arguments resolve here:
    `/proposal NNN restructure` runs the Restructure flow, and a proposal whose next stage
@@ -428,7 +429,7 @@ user confirmed in Step 5.
 Runs when a stage's sprints have all landed and its gate is undecided (entry gate 3's
 exception, or the sprint-close protocol routed here). Never runs for the LAST stage — it
 has no gate; its completion flips the proposal to `delivered YYYY-MM-DD` at sprint close
-(or via entry gate 3's fallback).
+(or via entry gate 3's fallback), once the success signal check passes.
 
 1. **Reconcile, then re-ground.** First bring the proposal up to date with what its
    sprints decided.
@@ -538,7 +539,7 @@ to a linked detail file; do not cut content to hit a number.
    sprint backlog is. If the user declines, leave Status: draft and stop.
 5. Status lifecycle (defined here, written mostly by other skills): `/plan` flips
    `draft → active` when it consumes the proposal and marks the stage `planned`; sprint
-   close marks stages `delivered` and, when the LAST stage lands, sets the proposal to
-   `delivered` with `closed:` the date; the Gate flow records gate decisions and the
+   close marks stages `delivered` and, when the LAST stage lands and the success signal
+   check passes, sets the proposal to `delivered` with `closed:` the date; the Gate flow records gate decisions and the
    terminal `stopped`. `parked` (waiting on `blocked_by`) and `rejected` are set here, on
    the user's word. `/proposal` itself never sets `active`.

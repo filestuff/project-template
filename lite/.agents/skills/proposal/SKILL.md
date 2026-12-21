@@ -36,7 +36,7 @@ A proposal's **direction** and **scope appetite** are always reserved (Steps 1.5
 
 1. **Idea only** (no document exists): run the method below.
 2. **Finished plan/spec handed in**: ask via `ask_question` whether to file it as `docs/proposals/NNN-*.md` and continue to `/plan <NNN>`, or go straight to `/plan <path>`.
-3. **Proposal already exists** (`docs/proposals/*.md`): point to it and offer `/plan <NNN>`. Exception — **gate due**: if `status: active` and a stage is `delivered …` with no `gate:` decision, run the Gate flow (unless it is the LAST stage, where you mark the proposal `delivered` and commit). `/proposal NNN restructure` runs the Restructure flow. A proposal whose next stage is still a sketch (routed here by `/plan`) runs the Gate flow's step 5 alone.
+3. **Proposal already exists** (`docs/proposals/*.md`): point to it and offer `/plan <NNN>`. Exception — **gate due**: if `status: active` and a stage is `delivered …` with no `gate:` decision, run the Gate flow (unless it is the LAST stage, where you run the success signal check in `docs/sprints/PROTOCOL.md` Step 3.6 and, only if it passes, mark the proposal `delivered` and commit). `/proposal NNN restructure` runs the Restructure flow. A proposal whose next stage is still a sketch (routed here by `/plan`) runs the Gate flow's step 5 alone.
 
 ## Method (gate 1)
 

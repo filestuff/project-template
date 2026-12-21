@@ -566,13 +566,32 @@ line, written `delivered YYYY-MM-DD`.
    text that changed. It needs `/sprint plan` again before it starts.
 
 If this was the last:
-- **Staged proposal** → set that stage's state to `delivered YYYY-MM-DD` in the
-  proposal file — stage the edit in the worktree; it lands with the sprint via Steps 4–5's
-  normal merge (no separate main-lock commit). Then tell the user: "Stage k of proposal
-  NNN is complete — the proposal defines a gate here: [gate question]." Offer
+- **Staged proposal, non-final stage** → set that stage's state to `delivered YYYY-MM-DD`
+  in the proposal file — stage the edit in the worktree; it lands with the sprint via Steps
+  4–5's normal merge (no separate main-lock commit). Then tell the user: "Stage k of
+  proposal NNN is complete — the proposal defines a gate here: [gate question]." Offer
   `/proposal NNN` to decide it. Do NOT decide the gate inline at sprint close, and do not
   plan the next stage without it.
-- **Un-staged proposal** → set its status to delivered the same way and say so.
+- **Staged proposal, final stage** (no gate by design) → set the stage's state to
+  `delivered YYYY-MM-DD` the same way AND, after the success signal check below, set the
+  proposal's status to delivered, and say so — there is no gate to decide.
+- **Un-staged proposal** → after the success signal check below, set its status to
+  delivered the same way and say so.
+
+**Success signal check (before any proposal is set to delivered).** A proposal is delivered
+when its problem is solved, not when its sprints have landed. Find the `Success signal:` line
+in the proposal's latest breakdown or recut Plan record entry (in `NNN-title/record.md` when
+the proposal has that folder). Then:
+- `→ S-NNN`: read that sprint's End-to-end evidence for the signal. **Met** → set delivered
+  and add `- Success signal: met — <the evidence>` under the closing sprint's `### Outcome`.
+  **Not met, or no evidence** → do NOT set delivered: the proposal stays `active` (the final
+  stage's state is still written `delivered`). Tell the user what the evidence shows and offer
+  `/plan NNN amend` for the missing work, or `/proposal NNN` if the signal itself was wrong.
+- `→ after release — <how, when>`: set delivered, add `- Success signal: after release —
+  <how, when>` under `### Outcome`, and add a `docs/TODOS.md` row to measure it then.
+- No line (a record written before v1.38): check the signal from the proposal's Problem
+  section against the landed evidence the same way. If nothing can show it, set delivered and
+  write `- Success signal: unchecked — <why>` under `### Outcome`.
 
 ### Step 3.7: Learnings
 

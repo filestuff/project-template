@@ -60,10 +60,11 @@ wave-plan.md exactly as for the first review.
 `proposal:` fields / Context `Source: docs/proposals/NNN-…` lines for proposal citations.
 For each cited stage with no remaining open sprints (`backlog/` + `in-progress/` on
 `main`), set the stage's state to `delivered YYYY-MM-DD` in the proposal file (commit on
-`main` under the lock, `[skip ci]`; un-staged proposals: set the proposal's status to
-delivered). For a non-final stage, report: the stage's gate is now due — offer
-`/proposal NNN`. For the FINAL stage (no gate by design), also set the proposal's status
-to delivered in the same commit and say so. Never fold a gate decision
+`main` under the lock, `[skip ci]`; un-staged proposals: the proposal's status, as below). For a non-final stage, report: the stage's gate is now due — offer
+`/proposal NNN`. For the FINAL stage (no gate by design), and for an un-staged proposal, run
+PROTOCOL Step 3.6's **success signal check** first: set the proposal's status to delivered in
+the same commit only when it passes (its Outcome line goes into the landed closing sprint's
+file in that commit), and say which way it went. Never fold a gate decision
 into the wave close; it needs the proposal's evidence spec, not the wave report.
 **Write-back sweep (same check, every cited proposal, stage finished or not).** Executors
 cannot edit a proposal, so an in-flight decision that changes one reaches you as
