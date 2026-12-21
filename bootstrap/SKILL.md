@@ -82,6 +82,10 @@ direct binary). Also ask which untracked env files a worktree needs copied (e.g.
    template's files to scratch paths instead (e.g. `"$TMPDIR/template-settings.json"` and
    `"$TMPDIR/template-hooks.json"`), apply the step-4 placeholders to those copies, and
    merge them in step 8.
+   Never overwrite the repo's own architecture page or glossary either: skip
+   `docs/ARCHITECTURE.md` when the repo has `docs/ARCHITECTURE.md` or a root `ARCHITECTURE.md`,
+   and skip `docs/glossary.md` when it has `docs/glossary.md`, `GLOSSARY.md` or `glossary.md`.
+   A skipped file gets no manifest entry in step 5.5; the repo's own file is used instead.
 2. Full tier: copy `TEMPLATE/full-overlay/` contents on top (it overwrites
    `docs/sprints/PROTOCOL.md`, `docs/sprints/INDEX.md`, `.claude/skills/sprint/SKILL.md`,
    `.agents/skills/sprint/SKILL.md` and adds the agents, workflows, scripts, `ROADMAP.md`,
@@ -319,6 +323,13 @@ Scan `README.md` and `docs/*.md` (top level only) for pre-existing documentation
   scripts, a Makefile). Then fill the sections from what is written there, names and commands
   only, and delete the "Not yet filled in" notice. Never guess a command that is not written down:
   the first agent that runs the app writes the real steps.
+- `docs/ARCHITECTURE.md` and `docs/glossary.md` (seeded, project-owned): leave the unfilled
+  templates as they are and add a "Needs review" row for each to `docs/DOC_HEALTH.md` (Notes:
+  "unfilled"). The first `/adr` or sprint doc sync that touches a component or names a
+  concept fills them from the code. If step 3 kept the repo's own root
+  `ARCHITECTURE.md` or glossary, register that file instead.
+- If step 6 added the `## Read this when working on` section, add one row per pre-existing doc
+  found above: the kind of work it serves, then its path. Leave it empty when there are none.
 - Show the user the tables for confirmation.
 
 ## Step 8: settings.json & .agents/hooks.json merge

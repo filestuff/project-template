@@ -55,6 +55,7 @@ Operationalize `docs/ENGINEERING_PRINCIPLES.md` (YAGNI / KISS / DRY / SOLID / De
 - **Test loosening**: weakened/deleted assertions, added skip/`.only`, blindly regenerated snapshots = `[BUG]`.
 - **Root cause**: fix in shared function vs symptom patch; respect hard carve-outs (trust boundaries, data-loss error handling, security, accessibility).
 - **Project patterns**: conventions in `GEMINI.md` / `AGENTS.md`.
+- **Names and architecture**: a new name for a concept `docs/glossary.md` already names is a finding, and a new concept needs a glossary entry in the same change; breaking a rule in `docs/ARCHITECTURE.md` without an ADR is a `[BUG]`.
 
 ## Project-Specific Checks
 

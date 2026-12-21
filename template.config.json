@@ -66,6 +66,8 @@
       "docs/sprints/ROADMAP.md",
       "docs/sprints/VERIFY.md",
       "docs/TODOS.md",
+      "docs/ARCHITECTURE.md",
+      "docs/glossary.md",
       "orca.yaml"
     ],
     "merged": {

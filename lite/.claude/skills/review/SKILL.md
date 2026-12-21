@@ -110,6 +110,10 @@ flagging, so the tradeoff is reviewable.
 - Whatever `AGENTS.md` / `CLAUDE.md` and the surrounding code establish: file
   organization, error handling, validation, data fetching, logging, testing style.
 - Self-documenting code? Comments explain "why" not "what"?
+- Names match `docs/glossary.md`: a new name for a concept the glossary already names is a
+  finding; a new concept with no entry needs one in the same change. A change that breaks a
+  rule in `docs/ARCHITECTURE.md` (a dependency rule, which component reaches which store)
+  without an ADR is a `[BUG]`.
 
 ## Project-Specific Checks
 
