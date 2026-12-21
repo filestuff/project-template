@@ -4,19 +4,30 @@
 
 {{PROJECT_NAME}} — {{PROJECT_DESCRIPTION}}
 
-## Documentation
+## Read this when
 
-Entry points (discover the rest by listing `docs/`):
-- `docs/sprints/INDEX.md` — sprint kanban · `docs/sprints/PROTOCOL.md` — authoritative lifecycle spec
-- `docs/decisions/` — ADRs · `docs/proposals/` — RFCs
-- `docs/DOC_HEALTH.md` — doc staleness tracker (read first during pre-sprint)
-- `docs/TODOS.md` — deferred-work ledger
-- `docs/DECISION_POLICY.md` — who decides what: mechanical decisions are made and recorded, reversible "taste" decisions are made in the open and shown at one approval gate, reserved decisions (direction, security posture, irreversible changes, spend, weakening a check) are always the user's
-- `docs/sprints/tier-rubric.md` — how a sprint's `tier:` (routine / standard / complex / critical) is assigned: how hard the work is decides which model and how much reasoning effort executes and reviews it
-- `docs/ENGINEERING_PRINCIPLES.md` — design defaults: the decision ladder (reuse before build), YAGNI/KISS/DRY/SOLID, root-cause-over-symptom, hard safety carve-outs (planning, execution, review)
-- `docs/principles/README.md` — index of seven short design principles (tests, reader load, domain modeling, root causes, boundaries, API migration, idempotence) copied from pstack; open one only when its trigger fits
-- `docs/sprints/sprint-file-guide.md` — how to fill each section of a sprint file (the template carries structure only); what execution may and may not edit
-- `docs/sprints/testing-anti-patterns.md` — test-first traps to avoid
+| Working on | Read |
+|---|---|
+| Starting, finishing or choosing the next sprint | `docs/sprints/INDEX.md` (the board), `docs/sprints/PROTOCOL.md` (the lifecycle; authoritative) |
+| Writing or filling a sprint file | `docs/sprints/sprint-file-guide.md`; tests: `docs/sprints/testing-anti-patterns.md` |
+| A sprint's `tier:` (which model and effort run it) | `docs/sprints/tier-rubric.md` |
+| Whether a decision is yours or the user's | `docs/DECISION_POLICY.md` (direction, security posture, irreversible changes, spend and weakening a check are always the user's) |
+| A design choice | `docs/ENGINEERING_PRINCIPLES.md`; `docs/principles/README.md` (open a principle only when its trigger fits) |
+| Why something was decided | `docs/decisions/` (ADRs) |
+| A feature idea or spec | `docs/proposals/` |
+| Work that was deferred | `docs/TODOS.md` |
+| Running or checking the app | `docs/sprints/VERIFY.md` |
+| Whether a doc is current | `docs/DOC_HEALTH.md` (read first during pre-sprint) |
+| Agent instructions, rules or docs | `docs/AGENT_DOCS.md` |
+
+## The project's own instructions
+
+This block is replaced on every template upgrade. The project's own instructions sit after its
+END marker, in the file that carries the Claude block (`CLAUDE.md`, or `AGENTS.md`); create a section if it is missing:
+
+- `## Hard rules`: each rule with what enforces it. `/correct` adds rows; "not yet" in the
+  enforcement column is a job for `/correct`.
+- `## Read this when working on`: the project's own docs, by kind of work.
 
 ## Sprint Workflow
 

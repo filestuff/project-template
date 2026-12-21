@@ -18,8 +18,8 @@ cross-provider reviews), git, bash, and Node ≥ 18 (and Python ≥ 3.8 for Anti
 ## Install
 
 Run `/bootstrap-project` in a Claude Code session inside (or pointed at) the target repo. It
-asks the questions, copies the right tier, fills placeholders, merges CLAUDE.md/settings.json
-safely, and validates the result. Manual install: copy `lite/` into the repo root, then (for
+asks the questions, copies the right tier, fills placeholders, merges the instruction block
+(into `CLAUDE.md`, or into `AGENTS.md` in a repo that has no `CLAUDE.md`) and settings.json safely, and validates the result. Manual install: copy `lite/` into the repo root, then (for
 full) copy `full-overlay/` over it, then (for the optional orca tier) `orca-overlay/`, replace every `{{PLACEHOLDER}}` (see
 `template.config.json`), and `chmod +x scripts/sprint/*.sh scripts/hooks/*.mjs scripts/hooks/*.sh`.
 
@@ -139,6 +139,7 @@ taste` lists what was decided on your behalf.
 | Scoped gate (`gate.sh --scoped`: a project-set narrow command on the sprint's changed files while building; the full gate runs once at landing — `merge-sprint.sh land` enforces it, exit 7; off until `gate.json` sets a command) | ✅ (full gate before close is by hand) | ✅ |
 | Shape limits at commit (`quality-check.mjs` ratchet + git pre-commit hook: function length / branches / nesting / parameters via ruff, Biome or ESLint adapters, no inheritance for reuse, narrating comments; tuned in `scripts/sprint/quality.json`) | ✅ | ✅ |
 | Update checks + `/template-upgrade` (three-way merge, migrations) | ✅ | ✅ |
+| Instruction files: the block in `CLAUDE.md` or, in a repo without one, `AGENTS.md`; `instruction-files.mjs check` / `fix` (block location, files in folders above the repo, path-scoped pointer rules for folder `AGENTS.md` files); `docs/AGENT_DOCS.md` | ✅ | ✅ |
 | Planning gates (scope challenge, coverage map, readiness checklist, `PLANNING_LEARNINGS.md` loop) | ✅ | ✅ |
 | Proposal rigor tiers + production-readiness sections, design-it-twice | ✅ | ✅ |
 | Long-lived proposal format (header state, decision register, rolling-wave stages, `record.md`, size budgets, opt-in `/proposal NNN restructure`) | ✅ | ✅ |

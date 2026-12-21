@@ -30,8 +30,10 @@
 //     Apply the plan: clean overwrites, three-way merges (git merge-file), added/removed
 //     reporting. Journal-based resumability (see DECISION 3). Updates the manifest.
 //
-//   upgrade.mjs merge-claude-block --rendered <claude-block.md> [--repo-root <path>]
-//     Replace the marked block in CLAUDE.md with the rendered project block.
+//   upgrade.mjs merge-claude-block --rendered <claude-block.md> [--repo-root <path>] [--target <file>]
+//     Replace the marked block with the rendered project block, in whichever of CLAUDE.md or
+//     AGENTS.md carries the markers (CLAUDE.md first). A repo that keeps the block in
+//     AGENTS.md has no CLAUDE.md on purpose: one would stop Claude Code reading AGENTS.md.
 //
 //   upgrade.mjs merge-settings --new <rendered-settings.json> [--repo-root <path>]
 //     Union permissions.allow/deny/ask, preserve all other existing keys/values.
@@ -672,14 +674,30 @@ function cmdApply(argv) {
 
 // --- merge-claude-block / merge-gemini-block ---------------------------------
 
-function mergeProjectBlock(argv, targetFilename, createIfMissing) {
+// The Claude block lives in CLAUDE.md, or in AGENTS.md for a repo that has no CLAUDE.md on
+// purpose (see scripts/template/instruction-files.mjs). The file with the markers wins.
+function claudeBlockTarget(repoRoot) {
+  const marked = (f) => {
+    const p = join(repoRoot, f);
+    if (!existsSync(p)) return false;
+    const text = readFileSync(p, "utf8");
+    return text.includes(CLAUDE_BLOCK_BEGIN) && text.includes(CLAUDE_BLOCK_END);
+  };
+  if (marked("CLAUDE.md")) return "CLAUDE.md";
+  if (marked("AGENTS.md")) return "AGENTS.md";
+  return "CLAUDE.md";
+}
+
+function mergeProjectBlock(argv, defaultTarget, createIfMissing) {
   const args = parseArgs(argv);
   const renderedPath = args.flags.rendered;
   const repoRoot = args.flags["repo-root"] || process.cwd();
-  const cmdName = targetFilename === "GEMINI.md" ? "merge-gemini-block" : "merge-claude-block";
-  if (!renderedPath) die(`usage: upgrade.mjs ${cmdName} --rendered <block.md> [--repo-root <path>]`, 1);
+  const isGemini = defaultTarget === "GEMINI.md";
+  const cmdName = isGemini ? "merge-gemini-block" : "merge-claude-block";
+  if (!renderedPath) die(`usage: upgrade.mjs ${cmdName} --rendered <block.md> [--repo-root <path>] [--target <file>]`, 1);
   if (!existsSync(renderedPath)) die(`rendered block not found: ${renderedPath}`, 1);
 
+  const targetFilename = args.flags.target || (isGemini ? defaultTarget : claudeBlockTarget(repoRoot));
   const targetPath = join(repoRoot, targetFilename);
   const rendered = readFileSync(renderedPath, "utf8").replace(/\n+$/, "");
 

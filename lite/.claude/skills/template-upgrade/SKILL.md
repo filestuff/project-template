@@ -153,10 +153,13 @@ node "$ENGINE" merge-gemini-block --rendered "$STATE/work/new-render/gemini-bloc
 node "$ENGINE" merge-hooks --new "$STATE/work/new-render/files/.agents/hooks.json"
 ```
 
-`merge-claude-block` / `merge-gemini-block` exit 3 means `CLAUDE.md` (or `GEMINI.md`) is
-missing its `<!-- BEGIN project-template -->` / `<!-- END project-template -->` markers —
-show the user the rendered block and where the markers should wrap it, let them
-place the markers (or paste the block manually), then re-run.
+`merge-claude-block` updates the block wherever it lives: `CLAUDE.md`, or `AGENTS.md` in a repo
+that keeps no `CLAUDE.md` on purpose (v1.36.0+). Never create a `CLAUDE.md` in such a repo: one
+would stop Claude Code reading `AGENTS.md`. `merge-claude-block` / `merge-gemini-block` exit 3
+means the file is missing its `<!-- BEGIN project-template -->` / `<!-- END project-template -->`
+markers. Show the user the rendered block and where the markers should wrap it, let them place
+the markers (or paste the block manually), then re-run. To say where the block belongs, run
+`node scripts/template/instruction-files.mjs where` (the NEW version's script, installed in Step 6).
 
 ## Step 8: Migrations
 
@@ -227,6 +230,13 @@ Either way `scripts/sprint/gate.json` is changed: it goes into the Step 12 commi
 - Orca tier additionally: `node scripts/orca/linear-sync.mjs status` exits 0 and
   `.claude/settings.json` still carries the `scripts/hooks/orca-sync.mjs` `PostToolUse`
   group (a repo's `scripts/orca/config.json` is seeded: the upgrade never rewrites it).
+- Instruction files (v1.36.0+): `node scripts/template/instruction-files.mjs check`. An `ERROR`
+  means Claude Code will not read the template block: fix it before the commit. Show every
+  `WARN` line to the user. For `pointer-missing`, offer
+  `node scripts/template/instruction-files.mjs fix`, which writes the missing rules into
+  `.claude/rules/` for the Step 12 commit. Then tell the user to run `/memory` in their next
+  session and check that the file carrying the block is listed: this skill cannot see what a
+  session loads.
 - No leftover placeholder tokens: `grep -rnE '\{\{' <file...>` over exactly the
   files listed in MANIFEST's `files` map (not the whole repo — the repo's own
   code may legitimately contain doubled braces) must return nothing.

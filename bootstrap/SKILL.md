@@ -105,7 +105,7 @@ For each placeholder in `template.config.json`, literal find/replace in exactly 
 files (skip files not present in the chosen tier). Then the hard check:
 
 ```
-grep -rn '{{' docs/ .claude/ .agents/ scripts/ CLAUDE.md GEMINI.md 2>/dev/null
+grep -rn '{{' docs/ .claude/ .agents/ scripts/ CLAUDE.md AGENTS.md GEMINI.md 2>/dev/null
 ```
 
 must return **nothing**. If it returns anything, fix before proceeding — a leftover
@@ -245,20 +245,34 @@ upgrade's three-way merges preserve.
    - `renderHash` = `node scripts/template/upgrade.mjs hash <destPath>` for every entry,
      computed at this point.
 
-## Step 6: CLAUDE.md & GEMINI.md merge
+## Step 6: Instruction files (CLAUDE.md or AGENTS.md, and GEMINI.md)
 
 The `<!-- BEGIN project-template -->` / `<!-- END project-template -->` markers are
 load-bearing: `/template-upgrade` (`upgrade.mjs merge-claude-block` / `merge-gemini-block`)
-greps for exactly those two literals to swap the block on upgrades. **Both paths below must
+greps for exactly those two literals to swap the block on upgrades. **Every path below must
 emit them.**
 
-Apply this to **both** `CLAUDE.md` (from `TEMPLATE/lite/CLAUDE.project-block.md`) and
-`GEMINI.md` (from `TEMPLATE/lite/GEMINI.project-block.md`):
+**Where the Claude block goes.** Claude Code reads a repo's `AGENTS.md` only when no
+`CLAUDE.md`, `CLAUDE.local.md` or `.claude/CLAUDE.md` exists in the repo or any folder above
+it, so creating a `CLAUDE.md` in a repo that uses `AGENTS.md` switches that file off. Ask the
+script copied in step 3:
 
-- **Absent**: create `CLAUDE.md` (and `GEMINI.md`) containing the rendered block wrapped in
-  the markers below. For `CLAUDE.md`, if `AGENTS.md` exists, prepend `@AGENTS.md` as the
-  first line above the BEGIN marker (Antigravity loads `AGENTS.md` automatically, so
-  `GEMINI.md` needs no include).
+```
+node scripts/template/instruction-files.mjs where
+```
+
+- **`AGENTS.md`**: the repo has an `AGENTS.md` and no CLAUDE file is in force. Tell the user,
+  with yes as the default, that the block goes into `AGENTS.md` and no `CLAUDE.md` is created,
+  and why. On a no, use `CLAUDE.md` as below. Antigravity reads `AGENTS.md` too, so in this
+  mode it sees the Claude block as well as its own `GEMINI.md` block; say so.
+- **`CLAUDE.md`**: everything else. If the repo has an `AGENTS.md`, prepend `@AGENTS.md` as the
+  first line of a new `CLAUDE.md`, above the BEGIN marker, so Claude Code still reads it.
+
+Then, for the chosen file (from `TEMPLATE/lite/CLAUDE.project-block.md`) and for `GEMINI.md`
+(from `TEMPLATE/lite/GEMINI.project-block.md`; Antigravity loads `AGENTS.md` automatically, so
+`GEMINI.md` needs no include):
+
+- **Absent**: create the file containing the rendered block wrapped in the markers below.
 - **Present**: append the block wrapped in markers, never modifying existing content:
 
   ```
@@ -268,6 +282,27 @@ Apply this to **both** `CLAUDE.md` (from `TEMPLATE/lite/CLAUDE.project-block.md`
   ```
 
   Show the user the diff before writing.
+
+**Project-owned sections.** After the END marker of the file that carries the Claude block,
+append each of these two sections whose heading the file does not already have. They sit
+outside the markers, so upgrades never touch them; `/correct` and doc-sync fill them in.
+
+```markdown
+## Hard rules
+
+Rules an agent must never break in this repo. Each row names what enforces it: a lint, a
+hook, a permission deny rule, a test, or "not yet", which is a job for `/correct`. Add a rule
+after an agent gets something wrong, not in advance, and drop one once its mistake can no
+longer happen.
+
+| # | Rule | Enforced by |
+|---|------|-------------|
+
+## Read this when working on
+
+| Working on | Read |
+|---|---|
+```
 
 ## Step 7: Seed semantic content (LLM judgment — the only non-deterministic step)
 
@@ -340,6 +375,12 @@ Scan `README.md` and `docs/*.md` (top level only) for pre-existing documentation
   changed); `bash scripts/sprint/install-git-hooks.sh --check` prints `installed` — or `foreign`
   / `hookspath` when step 5 told the user to add the line themselves;
   `bash -n scripts/sprint/install-git-hooks.sh scripts/hooks/git-pre-commit.sh`.
+- Instruction files (all tiers): `node scripts/template/instruction-files.mjs check` reports no
+  `ERROR` (an error means Claude Code will not read the block). Show the user every `WARN`:
+  an instruction file in a folder above the repo loads into every session here, and a nested
+  `AGENTS.md` with no pointer rule may not load in cloud sessions or custom subagents. For
+  `pointer-missing`, offer `node scripts/template/instruction-files.mjs fix`, which writes one
+  rule per folder into `.claude/rules/`.
 - Manifest (all tiers):
   - `.claude/template-manifest.json` parses
     (`node -e 'JSON.parse(require("fs").readFileSync(".claude/template-manifest.json","utf8"))'`)
@@ -430,6 +471,10 @@ Any failure: fix before offering the commit.
 ## Step 10: Offer commit
 
 `chore: install project-template (<tier>) — sprint workflow, ADRs, doc health`
+
+Tell the user to run `/memory` in their next Claude Code session and check that the file
+carrying the block (`CLAUDE.md` or `AGENTS.md`) is listed. Nothing in this skill can see what a
+session loads, and a CLAUDE file in a folder above the repo can switch `AGENTS.md` off.
 
 Then suggest next steps: `/plan` to seed the backlog from a plan document (it now splits work
 for parallel agents), or `/sprint create` for the first sprint. Mention `/debug` (root-cause a
@@ -583,9 +628,11 @@ update checks and `/template-upgrade` can't run. Retrofit one:
 5. **Ensure the update machinery exists**: pre-manifest installs lack
    `scripts/template/update-check.sh` / `upgrade.mjs` — copy them from the rendered tree
    (or `TEMPLATE/lite/scripts/template/`), `chmod +x scripts/template/*.sh`.
-6. **Ensure CLAUDE.md has the markers** (`<!-- BEGIN project-template -->` /
-   `<!-- END project-template -->`) — `merge-claude-block` needs them. If absent, show the
-   user the template-derived section of their CLAUDE.md and offer to wrap it.
+6. **Ensure the instruction file has the markers** (`<!-- BEGIN project-template -->` /
+   `<!-- END project-template -->`) — `merge-claude-block` needs them. The file is `CLAUDE.md`,
+   or `AGENTS.md` in a repo with no CLAUDE file (`node scripts/template/instruction-files.mjs
+   where`). If absent, show the user the template-derived section of that file and offer to
+   wrap it.
 7. Run the Step 9 manifest checks. Note: `update-check.sh` may immediately print
    `UPGRADE_AVAILABLE` if the adopted version is behind — that is correct, not a failure.
 8. Offer commit: `chore: adopt project-template manifest (v<version>)` — then suggest

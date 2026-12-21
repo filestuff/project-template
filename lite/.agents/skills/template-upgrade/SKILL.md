@@ -73,7 +73,7 @@ node "$ENGINE" merge-settings --new "$STATE/work/new-render/files/.claude/settin
 node "$ENGINE" merge-hooks --new "$STATE/work/new-render/files/.agents/hooks.json"
 ```
 
-(Only run `merge-gemini-block` / `merge-hooks` when those sidecars/files exist in the rendered new version — v1.22.0+.) On exit 3 (missing markers), show the user the block and ask where to place the markers, then re-run.
+(Only run `merge-gemini-block` / `merge-hooks` when those sidecars/files exist in the rendered new version — v1.22.0+.) `merge-claude-block` updates the block wherever it lives: `CLAUDE.md`, or `AGENTS.md` in a repo that keeps no `CLAUDE.md` on purpose (v1.36.0+); never create a `CLAUDE.md` in such a repo, because one would stop Claude Code reading `AGENTS.md`. On exit 3 (missing markers), show the user the block and ask where to place the markers (`node scripts/template/instruction-files.mjs where` says which file), then re-run.
 
 ## Step 8: Migrations
 
@@ -106,6 +106,7 @@ Write OLD_VERSION into `STATE/just-upgraded-from`; delete `STATE/last-check`, `S
   never gates). A tool it reports as unavailable is the repo's to install.
 - Full tier (the orca tier too) additionally: `scripts/sprint/lock.sh status` prints `FREE`; `node scripts/sprint/regen.mjs --check` exits 0; `node scripts/sprint/claims.mjs waves` runs clean.
 - Orca tier additionally: `node scripts/orca/linear-sync.mjs status` exits 0 and `.claude/settings.json` still carries the `scripts/hooks/orca-sync.mjs` `PostToolUse` group (`scripts/orca/config.json` is seeded: the upgrade never rewrites it).
+- Instruction files (v1.36.0+): `node scripts/template/instruction-files.mjs check`. An `ERROR` means Claude Code will not read the template block: fix it before the commit. Show every `WARN` line to the user; for `pointer-missing`, offer `node scripts/template/instruction-files.mjs fix`, which writes the missing rules into `.claude/rules/`.
 - No leftover placeholder tokens across MANIFEST `files`.
 - Run `bash scripts/sprint/gate.sh` (and the worktree gate in link mode).
 
