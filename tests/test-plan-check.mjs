@@ -725,5 +725,36 @@ ${record}
   }
 }
 
+// success signal (v1.38): a proposal entry dated 2026-12-21 or later maps the signal to a sprint
+{
+  const PROP = (record) => `---\nstatus: active\nrigor: standard\ncreated: 2026-12-01\n---\n\n# Proposal 009: Export\n\n## Problem\n\nUsers copy rows by hand. Solved when an export runs without a manual step.\n\n## Plan record\n\n${record}\n`;
+  const ENT = (heading, line) => `### ${heading}\n\n| Requirement | Sprint |\n|---|---|\n| export | S-001 |\n| format | S-002 |\n\n- Sizing: all sprints are 5–8 points\n${line === null ? "" : `- Success signal: ${line}\n`}\nNO UNRESOLVED DECISIONS`;
+  const sp = (id) => sprint({ id, points: "5", proposal: "9" });
+  const F = { [`${BL}/S-001-a.md`]: sp("S-001"), [`${BL}/S-002-b.md`]: sp("S-002"), "docs/sprints/rejected/S-003-c.md": sp("S-003") };
+  const go = (record, name = "009-export.md") => run(mkRoot({ ...F, [`docs/proposals/${name}`]: PROP(record) }), ["--record", `docs/proposals/${name}`]);
+  const NEW = "2026-12-21 — breakdown (S-001..S-002)";
+  const mapped = go(ENT(NEW, "an export runs without a manual step → S-002"));
+  check("signal: mapped to a live sprint passes", mapped.code === 0, mapped.out);
+  const missing = go(ENT(NEW, null));
+  check("signal: a new entry with no Success signal line fails", missing.code === 5 && /FAIL record-signal-missing record L\d+/.test(missing.out), missing.out);
+  const after = go(ENT(NEW, "weekly manual copies drop to zero → after release — count support tickets for 4 weeks"));
+  check("signal: after release with how and when passes", after.code === 0, after.out);
+  const later = go(ENT(NEW, "exports replace copying → later stage — stage 2 measures it"));
+  check("signal: later stage with which passes", later.code === 0, later.out);
+  const bare = go(ENT(NEW, "an export runs → after release"));
+  check("signal: after release with no how/when fails", bare.code === 5 && /record-signal-unmapped/.test(bare.out), bare.out);
+  const rejected = go(ENT(NEW, "an export runs → S-003"));
+  check("signal: mapped to a rejected sprint fails", rejected.code === 5 && /record-signal-unmapped[^\n]*S-003 is not a live sprint/.test(rejected.out), rejected.out);
+  const noSignal = go(ENT(NEW, "→ S-001"));
+  check("signal: an arrow with no signal before it fails", noSignal.code === 5 && /record-signal-unmapped/.test(noSignal.out), noSignal.out);
+  const old = go(ENT("2026-12-20 — breakdown (S-001..S-002)", null));
+  check("signal: an entry dated before 2026-12-21 is not bound", old.code === 0, old.out);
+  const amendRec = `${ENT(NEW, "an export runs → S-002")}\n\n### 2026-12-22 — amend (S-001) — gap\n\n| gap | S-001 |\n\nNO UNRESOLVED DECISIONS`;
+  const amended = go(amendRec);
+  check("signal: an amend entry needs no Success signal line", amended.code === 0, amended.out);
+  const planDoc = go(ENT(NEW, null), "export-plan.md");
+  check("signal: a plan doc that is not a numbered proposal is not bound", planDoc.code === 0, planDoc.out);
+}
+
 if (failed) { console.error(`${failed} check(s) failed`); process.exit(1); }
 console.log("plan-check: all checks passed");

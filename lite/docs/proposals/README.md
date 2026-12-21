@@ -102,4 +102,6 @@ time; when a stage's last sprint closes, the sprint protocol marks its row `deli
 routes back to `/proposal NNN`, whose gate flow decides continue/adjust/stop against the
 landed evidence, records it, and writes the next stage's block before that stage is
 planned. A proposal with no Stages section is single-stage: sprint close sets it straight
-to `delivered`.
+to `delivered`. Either way, `delivered` is written only after the success signal check
+(`docs/sprints/PROTOCOL.md` Step 3.6): the evidence shows the signal the Problem section ends
+with, or it is measured after release. `/plan` maps that signal to the sprint that checks it.

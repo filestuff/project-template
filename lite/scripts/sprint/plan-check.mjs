@@ -96,6 +96,16 @@
 //                           counted) exceed its upper bound, with no `Over estimate:` line carrying
 //                           a reason in the entry
 //
+// Success signal (v1.38). Binds the latest entry of a PROPOSAL record (file name starts with its
+// number) when it is a breakdown or recut, not an amend, dated 2026-12-21 or later; older entries
+// predate the rule and pass unchanged. The proposal's Problem section ends with the observable
+// signal that says the problem is solved; the entry must say which sprint will prove it:
+//   `Success signal: <signal> → S-NNN` (a sprint that exists and is not rejected),
+//   `Success signal: <signal> → after release — <how and when it is measured>`, or
+//   `Success signal: <signal> → later stage — <which stage proves it>`.
+//   record-signal-missing   the entry has no `Success signal:` line
+//   record-signal-unmapped  the line names no signal, or maps it to none of the three above
+//
 // Human output: `FAIL <rule> <S-NNN> L<n>: <excerpt>` / `WARN …` lines, then
 // `SUMMARY plan-check: <ok|FAILED> — <k> sprint(s), <n> failure(s), <w> warning(s)`.
 // --json: {ok, sprints:[{sprint, file, risk, tier, failures, warnings}], record, failures}.
@@ -732,6 +742,30 @@ function sizingChecks({ doc, sec, subs, es, entry, owner, propFile, fail }) {
   }
 }
 
+// --- success signal (v1.38) ------------------------------------------------------------------------------
+const SIGNAL_FROM = "2026-12-21";
+function signalChecks({ doc, subs, entry, owner, fail }) {
+  if (subs.length === 0 || !/^\d+/.test(owner)) return;
+  const es = subs[subs.length - 1].i;
+  const heading = doc.lines[es];
+  const date = /^#{3}\s+(\d{4}-\d{2}-\d{2})\b/.exec(heading)?.[1];
+  if (!date || date < SIGNAL_FROM || /—\s*amend\b/i.test(heading)) return;
+  const re = labelRe("Success signal");
+  const at = entry.find((i) => re.test(doc.lines[i]));
+  if (at === undefined) {
+    fail("record-signal-missing", es, "entry has no `Success signal:` line — map the proposal's success signal to the sprint whose End-to-end Verification proves it (`→ S-NNN`), or say `→ after release — <how, when>` or `→ later stage — <which>`");
+    return;
+  }
+  const text = doc.lines[at].replace(re, "$1");
+  const m = /^(.*?)(?:→|->)\s*(.*)$/.exec(text);
+  const signal = m ? m[1].trim() : "";
+  const target = m ? m[2].trim() : "";
+  const id = /^(S-\d+)\b/.exec(target)?.[1];
+  const live = id ? (index.get(id) ?? []).some((l) => l.dir !== "rejected") : false;
+  const ok = signal !== "" && (live || /^after release\s*[—–-]\s*\S/i.test(target) || /^later stage\s*[—–-]\s*\S/i.test(target));
+  if (!ok) fail("record-signal-unmapped", at, id && !live ? `${id} is not a live sprint — map the signal to the sprint that proves it` : "write `Success signal: <signal> → S-NNN`, `→ after release — <how, when>` or `→ later stage — <which>`");
+}
+
 // --- plan record ---------------------------------------------------------------------------------------
 let record = null;
 let recordFailures = 0;
@@ -787,6 +821,7 @@ if (recordArg !== null) {
       else fail("record-sentinel-missing", last === -1 ? sec.heading : last, "Plan record must end with exactly `NO UNRESOLVED DECISIONS` (or an `UNRESOLVED DECISIONS:` bullet list)");
     }
     sizingChecks({ doc, sec, subs, es, entry, owner, propFile, fail });
+    signalChecks({ doc, subs, entry, owner, fail });
   }
   // coverage-ghost: backlog mode only
   if (!explicit && sec) {

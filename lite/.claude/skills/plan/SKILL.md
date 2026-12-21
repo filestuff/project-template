@@ -317,6 +317,10 @@ file from `docs/sprints/SPRINT_TEMPLATE.md` in `docs/sprints/backlog/` — delet
 - **Verification**: the test file to follow, plus one or two **End-to-end** criteria
   (Automated or Manual, same grammar as deliverable criteria) that prove the sprint's
   `goal:` with the deliverables together — close-check lints them like any criterion.
+  For a proposal source, the sprint that completes the proposal (the last sprint of an
+  un-staged proposal or of its final stage) also carries an End-to-end criterion that checks
+  the proposal's **success signal**: the observable signal its Problem section ends with.
+  Without it, "delivered" only means the planned sprints landed.
 - **Technical Details** (optional — Schema / Data-Model Changes, Design notes; delete when
   empty; files are named once, in each deliverable's `Files:`), **Risks**, **Open
   Questions** — written **decision-ready**: each question carries 2–4
@@ -357,7 +361,10 @@ Backlog table by hand).
 - **Coverage map**: table mapping every source-plan requirement/task → the sprint ID
   that delivers it. An orphan requirement (no sprint) or ghost sprint (no requirement)
   blocks the commit — fix the cut, or record the deferral in `docs/TODOS.md`. Include
-  the map in the Parallelization Summary.
+  the map in the Parallelization Summary. For a proposal source, the success signal is
+  mapped too, to the sprint whose End-to-end criterion checks it (see Verification above);
+  when this breakdown is a non-final stage, to the later stage that will; when it can only
+  be measured in use (a metric over weeks), to "after release" with how and when.
 - **Placeholder scan**: search the generated sprint bodies for hedges — "appropriate",
   "as needed", "handle errors properly", "similar to S-NNN". Each is a gap: fill it or
   shape it into a decision-ready Open Question.
@@ -380,7 +387,8 @@ names something its dependency's Produces states, surviving template placeholder
 `risk: high` sprints carry Production notes, every `file:line` citation resolves). After
 the Plan record is appended (below), re-run it with `--record <source doc>` to check the
 coverage map, the sentinel line, and the sizing rules: a sprint under 5 points needs its
-reason on the `Sizing:` line, and the sprints cut for a stage so far (this breakdown plus
+reason on the `Sizing:` line, a proposal entry with no `Success signal:` line or one that
+maps the signal to nothing, and the sprints cut for a stage so far (this breakdown plus
 every earlier recut and amend, rejected ones not counted) must stay within the stage's
 `Estimate:` upper bound or carry an `Over estimate:` reason. A failure there is a cut to
 fix — merge the sprints — before it is a line to write. Paste both SUMMARY lines in the
@@ -453,6 +461,11 @@ file if absent). Records are append-only — never edit an earlier entry. `plan-
 - `First sprint:` the sprint that runs end to end and the entry point it runs through
   (`S-040 — the `export` command, with a stub scorer`), or `no end-to-end path — <why>`
   for a pure refactor or a library with no caller yet.
+- `Success signal:` (proposal sources) the signal from the proposal's Problem section, an
+  arrow, and where it is checked: `Success signal: exports run with no manual step → S-046`
+  (the sprint whose End-to-end criterion checks it), `→ after release — <how and when it is
+  measured>`, or `→ later stage — <which stage proves it>`. Breakdown and recut entries carry
+  it; an amend does not. `plan-check.mjs --record` reads it.
 - `Sizing:` — `all sprints are 5–8 points`, or `under 5 points` followed by one sub-bullet
   per sprint: `S-044 (3) — S-045 is blocked on it and merging would hold S-045 up`. A spike
   needs none. This line is what `plan-check.mjs --record` reads; every new entry carries it.
@@ -537,7 +550,8 @@ missing sprint whose siblings' premises still hold is an **amend** (below), not 
    S-X..S-Y)` entry to the source doc's `## Plan record` (in `NNN-title/record.md` when
    the proposal has that folder): the Expected/Found/Why mismatch, the rejected →
    replacement mapping, the `Sizing:` line (and `Over estimate:` when the count passed the
-   Estimate), and the sentinel last line. Run `plan-check.mjs` over the replacements and
+   Estimate), the `Success signal:` line (moved to the replacement sprint if the one it named
+   was rejected), and the sentinel last line. Run `plan-check.mjs` over the replacements and
    then `plan-check.mjs --record <proposal path>`; both must exit 0. When the recut changes what a stage
    delivers, a v1.18+ proposal's stage block is edited to say what is true now and a
    `D-n` line is added to its `## Decisions` — never an "Amended" note.

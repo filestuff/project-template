@@ -4,6 +4,36 @@ All notable changes to the project-template payload. Downstream repos read these
 entries during `/template-upgrade` — write every bullet for the person running a
 repo that installed this template, not for template maintainers.
 
+## [1.38.0] - 2026-12-21
+
+**A proposal is delivered when its problem is solved, not when its sprints have landed.** All
+tiers. No migration.
+
+`/proposal` already asks for the observable signal that says the problem is solved (Problem
+section, question 5). Until now nothing used it after that: `/plan` never mapped it to a
+sprint, and sprint close set a proposal to `delivered` as soon as its last planned sprint
+landed. Each sprint proved its own goal, but nothing checked the proposal's.
+
+- **`/plan` maps the signal.** Breakdown and recut entries in the Plan record carry a
+  `Success signal:` line: `<signal> → S-NNN` (the sprint whose End-to-end Verification
+  criterion checks it, normally the one that completes the proposal), `→ after release — <how
+  and when>` for a signal that needs real use, or `→ later stage — <which>` when cutting a
+  non-final stage. Amends don't carry it.
+- **`plan-check.mjs --record` enforces it** (`record-signal-missing`,
+  `record-signal-unmapped`): a proposal entry dated 2026-12-21 or later must have the line,
+  name a signal, and map it to a live sprint, "after release" with how and when, or "later
+  stage" with which. Older entries and plan documents that aren't numbered proposals pass
+  unchanged.
+- **Close checks it before writing `delivered`.** New success signal check (PROTOCOL Step 3.6,
+  both tiers; wave and train close; `/proposal`'s last-stage fallback). Met: delivered, with a
+  `Success signal: met — <evidence>` line in the closing sprint's Outcome. Not met: the
+  proposal stays `active`, and you're offered `/plan NNN amend` or `/proposal NNN`. After
+  release: delivered, plus a `docs/TODOS.md` row to measure it. A record from before v1.38
+  checks the Problem section's signal directly, or records it as unchecked with the reason.
+- **Fix:** the full-tier PROTOCOL now handles a staged proposal's final stage, which has no
+  gate. Before, it treated that stage like any other and offered a gate decision that
+  doesn't exist. The proposal reached `delivered` only if you then ran `/proposal NNN`.
+
 ## [1.37.0] - 2026-12-21
 
 **Each project gets a one-page architecture, a glossary, and decision records you can scan in
