@@ -4,6 +4,39 @@ All notable changes to the project-template payload. Downstream repos read these
 entries during `/template-upgrade` — write every bullet for the person running a
 repo that installed this template, not for template maintainers.
 
+## [1.36.0] - 2026-12-21
+
+**The template works in repos that use `AGENTS.md`, and you can check which instruction files
+Claude Code actually reads.** All tiers. No migrations.
+
+Claude Code reads a repo's `AGENTS.md` only when no `CLAUDE.md`, `CLAUDE.local.md` or
+`.claude/CLAUDE.md` exists in the repo or any folder above it. Until now bootstrap always
+created a `CLAUDE.md`, which switched `AGENTS.md` off in repos that rely on it.
+
+- **The block can live in `AGENTS.md`.** When a repo has an `AGENTS.md` and no CLAUDE file is in
+  force, bootstrap offers (yes by default) to put the template block there and create no
+  `CLAUDE.md`. `/template-upgrade` updates the block in whichever file carries the markers. If
+  your block is in `CLAUDE.md`, nothing changes.
+- **`node scripts/template/instruction-files.mjs check`** reports where the block is and whether
+  Claude Code will read it. It also lists instruction files in folders above the repo, which load
+  into every session in it, and each folder `AGENTS.md` that has no pointer rule or runs past
+  50 lines. `where` says which file the block belongs in. `fix` writes a one-line rule into
+  `.claude/rules/` for each folder `AGENTS.md`, scoped to that folder with `paths:`, telling the
+  agent to read it before editing; it never overwrites a rule. Bootstrap and `/template-upgrade`
+  run `check` and offer `fix`, then ask you to run `/memory` in your next session to confirm the
+  file with the block is loaded.
+- **The block lists docs by task.** "Read this when" replaces the list of entry points: it pairs
+  each kind of work with the doc to read.
+- **Your own rules have a place outside the block.** Bootstrap adds `## Hard rules` (each rule
+  with what enforces it, or "not yet") and `## Read this when working on` (your project's docs by
+  task) after the END marker, unless the file already has them. The block tells agents to create
+  them if they are missing, so existing installs get them the first time `/correct` or doc-sync
+  needs them. Upgrades never touch them.
+- **Subagent note.** The built-in `Explore` and `Plan` subagents start without your instruction
+  file or rules, so the block now says to put the rules a subagent must follow in its brief.
+- **New `docs/AGENT_DOCS.md`:** what belongs in instruction files, folder files, path-scoped rules
+  and `docs/`, and how Claude Code decides which files to load.
+
 ## [1.35.1] - 2026-12-19
 
 **The write-back sweep sees wrapped sprint decisions.** All tiers. Before this release,
