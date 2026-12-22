@@ -122,7 +122,7 @@ const code = ["--role", "reviewer", "--tier", "standard", "--lens", "review", "-
 
 {
   const { r, call, out, arg } = run(code);
-  eq([r.status, out?.reviewed_by], [0, { provider: "gemini", model: "gemini-4-hydrogen-high", via: "agy" }], `packet review runs: ${r.stderr}`);
+  eq([r.status, out?.reviewed_by], [0, { provider: "gemini", model: "gemini-4-neon-high", via: "agy" }], `packet review runs: ${r.stderr}`);
   eq(arg("--agent"), "cross-reviewer", "packet review: runs as the read-only agent");
   const tools = /^tools:\n((?: {2}- .*\n)+)/m.exec(call.agent ?? "")?.[1];
   eq(tools, "  - read_file\n", "packet review: the agent's only tool is read_file");

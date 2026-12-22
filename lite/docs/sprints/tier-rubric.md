@@ -23,10 +23,9 @@ internal `Produces` that only later sprints consume is neither: it is `standard`
 The models behind "cheaper" and "stronger" are in `scripts/sprint/routing.json` (full
 tier), which maps abstract tiers to Claude models (`sonnet` / `opus`) in Claude Code and to
 their Gemini 4 peers (`gemini-4-hydrogen` / `gemini-4-neon`) in Antigravity, while routing
-reviewers to the alternate provider via `scripts/sprint/cross-review.mjs`. The Gemini
-reviewer runs on the Hydrogen class (`gemini-4-hydrogen-<effort>`) at every tier and keeps the
-tier's effort (`providers.gemini.role_models.reviewer`); the tier's "stronger model" column
-applies in full only to a Claude reviewer. The alternate
+reviewers to the alternate provider via `scripts/sprint/cross-review.mjs`. A Gemini
+reviewer follows the same table: Hydrogen on `routine`, Neon from `standard` up
+(`providers.gemini.role_models.reviewer` can pin it to one model). The alternate
 provider's quota is limited, so `cross-review.mjs` budgets it: the single review pass, the
 `spike` lens and the `correctness` lens always go cross-provider; the `security` and `tests` lenses only on a
 `critical` sprint (else they run on the host provider in a fresh context); and a quota limit

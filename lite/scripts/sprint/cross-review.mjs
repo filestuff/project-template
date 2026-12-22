@@ -32,10 +32,11 @@
 // (plain `node` stays: the exploring reviewer runs learnings.mjs).
 //
 // Gemini reviewer class (1.33.0): `providers.gemini.role_models.<role>` names the Gemini model a ROLE runs
-// on, whatever the tier's own class would pick (the `reviewer` role is pinned to `gemini-4-hydrogen`;
-// the tier still sets the effort). It applies to that role on the Gemini provider only — the Claude
+// on, whatever the tier's own class would pick (the tier still sets the effort). Nothing is pinned by
+// default: `reviewer` was on `gemini-4-hydrogen` from 1.33.0 until 1.39.0, when the packet cut a Neon
+// review to about the same tokens and Neon found more in the replays. It applies to that role on the Gemini provider only — the Claude
 // provider, the `design-reviewer` panel and the decider's `opinion` are untouched unless their role
-// is added to the map. A `null` value switches it off for that role.
+// is added to the map. A `null` value means no pin for that role.
 //
 // Pre-flight (1.27.0; every tier since 1.39.0): before a cross-provider call the other provider's
 // headroom is read ONCE — from `<repo-root>/scripts/orca/usage.mjs` where the orca tier installed it,
@@ -169,7 +170,7 @@ const DEFAULT_ROUTING = {
         opus: { agy: "gemini-4-neon", tier: "pro" },
         fable: { agy: "gemini-4-neon", tier: "pro" },
       },
-      role_models: { reviewer: "gemini-4-hydrogen" },
+      role_models: { reviewer: null },
       review_provider: "claude",
     },
   },

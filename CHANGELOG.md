@@ -21,9 +21,13 @@ All tiers. No migration.
   large for the prompt is written to a file it is told to read in full; nothing is cut silently.
   In a replay of three past sprint reviews it used 0.3–0.5M tokens per review, against a median of
   1.6M (Neon) and 0.8M (Hydrogen) before. Given the packet, Neon found all 7 of the Important bugs
-  the original Neon reviews had found (one rated Minor); Hydrogen, the default Gemini code
-  reviewer, found 3 of the 7. To go back, set `cross_review.packet` to `false` in
+  the original Neon reviews had found (one rated Minor); Hydrogen
+  found 3 of the 7. To go back, set `cross_review.packet` to `false` in
   `scripts/sprint/routing.json`.
+- **The Gemini code reviewer is back on Neon from `standard` up** (Hydrogen on `routine`). It was
+  pinned to Hydrogen in v1.33 to save quota; with the packet the two use about the same number of
+  tokens, and Neon found more. If you set `providers.gemini.role_models.reviewer` yourself, your
+  value is kept; set it to `"gemini-4-hydrogen"` to stay on Hydrogen.
 - **Other `agy` reviews (design panel, second opinion)** still explore the repo, but can no longer
   write files, open web pages, use MCP tools, or run test runners, package managers and shells.
   (Plain `node` still works, for the project's own scripts.)

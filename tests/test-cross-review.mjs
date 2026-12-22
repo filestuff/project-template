@@ -44,9 +44,8 @@ function run(args, env = {}) {
   });
 }
 
-// The shipped routing pins the Gemini code reviewer to the Hydrogen class (providers.gemini.role_models).
-// The same routing with that pin switched off (`reviewer: null`) puts it back on the tier's own class,
-// which is what the tests of the Neon -> Hydrogen step-down need.
+// The shipped routing pins no role to a Gemini model: the code reviewer runs on its tier's own class.
+// PINNED_DIR is the same routing with the reviewer pinned to Hydrogen, as it shipped from 1.33 to 1.38.
 function routingDir(name, edit) {
   const dir = join(tmp, name);
   mkdirSync(join(dir, "scripts/sprint"), { recursive: true });
@@ -55,8 +54,8 @@ function routingDir(name, edit) {
   writeFileSync(join(dir, "scripts/sprint/routing.json"), JSON.stringify(routing));
   return dir;
 }
-const PIN_OFF_DIR = routingDir("pin-off", (r) => {
-  r.providers.gemini.role_models.reviewer = null;
+const PINNED_DIR = routingDir("pinned", (r) => {
+  r.providers.gemini.role_models.reviewer = "gemini-4-hydrogen";
 });
 
 function makeMockBin(name, scriptBody) {
@@ -94,9 +93,9 @@ function makeMockBin(name, scriptBody) {
     "gemini host design-reviewer -> claude opus/high + agy-claude fallback",
   );
 
-  // Per-tier reviewer routing (both hosts). The Gemini reviewer is on the Hydrogen class at every tier and
-  // keeps the tier's effort; the Claude reviewer (Antigravity host) is untouched by that pin.
-  for (const [tier, wantGemini, wantNeon, wantClaudeCli, wantAgyClaude] of [
+  // Per-tier reviewer routing (both hosts). The Gemini reviewer is on the tier's own class; pinned, it is on
+  // Hydrogen at every tier and keeps the tier's effort. The Claude reviewer is untouched by a pin.
+  for (const [tier, wantPinned, wantGemini, wantClaudeCli, wantAgyClaude] of [
     ["routine", "gemini-4-hydrogen-high", "gemini-4-hydrogen-high", ["sonnet", "high"], "claude-sonnet-5-5-high"],
     ["standard", "gemini-4-hydrogen-high", "gemini-4-neon-high", ["opus", "high"], "claude-opus-5-5-high"],
     ["complex", "gemini-4-hydrogen-high", "gemini-4-neon-high", ["opus", "high"], "claude-opus-5-5-high"],
@@ -104,10 +103,10 @@ function makeMockBin(name, scriptBody) {
   ]) {
     r = run(["--role", "reviewer", "--host", "claude", "--tier", tier, "--lens", "review", "--repo-root", FULL_ROUTING_DIR, "--dry-run"]);
     p = JSON.parse(r.stdout);
-    eq(p.transports[0].model, wantGemini, `claude host reviewer tier=${tier} -> ${wantGemini} (pinned to Hydrogen, tier's effort kept)`);
-    // the pin switched off: the tier's own class again (Neon from standard up)
-    r = run(["--role", "reviewer", "--host", "claude", "--tier", tier, "--lens", "review", "--repo-root", PIN_OFF_DIR, "--dry-run"]);
-    eq(JSON.parse(r.stdout).transports[0].model, wantNeon, `claude host reviewer tier=${tier}, pin off -> ${wantNeon}`);
+    eq(p.transports[0].model, wantGemini, `claude host reviewer tier=${tier} -> ${wantGemini} (the tier's own class)`);
+    // pinned to Hydrogen: that class at every tier, the tier's effort kept
+    r = run(["--role", "reviewer", "--host", "claude", "--tier", tier, "--lens", "review", "--repo-root", PINNED_DIR, "--dry-run"]);
+    eq(JSON.parse(r.stdout).transports[0].model, wantPinned, `claude host reviewer tier=${tier}, pinned -> ${wantPinned}`);
     // every lens that runs on Gemini (cross-provider on critical for security/tests; always for the others)
     for (const lens of ["correctness", "spike"]) {
       r = run(["--role", "reviewer", "--host", "claude", "--tier", tier, "--lens", lens, "--repo-root", FULL_ROUTING_DIR, "--dry-run"]);
@@ -128,7 +127,7 @@ function makeMockBin(name, scriptBody) {
   eq([p.route, p.provider, p.transports.map((t) => [t.transport, t.model, t.effort])], ["host", "claude", [["claude", "sonnet", "high"]]], "tests lens on standard -> host claude sonnet/high (budget)");
 
   r = run(["--role", "reviewer", "--host", "claude", "--tier", "critical", "--lens", "tests", "--repo-root", FULL_ROUTING_DIR, "--dry-run"]);
-  eq(JSON.parse(r.stdout).transports[0].model, "gemini-4-hydrogen-xhigh", "tests lens on critical -> gemini-4-hydrogen-xhigh (except=[critical]; the pin keeps the effort)");
+  eq(JSON.parse(r.stdout).transports[0].model, "gemini-4-neon-xhigh", "tests lens on critical -> gemini-4-neon-xhigh (except=[critical])");
 
   // ---- budget routing (v1.23): which passes go cross-provider
   const plan = (extra) => JSON.parse(run(["--repo-root", FULL_ROUTING_DIR, "--dry-run", ...extra]).stdout);
@@ -152,9 +151,9 @@ function makeMockBin(name, scriptBody) {
   eq([p.routeReason, p.hostFallback.allowed, p.transports.length], ["budget", false, 1], "a budgeted host route has no further fallback and one transport");
   check(p.transports[0].args.includes("--allowedTools") && p.transports[0].args.includes("dontAsk"), "host claude route keeps the read-only tool allowlist");
   p = plan(["--role", "reviewer", "--host", "gemini", "--tier", "standard", "--lens", "security"]);
-  eq(p.transports[0].model, "gemini-4-hydrogen-high", "host gemini route runs the Gemini reviewer on the pinned Hydrogen class too");
-  p = JSON.parse(run(["--role", "reviewer", "--host", "gemini", "--tier", "standard", "--lens", "security", "--repo-root", PIN_OFF_DIR, "--dry-run"]).stdout);
-  eq(p.transports[0].model, "gemini-4-neon-high", "…and on the tier's own class (Neon) with the pin off");
+  eq(p.transports[0].model, "gemini-4-neon-high", "host gemini route runs the Gemini reviewer on the tier's own class");
+  p = JSON.parse(run(["--role", "reviewer", "--host", "gemini", "--tier", "standard", "--lens", "security", "--repo-root", PINNED_DIR, "--dry-run"]).stdout);
+  eq(p.transports[0].model, "gemini-4-hydrogen-high", "…and on Hydrogen when pinned");
 
   // design panel: only the first lens is cross-provider
   const design = ["--role", "design-reviewer", "--host", "claude", "--artifact", "/tmp/p.md"];
@@ -170,8 +169,7 @@ function makeMockBin(name, scriptBody) {
   eq([fb(["--tier", "critical"]).allowed, fb(["--tier", "critical"]).blockedBy], [false, ["tier critical"]], "critical sprint never falls back");
   eq([fb(["--tier", "standard", "--risk", "high"]).allowed, fb(["--tier", "standard", "--risk", "high"]).blockedBy], [false, ["risk high"]], "risk high never falls back");
   eq(fb(["--tier", "standard", "--no-host-fallback"]).allowed, false, "--no-host-fallback blocks the fallback");
-  eq(plan(["--role", "reviewer", "--host", "claude", "--tier", "standard"]).transports[0].step_down, null, "a Hydrogen-pinned reviewer has no model below it, so the plan names no step-down");
-  eq(JSON.parse(run(["--role", "reviewer", "--host", "claude", "--tier", "standard", "--repo-root", PIN_OFF_DIR, "--dry-run"]).stdout).transports[0].step_down, null, "no step-down through agy even with the pin off: Neon and Hydrogen share one quota");
+  eq(plan(["--role", "reviewer", "--host", "claude", "--tier", "standard"]).transports[0].step_down, null, "no step-down through agy: Neon and Hydrogen share one quota");
   eq(JSON.parse(run(["--role", "reviewer", "--host", "gemini", "--tier", "standard", "--repo-root", FULL_ROUTING_DIR, "--dry-run"]).stdout).transports.map((t) => t.step_down), ["sonnet", null], "claude -p still steps down; the agy-hosted Claude does not");
 
   // built-in defaults apply when routing.json predates the cross_review key
@@ -189,19 +187,18 @@ function makeMockBin(name, scriptBody) {
   const liteDir = join(tmp, "lite-repo");
   mkdirSync(liteDir, { recursive: true });
   r = run(["--role", "reviewer", "--host", "claude", "--tier", "standard", "--repo-root", liteDir, "--dry-run"]);
-  eq(JSON.parse(r.stdout).transports[0].model, "gemini-4-hydrogen-high", "lite tier uses built-in routing defaults (the Gemini reviewer pinned to Hydrogen)");
-  // the pin lives in the built-in defaults, so a routing.json without role_models still gets it; null switches it off
+  eq(JSON.parse(r.stdout).transports[0].model, "gemini-4-neon-high", "lite tier uses built-in routing defaults (the tier's own class)");
+  // no built-in pin either: a routing.json without role_models gets the tier's class, and one that pins is honoured
   const noPinDir = join(tmp, "no-pin-key");
   mkdirSync(join(noPinDir, "scripts/sprint"), { recursive: true });
   writeFileSync(join(noPinDir, "scripts/sprint/routing.json"), JSON.stringify({ roles: { reviewer: { model: "opus", effort: "high" } }, providers: { gemini: { models: { opus: { agy: "gemini-4-neon", tier: "pro" } } } } }));
-  eq(JSON.parse(run(["--role", "reviewer", "--host", "claude", "--repo-root", noPinDir, "--dry-run"]).stdout).transports[0].model, "gemini-4-hydrogen-high", "a routing.json written before role_models existed gets the built-in pin");
-  const nullPinDir = join(tmp, "null-pin");
-  mkdirSync(join(nullPinDir, "scripts/sprint"), { recursive: true });
-  writeFileSync(join(nullPinDir, "scripts/sprint/routing.json"), JSON.stringify({ roles: { reviewer: { model: "opus", effort: "high" } }, providers: { gemini: { role_models: { reviewer: null } } } }));
-  eq(JSON.parse(run(["--role", "reviewer", "--host", "claude", "--repo-root", nullPinDir, "--dry-run"]).stdout).transports[0].model, "gemini-4-neon-high", "`reviewer: null` in routing.json switches the built-in pin off");
+  eq(JSON.parse(run(["--role", "reviewer", "--host", "claude", "--repo-root", noPinDir, "--dry-run"]).stdout).transports[0].model, "gemini-4-neon-high", "a routing.json written before role_models existed gets the tier's own class");
+  const ownPinDir = join(tmp, "own-pin");
+  mkdirSync(join(ownPinDir, "scripts/sprint"), { recursive: true });
+  writeFileSync(join(ownPinDir, "scripts/sprint/routing.json"), JSON.stringify({ roles: { reviewer: { model: "opus", effort: "high" } }, providers: { gemini: { role_models: { reviewer: "gemini-4-hydrogen" } } } }));
+  eq(JSON.parse(run(["--role", "reviewer", "--host", "claude", "--repo-root", ownPinDir, "--dry-run"]).stdout).transports[0].model, "gemini-4-hydrogen-high", "a repo's own `reviewer` pin is honoured");
 
-  // the pin is for the reviewer role on Gemini only: design-reviewer and the decider's opinion stay on the tier's class,
-  // and one line in role_models moves them too
+  // design-reviewer and the decider's opinion are on the tier's class too, and one line in role_models moves them
   const designArgs = ["--role", "design-reviewer", "--host", "claude", "--lens", "feasibility", "--artifact", "/tmp/p.md", "--dry-run"];
   eq(JSON.parse(run([...designArgs, "--repo-root", FULL_ROUTING_DIR]).stdout).transports[0].model, "gemini-4-neon-high", "the design-reviewer panel stays on Neon");
   eq(JSON.parse(run(["--role", "opinion", "--host", "claude", "--repo-root", FULL_ROUTING_DIR, "--dry-run"]).stdout).transports[0].model, "gemini-4-neon-xhigh", "the decider's second opinion stays on Neon");
@@ -212,14 +209,14 @@ function makeMockBin(name, scriptBody) {
   eq(JSON.parse(run([...designArgs, "--repo-root", widened]).stdout).transports[0].model, "gemini-4-hydrogen-high", "adding design-reviewer to role_models moves the design panel to Hydrogen");
   eq(JSON.parse(run(["--role", "opinion", "--host", "claude", "--repo-root", widened, "--dry-run"]).stdout).transports[0].model, "gemini-4-hydrogen-xhigh", "adding opinion to role_models moves the second opinion to Hydrogen");
   // the Claude provider is never touched: a Gemini host's reviewer pass still runs on the tier's Claude model
-  eq(JSON.parse(run(["--role", "reviewer", "--host", "gemini", "--tier", "standard", "--lens", "review", "--repo-root", FULL_ROUTING_DIR, "--dry-run"]).stdout).transports[0].model, "opus", "the Claude reviewer is not affected by the Gemini pin");
+  eq(JSON.parse(run(["--role", "reviewer", "--host", "gemini", "--tier", "standard", "--lens", "review", "--repo-root", PINNED_DIR, "--dry-run"]).stdout).transports[0].model, "opus", "the Claude reviewer is not affected by the Gemini pin");
 
   // a spike's one lens is always cross-provider, even in a routing.json whose always_lenses predates it
   const oldBudgetDir = routingDir("old-budget", (rt) => {
     rt.cross_review.budget.always_lenses = ["review", "correctness"];
   });
   p = JSON.parse(run(["--role", "reviewer", "--host", "claude", "--tier", "standard", "--lens", "spike", "--risk", "low", "--repo-root", oldBudgetDir, "--dry-run"]).stdout);
-  eq([p.route, p.provider, p.lens, p.transports[0].model], ["cross", "gemini", "spike", "gemini-4-hydrogen-high"], "the spike lens is cross-provider on the Gemini reviewer class whatever always_lenses says");
+  eq([p.route, p.provider, p.lens, p.transports[0].model], ["cross", "gemini", "spike", "gemini-4-neon-high"], "the spike lens is cross-provider on the Gemini reviewer class whatever always_lenses says");
   p = JSON.parse(run(["--role", "reviewer", "--host", "claude", "--tier", "standard", "--lens", "security", "--repo-root", oldBudgetDir, "--dry-run"]).stdout);
   eq(p.route, "host", "…while security is still budgeted to the host below critical");
 }
@@ -564,14 +561,14 @@ const code = (extra) => ["--role", "reviewer", "--host", "claude", "--lens", "re
   const agy = scriptedBin("agy-retry", ["quota", "ok"]);
   const r = run(code(["--tier", "standard"]), { CROSS_REVIEW_AGY_BIN: agy.bin, ...NOWAIT });
   check(r.status === 0, `quota retry should succeed: ${r.stderr}`);
-  eq(agy.calls(), ["gemini-4-hydrogen-high", "gemini-4-hydrogen-high"], "quota is retried once on the same model");
-  eq(JSON.parse(r.stdout).reviewed_by, { provider: "gemini", model: "gemini-4-hydrogen-high", via: "agy" }, "a retry that succeeds leaves reviewed_by unchanged");
+  eq(agy.calls(), ["gemini-4-neon-high", "gemini-4-neon-high"], "quota is retried once on the same model");
+  eq(JSON.parse(r.stdout).reviewed_by, { provider: "gemini", model: "gemini-4-neon-high", via: "agy" }, "a retry that succeeds leaves reviewed_by unchanged");
 }
 
 // quota, quota on Neon -> no step-down to Hydrogen: they share one quota, so the host answers next
 {
   const agy = scriptedBin("agy-stepdown", ["quota", "quota", "ok"]);
-  const r = run(code(["--tier", "standard"]).map((a) => (a === FULL_ROUTING_DIR ? PIN_OFF_DIR : a)), { CROSS_REVIEW_AGY_BIN: agy.bin, CROSS_REVIEW_CLAUDE_BIN: scriptedBin("claude-stepdown", ["ok"]).bin, ...NOWAIT });
+  const r = run(code(["--tier", "standard"]), { CROSS_REVIEW_AGY_BIN: agy.bin, CROSS_REVIEW_CLAUDE_BIN: scriptedBin("claude-stepdown", ["ok"]).bin, ...NOWAIT });
   eq([r.status, agy.calls()], [0, ["gemini-4-neon-high", "gemini-4-neon-high"]], "a Neon quota failure is retried once and never sent to Hydrogen");
   eq(JSON.parse(r.stdout).reviewed_by.reason, "quota-fallback", "…the host provider reviews instead");
 }
@@ -596,11 +593,11 @@ for (const [step, calls] of [["quota-84h", 1], ["quota-days", 1], ["quota-1s", 2
   const claude = scriptedBin("claude-host", ["ok"]);
   const r = run(code(["--tier", "standard"]), { CROSS_REVIEW_AGY_BIN: agy.bin, CROSS_REVIEW_CLAUDE_BIN: claude.bin, ...NOWAIT });
   check(r.status === 0, `host fallback should succeed: ${r.stderr}`);
-  eq(agy.calls().length, 2, "a pinned Hydrogen reviewer is retried once and then falls back — there is no step-down below Hydrogen");
+  eq(agy.calls().length, 2, "the reviewer is retried once and then falls back — no step-down");
   {
     const off = scriptedBin("agy-allquota-off", ["quota", "quota", "quota", "quota"]);
-    const r3 = run(code(["--tier", "standard"]).map((a) => (a === FULL_ROUTING_DIR ? PIN_OFF_DIR : a)), { CROSS_REVIEW_AGY_BIN: off.bin, CROSS_REVIEW_CLAUDE_BIN: scriptedBin("claude-host-off", ["ok"]).bin, ...NOWAIT });
-    eq([r3.status, off.calls().length], [0, 2], "with the pin off it is the same: one retry, then the host (2 agy calls)");
+    const r3 = run(code(["--tier", "standard"]).map((a) => (a === FULL_ROUTING_DIR ? PINNED_DIR : a)), { CROSS_REVIEW_AGY_BIN: off.bin, CROSS_REVIEW_CLAUDE_BIN: scriptedBin("claude-host-off", ["ok"]).bin, ...NOWAIT });
+    eq([r3.status, off.calls().length], [0, 2], "pinned to Hydrogen it is the same: one retry, then the host (2 agy calls)");
   }
   eq(claude.calls(), ["opus"], "fallback runs one fresh claude -p on the planned model class");
   eq(JSON.parse(r.stdout).reviewed_by, { provider: "claude", model: "opus", via: "claude", reason: "quota-fallback" }, "fallback is recorded as quota-fallback");
@@ -646,7 +643,7 @@ for (const [step, calls] of [["quota-84h", 1], ["quota-days", 1], ["quota-1s", 2
   eq(claude.calls().slice(0, 3), ["opus", "opus", "sonnet"], "claude provider retries then steps down opus -> sonnet");
   // the agy-claude transport (claude-opus-5-5) is the second cross transport; it fails here, then the host answers
   eq(agy.calls().length, 2, "agy was asked for agy-claude (failed) then the gemini host fallback");
-  eq(JSON.parse(r.stdout).reviewed_by, { provider: "gemini", model: "gemini-4-hydrogen-high", via: "agy", reason: "quota-fallback" }, "host=gemini falls back to agy gemini (on the pinned Hydrogen class)");
+  eq(JSON.parse(r.stdout).reviewed_by, { provider: "gemini", model: "gemini-4-neon-high", via: "agy", reason: "quota-fallback" }, "host=gemini falls back to agy gemini");
 }
 
 // A non-quota failure stays fail-closed: no retry, no step-down, no host fallback
@@ -737,7 +734,7 @@ for (const verdict of ["ok", "low", "unknown", "crash", "garbage", "wrong-shape"
   const agy = scriptedBin(`agy-pre-${verdict}`, []);
   const claude = scriptedBin(`claude-pre-${verdict}`, []);
   const r = withUsage(verdict, review(["--tier", "standard"]), repo, { CROSS_REVIEW_AGY_BIN: agy.bin, CROSS_REVIEW_CLAUDE_BIN: claude.bin });
-  eq([r.status, JSON.parse(r.stdout).reviewed_by, agy.calls().length, claude.calls().length], [0, { provider: "gemini", model: "gemini-4-hydrogen-high", via: "agy" }, 1, 0], `${verdict}: unchanged — cross-provider, no reason, host untouched`);
+  eq([r.status, JSON.parse(r.stdout).reviewed_by, agy.calls().length, claude.calls().length], [0, { provider: "gemini", model: "gemini-4-neon-high", via: "agy" }, 1, 0], `${verdict}: unchanged — cross-provider, no reason, host untouched`);
   eq(repo.usageCalls().length, 1, `${verdict}: still asked exactly once`);
 }
 

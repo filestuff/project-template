@@ -16,10 +16,10 @@ another) after implementation is complete and before opening a PR.
 
 When running in **Claude Code**, sprint, wave, and train code reviews MUST execute through
 the shared runner, which sends them to a **Gemini 4** model so the reviewer is from a different
-provider than the author. The Gemini reviewer runs on the **Hydrogen** class
-(`gemini-4-hydrogen-<effort>`) at every tier; the tier still sets the effort
-(`providers.gemini.role_models.reviewer` in `scripts/sprint/routing.json`; set it to `null` to go
-back to the tier's own class, Neon from `standard` up). Cross-provider quota is
+provider than the author. The Gemini reviewer runs on its tier's own class:
+**Neon** (`gemini-4-neon-<effort>`) from `standard` up, Hydrogen on `routine`
+(`providers.gemini.role_models.reviewer` in `scripts/sprint/routing.json` pins it to one model
+instead). Cross-provider quota is
 limited, so the runner budgets it: the `review`, `correctness` and `spike` lenses always go to
 Gemini; `security` and `tests` go to Gemini only on a `critical` sprint, otherwise the runner
 runs them itself on the host provider in a fresh context. On a quota or rate-limit error it
