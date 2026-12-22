@@ -54,6 +54,7 @@ const AGY = mockBin(
   "agy",
   `
 const fs = require("fs");
+if (process.argv[2] === "usage") process.exit(1); // the runner's quota read: no reading, and not a review call
 fs.appendFileSync(process.env.FAKE_LOG, "agy " + process.argv[process.argv.indexOf("--model") + 1] + "\\n");
 if (process.env.FAKE_MODE === "quota") { process.stderr.write("429 resource exhausted: quota"); process.exit(1); }
 if (process.env.FAKE_MODE === "boom") { process.stderr.write("auth expired"); process.exit(1); }

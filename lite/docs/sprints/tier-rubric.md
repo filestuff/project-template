@@ -30,7 +30,7 @@ applies in full only to a Claude reviewer. The alternate
 provider's quota is limited, so `cross-review.mjs` budgets it: the single review pass, the
 `spike` lens and the `correctness` lens always go cross-provider; the `security` and `tests` lenses only on a
 `critical` sprint (else they run on the host provider in a fresh context); and a quota limit
-steps down a model, then falls back to the host — never on `critical`, where it stops and
+falls back to the host (as does a Gemini weekly quota down to its reserve) — never on `critical`, where it stops and
 asks you. In the lite tier nothing is routed automatically for execution — the tier tells
 you which model to run the sprint's session on, and `cross-review.mjs` applies the same
 table for reviews.
