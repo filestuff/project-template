@@ -44,17 +44,32 @@ key in `scripts/sprint/routing.json`; the script carries the same defaults when 
 absent). The single-pass lens (`review`), `correctness` and the `spike` lens always go cross-provider;
 `security` and `tests` only when the sprint's tier is `critical`, otherwise they run on the
 **host** provider in a fresh context — and in a design panel only the first lens does. On a
-quota or rate-limit error the runner retries once (~20 s), steps down to the next smaller
-model of the same provider, then falls back to the host provider in a fresh context —
-**except** for a `critical` sprint or one with `risk: high` (`--risk high`), which never fall
+quota or rate-limit error the runner retries once (~20 s; not when the error says the quota
+resets later than that), steps `claude -p` down to the next smaller model (Gemini models share
+one quota, so a smaller one would be refused too), then falls back to the host provider in a
+fresh context — **except** for a `critical` sprint or one with `risk: high` (`--risk high`), which never fall
 back: the runner exits `5`, the lens is unreviewed, and the sprint parks for you. Every
 result carries `reviewed_by` (provider, model, and `reason` — `budget` | `quota-step-down` |
-`quota-fallback` | `quota-preempt` — when it was not the planned cross-provider model; the last
-only on the orca tier, where a known-exhausted cross provider is skipped up front), and `sprint-flow`
+`quota-fallback` | `quota-preempt` | `quota-reserve` — when it was not the planned
+cross-provider model), and `sprint-flow`
 writes it into `review_record` as a `- Reviewed by:` line; paste it with the rest. A
 post-wave or post-train review you dispatch yourself passes `--risk high` when any member
 sprint is `risk: high` or `critical`. This is a standing, recorded policy
 (`docs/DECISION_POLICY.md`), not a per-run call.
+
+**Before a Gemini call the runner reads what is left** (`scripts/orca/usage.mjs` on the orca
+tier, else `agy usage`; no reading changes nothing). A review that may fall back goes to the
+host when Gemini is exhausted (`quota-preempt`), or when less than
+`quota.reserve_weekly_percent.gemini` (default 35) of the weekly quota is left
+(`quota-reserve`): the rest is kept for `critical` and `risk: high` reviews, which may not fall
+back. Those are attempted until nothing is left, then exit `5` without a call.
+
+**A code review through `agy` works from a prepared packet**
+(`scripts/sprint/review-packet.mjs`): the diff with its enclosing functions, the sprint file,
+where each changed symbol is used, and past misses. The reviewer's only tool is `read_file`,
+with about 8 extra reads. `cross_review.packet: false` in `routing.json` goes back to a reviewer
+that explores the repo itself, at several times the tokens. Design reviews still explore, but
+cannot write files, open web pages, or run test runners, package managers or shells.
 
 **What is enforced, not just asked.** `scripts/hooks/guard.mjs` (wired in
 `.claude/settings.json`) runs before every Bash and file-edit call of every agent: an edit
@@ -84,16 +99,13 @@ keeps it alive across a whole wave.
 Subagents run on the model **and reasoning effort** their work needs.
 `scripts/sprint/routing.json` is the single table for both harnesses (`providers.claude` for
 Claude Code; `providers.gemini` for Antigravity, trading `sonnet` → `gemini-4-hydrogen` /
-`flash` and `opus`/`fable` → `gemini-4-neon` / `pro` with the same effort levels). One role is
-pinned across that mapping: `providers.gemini.role_models.reviewer` is `gemini-4-hydrogen`,
-so the Gemini **code reviewer** runs on the Hydrogen class at every tier and keeps the
-tier's effort (the `(CC)` reviewer column below). It pins only that role on the Gemini
-provider: the design-reviewer panel and the decider's second opinion stay on Neon, the
-Claude provider is untouched, and a pinned model has no smaller step-down, so a quota
-limit goes straight to the host fallback (or parks, on `critical` / `risk: high`). To move
-the panel or the second opinion to Hydrogen too, add `"design-reviewer"` or `"opinion"`
-with `gemini-4-hydrogen` to `role_models`; to put the code reviewer back on the tier's own
-class, set `reviewer` to `null` there. Fixed roles are pinned in their agent definitions
+`flash` and `opus`/`fable` → `gemini-4-neon` / `pro` with the same effort levels). The Gemini
+**code reviewer** follows that mapping too: Hydrogen on `routine`, Neon from `standard` up (the
+`(CC)` reviewer column below). `providers.gemini.role_models` can pin a role to one Gemini
+model, keeping the tier's effort: set `"reviewer"`, `"design-reviewer"` or `"opinion"` to
+`gemini-4-hydrogen` to move it to Hydrogen. The Claude provider is never affected. Gemini
+models share one quota, so there is no step-down: a quota limit goes straight to the host
+fallback (or parks, on `critical` / `risk: high`). Fixed roles are pinned in their agent definitions
 under `.claude/agents/` and `.agents/agents/`:
 
 | Role | Claude Code | Antigravity (Gemini 4 peer) | Why |
@@ -111,9 +123,9 @@ recorded reason. **Reviewers execute cross-provider** (within the quota budget a
 | `tier:` | The work is… | Executor (Host) | Reviewer (Cross-provider) |
 |---|---|---|---|
 | `routine` | mechanical — repeats an existing pattern | sonnet / medium (`gemini-4-hydrogen` / `flash`) | `gemini-4-hydrogen-high` (CC) · `claude sonnet / high` (AGY) |
-| `standard` | ordinary engineering within one module | sonnet / high (`gemini-4-hydrogen` / `flash`) | `gemini-4-hydrogen-high` (CC) · `claude opus / high` (AGY) |
-| `complex` | design under constraints, subtle state, cross-module | opus / high (`gemini-4-neon` / `pro`) | `gemini-4-hydrogen-high` (CC) · `claude opus / high` (AGY) |
-| `critical` | hard and unforgiving — data loss, security, irreversible | opus / xhigh (`gemini-4-neon` / `pro`) | `gemini-4-hydrogen-xhigh` (CC) · `claude opus / xhigh` (AGY) |
+| `standard` | ordinary engineering within one module | sonnet / high (`gemini-4-hydrogen` / `flash`) | `gemini-4-neon-high` (CC) · `claude opus / high` (AGY) |
+| `complex` | design under constraints, subtle state, cross-module | opus / high (`gemini-4-neon` / `pro`) | `gemini-4-neon-high` (CC) · `claude opus / high` (AGY) |
+| `critical` | hard and unforgiving — data loss, security, irreversible | opus / xhigh (`gemini-4-neon` / `pro`) | `gemini-4-neon-xhigh` (CC) · `claude opus / xhigh` (AGY) |
 
 Three properties of this table are deliberate. **A tier fixes effort as well as model** —
 effort is the cheaper lever, and running everything at the same effort either overpays for

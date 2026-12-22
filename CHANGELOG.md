@@ -4,6 +4,51 @@ All notable changes to the project-template payload. Downstream repos read these
 entries during `/template-upgrade` — write every bullet for the person running a
 repo that installed this template, not for template maintainers.
 
+## [1.39.0] - 2026-12-22
+
+**Gemini reviews cost a fraction of the quota, and a review that never ran no longer counts.**
+All tiers. No migration.
+
+- **Fix: a review that never ran could count as done.** When the runner failed (out of quota, or
+  timed out), the reviewer agent could return the failure as an ordinary finding, which was then
+  verified away, and the sprint landed as reviewed. `sprint-flow` and `design-review` now count a
+  review only when it carries the `reviewed_by` that the runner writes on success. Anything else
+  is recorded as not reviewed: the sprint parks, or the design gate fails, with the runner's error.
+- **Code reviews through `agy` work from a prepared packet** (`scripts/sprint/review-packet.mjs`,
+  new): the diff with its enclosing functions, the sprint file, where each changed symbol is used,
+  and past misses. The reviewer runs as an agent whose only tool is `read_file`, so it cannot run
+  tests, search the web or start helper agents, and is asked to keep to 8 extra reads. A diff too
+  large for the prompt is written to a file it is told to read in full; nothing is cut silently.
+  In a replay of three past sprint reviews it used 0.3–0.5M tokens per review, against a median of
+  1.6M (Neon) and 0.8M (Hydrogen) before. Given the packet, Neon found all 7 of the Important bugs
+  the original Neon reviews had found (one rated Minor); Hydrogen
+  found 3 of the 7. To go back, set `cross_review.packet` to `false` in
+  `scripts/sprint/routing.json`.
+- **The Gemini code reviewer is back on Neon from `standard` up** (Hydrogen on `routine`). It was
+  pinned to Hydrogen in v1.33 to save quota; with the packet the two use about the same number of
+  tokens, and Neon found more. If you set `providers.gemini.role_models.reviewer` yourself, your
+  value is kept; set it to `"gemini-4-hydrogen"` to stay on Hydrogen.
+- **Other `agy` reviews (design panel, second opinion)** still explore the repo, but can no longer
+  write files, open web pages, use MCP tools, or run test runners, package managers and shells.
+  (Plain `node` still works, for the project's own scripts.)
+- **Quota is read before every Gemini review, in every tier** (`agy usage`, or the orca tier's
+  `usage.mjs` where installed). Exhausted: reviews that may fall back go straight to the host
+  (`quota-preempt`).
+- **New: the last 35% of Gemini's weekly quota is kept for `critical` and `risk: high` sprints.**
+  Below that, other reviews run on the host and say so (`reviewed_by.reason: quota-reserve`).
+  Change it with `cross_review.quota.reserve_weekly_percent.gemini`; `0` turns it off. High-risk
+  reviews still never fall back: they are attempted until nothing is left, then exit 5 without a
+  call.
+- **No more pointless retries.** No retry when the error says the quota resets more than two
+  minutes later, and no step-down from Neon to Hydrogen, because they share one quota. `claude -p`
+  still steps down.
+- **The runner stops at 9 minutes in total** (was 10 per attempt), before the 10-minute limit on
+  the command that calls it, so a slow review ends with a clear error instead of being killed.
+- **Fix:** the `pre_existing` check on findings now works for diff commands with path filters,
+  such as `-- . ':(exclude)docs'`. Before, it was skipped for them.
+
+If you customised `routing.json`, the new keys are optional: missing keys use these defaults.
+
 ## [1.38.0] - 2026-12-21
 
 **A proposal is delivered when its problem is solved, not when its sprints have landed.** All

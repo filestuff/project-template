@@ -358,12 +358,13 @@ predates the section gets the defaults from the code. `usage.mjs` exits 0 whatev
   host-provider fallback. `ready-check.mjs --json` includes both providers' readings once it
   gets as far as asking (it asks last, only when everything else says "go").
 - **Cross-provider reviews** — when `scripts/orca/usage.mjs` exists, `cross-review.mjs` asks it
-  once (12 s limit; any failure is `unknown`, i.e. exactly the behaviour without the add-on)
-  whether the *other* provider is `exhausted`. If so, **and** a host fallback is allowed for that
+  first (12 s limit) whether the *other* provider is `exhausted`; with no answer about Gemini it asks
+  `agy usage`, as it does without the add-on, and `unknown` changes nothing. If it is exhausted, **and** a host fallback is allowed for that
   call (not a `critical` sprint, not `--risk high`, not `--no-host-fallback`), it skips the doomed
   attempt and runs the review on the host provider in a fresh context, recording
-  `reviewed_by.reason: quota-preempt`. Where no fallback is allowed it still attempts the
-  cross-provider call, as ever. Turn the pre-flight off with `cross_review.quota.preflight: false`
+  `reviewed_by.reason: quota-preempt` — or `quota-reserve` when Gemini's weekly quota is below
+  `cross_review.quota.reserve_weekly_percent.gemini`. Where no fallback is allowed it still attempts
+  the cross-provider call, unless the quota is completely used (exit 5). Turn the pre-flight off with `cross_review.quota.preflight: false`
   in `scripts/sprint/routing.json`; `cross-review.mjs --dry-run` shows what it found under
   `preflight`.
 

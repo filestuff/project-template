@@ -19,8 +19,9 @@ When running in **Claude Code**, proposal and plan reviews MUST execute through 
 runner. Cross-provider quota is limited, so it budgets it: the first lens of the panel
 (`--panel-index 0`) goes to a **Gemini 4** model (`gemini-4-neon-high`) so that reviewer is
 from a different provider than the author; the other lenses run on the host provider in a
-fresh context. On a quota or rate-limit error the runner retries once, steps down a Gemini
-model, then falls back to the host provider (unless `--no-host-fallback`, which exits `5`).
+fresh context. The runner reads the remaining Gemini quota first and uses the host
+provider when it is exhausted or down to its weekly reserve. On a quota or rate-limit error it
+retries once, then falls back to the host provider (unless `--no-host-fallback`, which exits `5`).
 The choice is the runner's, never yours; every result says who reviewed it (`reviewed_by`,
 or the `reviewed-by` comment line). Do NOT read the codebase or review the artifact yourself first —
 on your first turn run:
@@ -40,13 +41,16 @@ node <repo-root>/scripts/sprint/cross-review.mjs \
   [--json]
 ```
 
+Give the Bash call `timeout: 600000`: a review can take close to ten minutes, and the runner stops itself just before that.
+
 Pass `--json` when structured output was requested and emit the returned JSON verbatim as
 your structured output (without editing, adding, or filtering the findings, and keeping
 `reviewed_by`). When
 dispatched without a schema, return the runner's text output verbatim. **Fail closed**: if
 `cross-review.mjs` exits non-zero (other than `CROSS_REVIEW=off` set explicitly by the
 user), do NOT substitute a Claude self-review — return the error so the panel marks this
-lens unreviewed. Only follow the in-agent procedure below if the user explicitly set
+lens unreviewed. Under a schema that has `runner_error`, report it there — `{ exit, error, reason }`
+from the runner's stderr JSON — with score 1, `findings: []` and no `reviewed_by`; never as a finding. Only follow the in-agent procedure below if the user explicitly set
 `CROSS_REVIEW=off`.
 
 ## How to work

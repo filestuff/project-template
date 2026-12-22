@@ -51,8 +51,15 @@ const REVIEW_SCHEMA = {
       type: 'object',
       additionalProperties: false,
       required: ['provider', 'model', 'via'],
-      description: 'who actually ran the review — added by cross-review.mjs, returned verbatim; `reason` (budget | quota-step-down | quota-fallback | quota-preempt) is present only when it was not the planned cross-provider model',
+      description: 'who actually ran the review — added by cross-review.mjs, returned verbatim; `reason` (budget | quota-step-down | quota-fallback | quota-preempt | quota-reserve) is present only when it was not the planned cross-provider model. The runner writes it only when it exits 0: without it the lens did not run',
       properties: { provider: { type: 'string' }, model: { type: 'string' }, via: { type: 'string' }, reason: { type: 'string' } },
+    },
+    runner_error: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['exit', 'error'],
+      description: 'set ONLY when cross-review.mjs exited non-zero: its exit code, error and reason. Then score is 1, findings is empty and reviewed_by is absent',
+      properties: { exit: { type: 'integer' }, error: { type: 'string' }, reason: { type: 'string' } },
     },
     findings: {
       type: 'array',
@@ -109,13 +116,19 @@ const reviewed = await pipeline(
 Execute the mandatory review immediately via Bash — the script decides which provider runs it (cross-provider Gemini for panel index 0; the host in a fresh context for the rest, or when a quota limit says so) — and return its JSON verbatim as your structured output, \`reviewed_by\` included:
 \`node "${repoRoot}/scripts/sprint/cross-review.mjs" --role design-reviewer --host claude --kind ${kind} --lens ${lens} --panel-index ${lenses.indexOf(lens)} --artifact "${artifact}" --repo-root "${repoRoot}"${kind === 'plan' && sprintFiles && sprintFiles.length ? ` --sprint-files "${sprintFiles.join(',')}"` : ''} --model-class opus --effort high --json\`
 
-Do NOT substitute a self-review if the command fails.`,
+Give the Bash call a 600000 ms timeout. Do NOT substitute a self-review if the command fails: return \`runner_error\` (its exit code, error and reason) with score 1, no findings and no \`reviewed_by\` — never describe the failure as a finding.`,
       { agentType: 'design-reviewer', schema: REVIEW_SCHEMA, label: `review:${lens}`, phase: 'Review' },
     ),
   // Stage 2 — refute each load-bearing finding. Minor findings are reported, never gating,
   // so they are not worth a verifier.
   async (review, lens) => {
     if (!review) return { lens, died: true, score: null, summary: 'reviewer did not return', findings: [] }
+    // reviewed_by is written by the runner, only when a review ran (1.39.0): without it the wrapper
+    // returned something of its own, which is a lens that did not run whatever its score says.
+    if (!review.reviewed_by || review.runner_error) {
+      const e = review.runner_error
+      return { lens, died: true, score: null, summary: e ? `review did not run: exit ${e.exit}${e.reason ? ` (${e.reason})` : ''} — ${e.error}` : 'no reviewed_by: the review runner did not produce this result', findings: [] }
+    }
     const findings = await parallel(
       review.findings.map((f, i) => async () => {
         if (f.severity === 'minor') return { ...f, verdict: 'not-verified-minor' }
@@ -141,7 +154,7 @@ Return your verdict via the structured output (use downgrade-major / downgrade-m
     )
     // parallel() turns a thrown thunk into null; keep the original finding rather than lose it.
     const kept = findings.map((r, i) => r || { ...review.findings[i], verdict: 'unverified', verifier_note: 'verification failed' })
-    return { lens, died: false, score: review.score, summary: review.summary, reviewed_by: review.reviewed_by || null, findings: kept }
+    return { lens, died: false, score: review.score, summary: review.summary, reviewed_by: review.reviewed_by, findings: kept }
   },
 )
 

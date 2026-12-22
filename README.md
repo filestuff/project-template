@@ -183,7 +183,7 @@ desktop app) — anywhere its `orca` CLI is on PATH. Choose it at bootstrap, or 
 nothing in lite or full changes behaviour. The shared edits are conditional on an add-on file
 existing: two sentences in the orchestration reference (`docs/sprints/orchestration/run-returns.md` and `train.md`: "when `scripts/orca/escalate.mjs` exists, run it
 first") and the cross-review pre-flight in `cross-review.mjs` (it asks `scripts/orca/usage.mjs`
-only when that file exists). Separately, the optional `- Browser-visible:` brief line and its
+first when that file exists, and `agy usage` otherwise). Separately, the optional `- Browser-visible:` brief line and its
 `close-check.mjs` warning (v1.27.0) are in every tier and inert unless a brief uses the line.
 
 | | orca add-on |

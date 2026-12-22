@@ -16,16 +16,17 @@ another) after implementation is complete and before opening a PR.
 
 When running in **Claude Code**, sprint, wave, and train code reviews MUST execute through
 the shared runner, which sends them to a **Gemini 4** model so the reviewer is from a different
-provider than the author. The Gemini reviewer runs on the **Hydrogen** class
-(`gemini-4-hydrogen-<effort>`) at every tier; the tier still sets the effort
-(`providers.gemini.role_models.reviewer` in `scripts/sprint/routing.json`; set it to `null` to go
-back to the tier's own class, Neon from `standard` up). Cross-provider quota is
+provider than the author. The Gemini reviewer runs on its tier's own class:
+**Neon** (`gemini-4-neon-<effort>`) from `standard` up, Hydrogen on `routine`
+(`providers.gemini.role_models.reviewer` in `scripts/sprint/routing.json` pins it to one model
+instead). Cross-provider quota is
 limited, so the runner budgets it: the `review`, `correctness` and `spike` lenses always go to
 Gemini; `security` and `tests` go to Gemini only on a `critical` sprint, otherwise the runner
 runs them itself on the host provider in a fresh context. On a quota or rate-limit error it
-retries once, then falls back to the host provider (Hydrogen is the smallest Gemini model, so
-there is no step down) — except on `critical` / `risk: high` sprints, where it exits `5`
-instead. The choice is the runner's, never yours; every result says who reviewed
+retries once (not when the error says the quota resets much later), then falls back to the host
+provider — except on `critical` / `risk: high` sprints, where it exits `5` instead. It also reads
+the remaining Gemini quota first, and sends reviews that may fall back to the host when Gemini is
+exhausted or down to its weekly reserve. The choice is the runner's, never yours; every result says who reviewed
 it (`reviewed_by`, or the `reviewed-by` comment line). After checking
 the diff-base guard below (never review an empty diff on the default branch), do NOT
 review the diff yourself — on your first turn run:
@@ -49,12 +50,17 @@ node <repo-root>/scripts/sprint/cross-review.mjs \
   [--json]
 ```
 
+Give the Bash call `timeout: 600000`: a review can take close to ten minutes, and the runner stops itself just before that.
+
 Pass `--json` when structured output was requested and emit the returned JSON verbatim as
 your structured output (without editing, adding, or filtering the findings, and keeping
 `reviewed_by`). When dispatched without a schema, return the runner's text output verbatim.
 **Fail closed**: if `cross-review.mjs` exits non-zero (other than `CROSS_REVIEW=off` set
 explicitly by the user), do NOT substitute a Claude self-review — report the error (exit `5`
-= quota exhausted, no fallback allowed) so the review is recorded as incomplete. Only follow the in-agent procedure below if the user explicitly set
+= quota exhausted, no fallback allowed) so the review is recorded as incomplete. Under a
+schema that has `runner_error`, report it there — `{ exit, error, reason }` from the
+runner's stderr JSON — with `findings: []` and no `reviewed_by`; never as a finding: a
+"review incomplete" finding reads as a reviewed lens and can be verified away. Only follow the in-agent procedure below if the user explicitly set
 `CROSS_REVIEW=off`.
 
 A pass after a fix round is dispatched with `--since` (it reads only the fix commits, so
