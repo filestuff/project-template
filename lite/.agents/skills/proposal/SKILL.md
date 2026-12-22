@@ -60,7 +60,7 @@ Use `search_web` for each new pattern/component introduced: framework built-ins,
 
 ### Step 3 — Alternatives with equal weight
 Draft 2–3 genuinely different approaches with equal weight (including minimal-viable cut and, where low-cost, "do nothing").
-- **Design it twice (`standard` and `critical` rigor)**: when adding a module, service, or data model, dispatch two `design-explorer` subagents in parallel via `invoke_subagent` (`TypeName: "design-explorer"`, Gemini 4 Neon / `pro`), one structurally different shape each, blind to each other. Include each explorer's `WEAKEST POINT` verbatim.
+- **Design it twice (`standard` and `critical` rigor)**: when adding a module, service, or data model, dispatch two `design-explorer` subagents in parallel via `invoke_subagent` (`TypeName: "design-explorer"`, Gemini Neon / `pro`), one structurally different shape each, blind to each other. Include each explorer's `WEAKEST POINT` verbatim.
 - **Production readiness**: fill required subsections for the rigor tier.
 - Put the direction to the user via `ask_question` (recommended first); write the chosen approach as `## Direction` and log `D-1`. For staged directions, write `### Stage 1` only and keep later stages as sketches in `## Status`. The stage block carries three things the user approves with the proposal:
   - `Estimate: N–M sprints` — how many sprints the stage should take, spikes included, at 5–8 points each, derived from what the stage `Delivers`. `/plan` holds its cut to the upper bound; a recut or amend that passes it must say why in the Plan record.
@@ -101,7 +101,7 @@ run_workflow(
   },
 )
 ```
-`design_review.py` invokes `node scripts/sprint/cross-review.mjs --role design-reviewer --host gemini --panel-index <n> --json` in parallel per lens (lens 0 runs **Claude Opus / High** via `claude -p`, with fallback to `agy -p --model claude-opus-5-5-high`) and pipelines each `blocker`/`major` finding into a host **Gemini** `finding-verifier` (`flash` / Gemini 4 Hydrogen).
+`design_review.py` invokes `node scripts/sprint/cross-review.mjs --role design-reviewer --host gemini --panel-index <n> --json` in parallel per lens (lens 0 runs **Claude Opus / High** via `claude -p`) and pipelines each `blocker`/`major` finding into a host **Gemini** `finding-verifier` (`flash` / Gemini Hydrogen).
 
 **Fallback without `run_workflow`**: invoke `node <repo-root>/scripts/sprint/cross-review.mjs --role design-reviewer --host gemini --kind proposal --lens <lens> --panel-index <n> --artifact "<abs-path>" --repo-root "<abs-repo-root>" --json` per lens (or dispatch `.agents/agents/design-reviewer.md` via `invoke_subagent`), then dispatch one `finding-verifier` subagent (`TypeName: "finding-verifier"`) per `blocker` / `major` finding in parallel.
 

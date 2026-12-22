@@ -4,7 +4,7 @@
 # parallel and blind to each other. Only the first lens of the panel is cross-provider Claude
 # (--panel-index 0); the rest run on the host provider in a fresh context, and a quota limit may
 # step down or fall back — each lens's `reviewed_by` says which. Then every blocker/major finding goes
-# to a host-provider Gemini `finding-verifier` (flash / Gemini 4 Hydrogen) told to refute it.
+# to a host-provider Gemini `finding-verifier` (flash / Gemini Hydrogen) told to refute it.
 # Each lens flows review -> verify independently (no cross-lens barrier).
 #
 # Invoke via Antigravity `run_workflow`:

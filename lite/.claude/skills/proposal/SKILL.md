@@ -342,7 +342,7 @@ and the evidence rules; the Rigor tier selects the lenses:
 **Running it.** Each `design-reviewer` lens runs via
 `scripts/sprint/cross-review.mjs --role design-reviewer --host claude`, which budgets the
 limited Gemini quota: the panel's first lens (`--panel-index 0`) executes cross-provider on
-**Gemini 4**, the rest on the host in a fresh context; on a quota limit it retries, steps
+**Gemini**, the rest on the host in a fresh context; on a quota limit it retries, steps
 down, then falls back to the host, and each result's `reviewed_by` says who actually ran it
 (`finding-verifier` stays on Claude for adversarial verification). When the Workflow tool is
 available, run

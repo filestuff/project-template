@@ -17,7 +17,7 @@ lens, the scoring scale, the severities and the evidence rules. They bind you.
 
 When running in **Claude Code**, proposal and plan reviews MUST execute through the shared
 runner. Cross-provider quota is limited, so it budgets it: the first lens of the panel
-(`--panel-index 0`) goes to a **Gemini 4** model (`gemini-4-neon-high`) so that reviewer is
+(`--panel-index 0`) goes to a **Gemini** model (the newest Neon, `high`) so that reviewer is
 from a different provider than the author; the other lenses run on the host provider in a
 fresh context. The runner reads the remaining Gemini quota first and uses the host
 provider when it is exhausted or down to its weekly reserve. On a quota or rate-limit error it

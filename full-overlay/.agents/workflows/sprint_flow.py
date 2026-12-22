@@ -2,7 +2,7 @@
 # "ready to land".
 #
 # Phases:
-#   Execute   sprint-executor on Gemini 4 peer for the sprint's tier (flash for routine/standard,
+#   Execute   sprint-executor on Gemini peer for the sprint's tier (flash for routine/standard,
 #             pro for complex/critical); BLOCKED -> arbiter (pro); ESCALATE -> next tier.
 #             With the decider on (routing.json decider.enabled, default true) the arbiter only
 #             classifies a taste question and runs decider.mjs admit; if admitted ONE decider call

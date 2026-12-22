@@ -9,11 +9,11 @@
 #                  planner run (the auditor has then also done the planner's verification:
 #                  citations, touches, tier), and the orchestrator stamps plan_date (the
 #                  `certified_by_audit` list in the output).
-#   Plan    sprint-planner (Gemini 4 Neon / pro) verifies & deepens the sprint file
-#   Audit   brief-auditor (Gemini 4 Hydrogen / flash) cold-reads it; max 1 repair round
+#   Plan    sprint-planner (Gemini Neon / pro) verifies & deepens the sprint file
+#   Audit   brief-auditor (Gemini Hydrogen / flash) cold-reads it; max 1 repair round
 #           (audit route: INSUFFICIENT -> the planner's full pass, given the auditor's
 #           blocking list -> one re-audit)
-#   Decide  arbiter (Gemini 4 Neon / pro) classifies open questions (gated/unattended runs)
+#   Decide  arbiter (Gemini Neon / pro) classifies open questions (gated/unattended runs)
 #
 # Invoke via Antigravity `run_workflow`:
 #   run_workflow(

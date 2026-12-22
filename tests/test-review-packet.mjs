@@ -95,6 +95,7 @@ writeFileSync(
   mock,
   `#!/usr/bin/env node
 const fs = require("node:fs");
+if (process.argv[2] === "models") { process.stdout.write(["neon","hydrogen"].flatMap((c) => ["low","medium","high","xhigh"].map((e) => "gemini-4-" + c + "-" + e)).join("\\n")); process.exit(0); }
 const args = process.argv.slice(2);
 if (args[0] === "usage") {
   fs.appendFileSync(${JSON.stringify(usageLog)}, "x");
