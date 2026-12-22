@@ -374,7 +374,7 @@ for (const rel of SCRIPTS) {
       ],
     },
     {
-      correctness: { findings: [{ severity: "Critical", confidence: 9, location: "a.ts:3", quote: "bad()", description: "null crash", fix: "guard" }], summary: "1 issue", reviewed_by: { provider: "claude", model: "claude-opus-5-5-high", via: "claude" } },
+      correctness: { findings: [{ severity: "Critical", confidence: 9, location: "a.ts:3", quote: "bad()", description: "null crash", fix: "guard" }], summary: "1 issue", reviewed_by: { provider: "claude", model: "opus", via: "claude" } },
       security: { findings: [], summary: "clean", reviewed_by: { provider: "claude", model: "opus", via: "claude", reason: "budget" } },
       tests: { findings: [], summary: "clean" },
     },
@@ -391,7 +391,7 @@ for (const rel of SCRIPTS) {
   eq(crByLens, { correctness: ["gemini", "opus", "high"], security: ["gemini", "opus", "high"], tests: ["gemini", "sonnet", "high"] }, "sprint_flow.py: 3-lens Claude cross-review respects reviewer_lens.tests");
   check(r.crCalls.every((c) => c.risk === "high"), "sprint_flow.py: a high-risk sprint passes --risk high to every lens");
   const by = (r.result?.review_record ?? []).find((l) => l.startsWith("- Reviewed by:")) ?? "";
-  check(by.includes("security — opus (claude via claude; budget)") && by.includes("correctness — claude-opus-5-5-high"), `sprint_flow.py: the review record names who reviewed each lens: ${by}`);
+  check(by.includes("security — opus (claude via claude; budget)") && by.includes("correctness — opus (claude via claude)"), `sprint_flow.py: the review record names who reviewed each lens: ${by}`);
 }
 
 // ---------------------------------------------------------------- sprint_flow.py: reproduce-or-drop (v1.25.0)

@@ -100,12 +100,12 @@ should review), or when the decider calls it reserved. Everything it answers is 
 the tier fixes both the model and the reasoning effort of the executor and of its
 reviewers. `scripts/sprint/routing.json` is the single routing table for both harnesses:
 Claude Code runs Claude models (`sonnet` / `opus`), while Antigravity trades each Claude
-class for its Gemini 4 peer (`sonnet` → `gemini-4-hydrogen` / `flash`; `opus` →
-`gemini-4-neon` / `pro`, preserving `low` / `medium` / `high` / `xhigh` effort). During
+class for its Gemini peer (`sonnet` → `hydrogen` / `flash`; `opus` →
+`neon` / `pro`, at the same effort up to `high`, the most Gemini runs at). During
 proposal, plan, and sprint review steps (`design-reviewer` and `reviewer`),
 `scripts/sprint/cross-review.mjs` automatically routes the review to a model from the
-**opposite provider** — Gemini 4 (via `agy -p`) when running in Claude Code, and Claude
-(via `claude -p`, with fallback to `agy -p --model claude-...`) when running in
+**opposite provider** — Gemini (via `agy -p`) when running in Claude Code, and Claude
+(via `claude -p` only, never through `agy`) when running in
 Antigravity — while `finding-verifier` and `brief-auditor` stay on the host provider for
 adversarial second-opinion verification. The other provider's plan has limited usage, so that
 routing is budgeted (`cross_review` in `routing.json`): the single review pass and the

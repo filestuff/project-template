@@ -3,9 +3,13 @@
 // (`design-reviewer`) and sprint/code (`reviewer`) reviews on a model from a DIFFERENT
 // provider than the host agent:
 //
-//   host=claude  -> provider=gemini  (via `agy -p --model gemini-4-<family>-<effort>`)
-//   host=gemini  -> provider=claude  (via `claude -p --model <alias> --effort <effort>`,
-//                                     with fallback to `agy -p --model claude-<family>-5-5-<effort>`)
+//   host=claude  -> provider=gemini  (via `agy -p --model <newest gemini neon|hydrogen>-<effort>`)
+//   host=gemini  -> provider=claude  (via `claude -p --model <alias> --effort <effort>`)
+//
+// No model version is named anywhere (1.40.0): Claude runs by alias, and a Gemini class (`neon`,
+// `hydrogen`) becomes the newest version `agy models` lists (scripts/sprint/agy-models.mjs).
+// Claude models only ever run through the `claude` CLI, never through agy: a Claude model configured
+// for agy is refused (exit 2).
 //
 // Reads `<repo-root>/scripts/sprint/routing.json` when present (full tier) and falls back
 // to built-in defaults matching the template's routing table (lite tier).
@@ -31,9 +35,9 @@
 // runs with AGY_DENY_RULES: no file writes, web pages, MCP tools, test runners or shells
 // (plain `node` stays: the exploring reviewer runs learnings.mjs).
 //
-// Gemini reviewer class (1.33.0): `providers.gemini.role_models.<role>` names the Gemini model a ROLE runs
+// Gemini reviewer class (1.33.0): `providers.gemini.role_models.<role>` names the Gemini class a ROLE runs
 // on, whatever the tier's own class would pick (the tier still sets the effort). Nothing is pinned by
-// default: `reviewer` was on `gemini-4-hydrogen` from 1.33.0 until 1.39.0, when the packet cut a Neon
+// default: `reviewer` was on `hydrogen` from 1.33.0 until 1.39.0, when the packet cut a Neon
 // review to about the same tokens and Neon found more in the replays. It applies to that role on the Gemini provider only — the Claude
 // provider, the `design-reviewer` panel and the decider's `opinion` are untouched unless their role
 // is added to the map. A `null` value means no pin for that role.
@@ -80,6 +84,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { agyModels, modelClassOf, newestModel } from "./agy-models.mjs";
 import { agyUsage } from "./agy-usage.mjs";
 import { buildPacket, EXTRA_READS, parseDiffSpec, REVIEW_AGENT, runDiff, writeReviewAgent } from "./review-packet.mjs";
 
@@ -156,19 +161,19 @@ const DEFAULT_ROUTING = {
   providers: {
     claude: {
       models: {
-        haiku: { cli: "haiku", agy: "claude-sonnet-5-5" },
-        sonnet: { cli: "sonnet", agy: "claude-sonnet-5-5" },
-        opus: { cli: "opus", agy: "claude-opus-5-5" },
-        fable: { cli: "fable", agy: "claude-opus-5-5" },
+        haiku: { cli: "haiku" },
+        sonnet: { cli: "sonnet" },
+        opus: { cli: "opus" },
+        fable: { cli: "fable" },
       },
       review_provider: "gemini",
     },
     gemini: {
       models: {
-        haiku: { agy: "gemini-4-hydrogen", tier: "flash_lite" },
-        sonnet: { agy: "gemini-4-hydrogen", tier: "flash" },
-        opus: { agy: "gemini-4-neon", tier: "pro" },
-        fable: { agy: "gemini-4-neon", tier: "pro" },
+        haiku: { agy: "hydrogen", tier: "flash_lite" },
+        sonnet: { agy: "hydrogen", tier: "flash" },
+        opus: { agy: "neon", tier: "pro" },
+        fable: { agy: "neon", tier: "pro" },
       },
       role_models: { reviewer: null },
       review_provider: "claude",
@@ -289,7 +294,7 @@ function parseArgs(argv) {
     const a = argv[i];
     if (!a.startsWith("--")) continue;
     const key = a.slice(2);
-    if (["json", "dry-run", "no-fallback", "no-host-fallback", "outside-voice", "help"].includes(key)) {
+    if (["json", "dry-run", "no-host-fallback", "outside-voice", "help"].includes(key)) {
       flags[key] = true;
       continue;
     }
@@ -386,61 +391,50 @@ function resolveModelAndEffort(flags, routing) {
   };
 }
 
-function clampAgyClaudeEffort(effort) {
-  // Antigravity's hosted Claude models expose low | medium | high (no xhigh/max).
-  if (effort === "xhigh" || effort === "max") return "high";
-  if (effort === "low" || effort === "medium" || effort === "high") return effort;
-  return "high";
-}
-
 function clampGeminiEffort(effort) {
-  if (effort === "max") return "xhigh";
-  if (["low", "medium", "high", "xhigh"].includes(effort)) return effort;
-  return "high";
+  // agy calls never go above high; the Claude provider keeps xhigh and max.
+  return ["low", "medium"].includes(effort) ? effort : "high";
 }
 
-// One concrete way to invoke a model: kind is "agy" (Gemini via agy), "claude" (claude -p) or
-// "agy-claude" (Claude hosted by agy).
+let listedModels;
+const geminiModels = () => (listedModels ??= agyModels(process.env.CROSS_REVIEW_AGY_BIN || "agy", PREFLIGHT_TIMEOUT_MS));
+
+// One concrete way to invoke a model: kind is "agy" (agy -p) or "claude" (claude -p).
 function buildTransport(kind, modelClass, effort, routing, role) {
   if (kind === "agy") {
     const entry = routing.providers.gemini.models[modelClass] || routing.providers.gemini.models.opus;
     const eff = clampGeminiEffort(effort);
     // A role pinned to one Gemini model (providers.gemini.role_models) ignores the tier's class.
     const pinned = role ? routing.providers.gemini.role_models?.[role] : null;
+    const name = typeof pinned === "string" && pinned ? pinned : entry.agy;
+    if (/claude/i.test(name)) fail(2, `routing.json sends the Claude model "${name}" through agy — Claude models run only through the claude CLI`);
+    const cls = modelClassOf(name);
+    if (!cls) fail(2, `routing.json names an unknown Gemini class "${name}" (expected a class such as neon or hydrogen)`);
+    const newest = newestModel(geminiModels(), cls, eff);
     return {
       transport: "agy",
       provider: "gemini",
       modelClass,
       role,
       bin: process.env.CROSS_REVIEW_AGY_BIN || "agy",
-      model: `${typeof pinned === "string" && pinned ? pinned : entry.agy}-${eff}`,
-      effort: eff,
+      model: newest?.name ?? null,
+      effort: newest?.effort ?? eff,
+      ...(newest ? {} : { unresolved: `agy models lists no Gemini ${cls} model (or could not be read)` }),
     };
   }
   const entry = routing.providers.claude.models[modelClass] || routing.providers.claude.models.opus;
-  if (kind === "claude") {
-    return {
-      transport: "claude",
-      provider: "claude",
-      modelClass,
-      bin: process.env.CROSS_REVIEW_CLAUDE_BIN || "claude",
-      model: entry.cli || modelClass,
-      effort: ["low", "medium", "high", "xhigh", "max"].includes(effort) ? effort : "high",
-    };
-  }
-  const agyEff = clampAgyClaudeEffort(effort);
   return {
-    transport: "agy-claude",
+    transport: "claude",
     provider: "claude",
     modelClass,
-    bin: process.env.CROSS_REVIEW_AGY_BIN || "agy",
-    model: `${entry.agy}-${agyEff}`,
-    effort: agyEff,
+    bin: process.env.CROSS_REVIEW_CLAUDE_BIN || "claude",
+    model: entry.cli || modelClass,
+    effort: ["low", "medium", "high", "xhigh", "max"].includes(effort) ? effort : "high",
   };
 }
 
-// The next smaller model of the same provider and transport, or null when there is none — always null
-// through agy, where every model of a provider draws on the same quota.
+// The next smaller model of the same provider, or null when there is none — always null through agy,
+// where every Gemini model draws on the same quota.
 function stepDownTransport(t, routing) {
   if (t.transport !== "claude") return null;
   const at = MODEL_LADDER.indexOf(t.modelClass);
@@ -451,14 +445,9 @@ function stepDownTransport(t, routing) {
   return null;
 }
 
-function resolveTransports(provider, modelClass, effort, routing, noFallback, role) {
+function resolveTransports(provider, modelClass, effort, routing, role) {
   if (provider === "gemini") return [buildTransport("agy", modelClass, effort, routing, role)];
-  if (provider === "claude") {
-    const list = [buildTransport("claude", modelClass, effort, routing)];
-    const entry = routing.providers.claude.models[modelClass] || routing.providers.claude.models.opus;
-    if (!noFallback && entry.agy) list.push(buildTransport("agy-claude", modelClass, effort, routing));
-    return list;
-  }
+  if (provider === "claude") return [buildTransport("claude", modelClass, effort, routing)];
   fail(2, `unknown review provider "${provider}" (expected "gemini" or "claude")`);
 }
 
@@ -673,7 +662,7 @@ Return strictly the required JSON.`;
 
 // `packetDirs`: set for a packet review — the directories its read-only agent may read.
 function buildCommandArgs(transportSpec, prompt, schema, schemaFilePath, timeoutSec, wantJson, packetDirs = null) {
-  if (transportSpec.transport === "agy" || transportSpec.transport === "agy-claude") {
+  if (transportSpec.transport === "agy") {
     const args = [
       "-p",
       prompt,
@@ -777,7 +766,7 @@ function parseEnvelope(transport, stdout, wantJson) {
     return { ok: false, error: `${transport} did not return valid JSON envelope` };
   }
 
-  if (transport === "agy" || transport === "agy-claude") {
+  if (transport === "agy") {
     if (env.status && env.status !== "SUCCESS") {
       return { ok: false, error: env.error || `${transport} returned status ${env.status}` };
     }
@@ -856,6 +845,7 @@ function sleepSeconds(sec) {
 // One spawn of one transport. Never throws; `quota` is true only for a failure whose text
 // matches the quota patterns.
 function attemptOnce(t, run) {
+  if (t.unresolved) return { ok: false, quota: false, attempt: { transport: t.transport, model: null, error: t.unresolved } };
   const packet = t.transport === "claude" ? null : run.packet;
   const timeoutSec = Math.min(run.timeoutSec, Math.max(MIN_ATTEMPT_SEC, Math.floor((run.deadline - Date.now()) / 1000)));
   const args = buildCommandArgs(t, run.promptFor(packet), run.schema, run.schemaFilePath, timeoutSec, run.wantJson, packet?.dirs);
@@ -1083,9 +1073,8 @@ function main() {
 
   const policy = routing.cross_review;
   const { modelClass, effort, tier, lens } = resolveModelAndEffort(flags, routing);
-  const crossTransports = resolveTransports(provider, modelClass, effort, routing, Boolean(flags["no-fallback"]), role);
   // The host provider, in a fresh context: `claude -p` on a Claude host, `agy -p` on a Gemini host.
-  const hostTransports = resolveTransports(host, modelClass, effort, routing, true, role);
+  const hostTransports = resolveTransports(host, modelClass, effort, routing, role);
   const sameProvider = provider === host; // only reachable through an explicit --provider
   const budget = sameProvider ? { route: "cross", why: "--provider equals host" } : budgetRoute(flags, role, lens, tier, policy.budget);
 
@@ -1111,7 +1100,7 @@ function main() {
   const refused = !hostFallbackAllowed && preflight.empty === true;
   const preempted = preemptReason !== null;
   const onHost = preempted || budget.route === "host";
-  const planned = onHost ? hostTransports : crossTransports;
+  const planned = onHost ? hostTransports : resolveTransports(provider, modelClass, effort, routing, role);
   const plannedProvider = onHost ? host : provider;
 
   const timeoutSec = Math.max(10, Number.parseInt(flags.timeout || "", 10) || DEFAULT_TIMEOUT_SEC);
@@ -1133,6 +1122,7 @@ function main() {
     transport: t.transport,
     bin: t.bin,
     model: t.model,
+    ...(t.unresolved ? { unresolved: t.unresolved } : {}),
     effort: t.effort,
     step_down: policy.quota.step_down === false ? null : (stepDownTransport(t, routing)?.model ?? null),
     args: buildCommandArgs(t, "<prompt>", schema, wantJson ? "<schema.json>" : null, timeoutSec, wantJson, packet?.dirs),

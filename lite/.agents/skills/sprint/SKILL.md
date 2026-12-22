@@ -60,7 +60,7 @@ Deepen a backlog sprint to implementation-ready detail per `docs/sprints/sprint-
 1. Exact file paths (`new|modified`), verified `file:line` references, zero unresolved Open Questions (resolved via `ask_question` with proposal write-back when applicable), observable Automated/Manual criteria, Verification with End-to-end criterion, zero placeholders, fresh-reader pre-mortem.
 2. Mechanical lint: `node scripts/sprint/plan-check.mjs S-NNN` exits 0; re-check `risk:` and assign `tier:` + `tier_reason:` per `docs/sprints/tier-rubric.md`.
 3. Proposal fidelity check when `proposal:` is set.
-4. **Independent cold read**: dispatch one `brief-auditor` subagent via `invoke_subagent` (`TypeName: "brief-auditor"`, `Model: "flash"` — Gemini 4 Hydrogen, host provider; prompt: sprint file path + repo root only). `SUFFICIENT` → stamp `plan_date` and commit `sprint: plan S-NNN — [name]`; `INSUFFICIENT` → fix blocking items and re-audit once.
+4. **Independent cold read**: dispatch one `brief-auditor` subagent via `invoke_subagent` (`TypeName: "brief-auditor"`, `Model: "flash"` — Gemini Hydrogen, host provider; prompt: sprint file path + repo root only). `SUFFICIENT` → stamp `plan_date` and commit `sprint: plan S-NNN — [name]`; `INSUFFICIENT` → fix blocking items and re-audit once.
 
 ### `/sprint reject [S-NNN] [reason]`
 Only from `backlog/`. Require reason (via `ask_question` if absent), flag dependent sprints, `git mv backlog/ → rejected/`, set `status: rejected`, append dated reason under `## Rejected`, move INDEX.md row, commit `sprint: reject S-NNN — [reason]`.

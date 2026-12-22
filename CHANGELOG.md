@@ -4,6 +4,36 @@ All notable changes to the project-template payload. Downstream repos read these
 entries during `/template-upgrade` — write every bullet for the person running a
 repo that installed this template, not for template maintainers.
 
+## [1.40.0] - 2026-12-22
+
+**No model version is pinned any more, and Claude models never run through `agy`.** All tiers. No
+migration.
+
+- **Reviews use the newest model of their class.** `scripts/sprint/routing.json` now names Gemini
+  classes (`neon`, `hydrogen`) instead of versions (`gemini-4-neon`), and `cross-review.mjs` picks
+  the newest version that `agy models` lists (`scripts/sprint/agy-models.mjs`, new). A new Gemini
+  generation is used as soon as `agy` offers it; previews are not. If the newest version lacks the
+  effort asked for, the nearest one it has is used. `reviewed_by` still records the exact model.
+- **A version left in your `routing.json` is dropped, not honoured**: `gemini-4-neon` now means the
+  newest Neon. The same goes for `role_models` pins, which choose a class only.
+- **Effort through `agy` is capped at `high`.** `critical` reviews and the decider's second opinion
+  ran Gemini at `xhigh`. Claude roles keep the effort `routing.json` gives them.
+- If `agy models` cannot be read, a Gemini review fails (exit 1) rather than guessing a name.
+- Claude already ran by alias (`sonnet`, `opus`, `fable`), which the `claude` CLI resolves.
+- **Removed: the fallback that ran a Claude review through `agy`.** This affects only repos driven
+  from Antigravity. With Gemini as the host, a Claude review that `claude -p` could not run used to
+  be retried on a Claude model hosted by `agy`, pinned to version 5.5. Now `claude -p` is the only
+  way a Claude model runs, always by alias.
+- **What happens instead.** Claude out of quota: as before, one retry, a smaller Claude model, then
+  host Gemini, except for `critical` and `risk: high` sprints, which stop (exit 5). `claude`
+  missing, signed out or failing: the review fails (exit 1) and is not counted as done. Install and
+  sign in to the `claude` CLI on any machine that runs sprints from Antigravity.
+- **A Claude model named under `providers.gemini` in `scripts/sprint/routing.json` is refused**
+  (exit 2), both as a class's `agy` model and as a `role_models` pin.
+- The `agy` entries under `providers.claude.models` are gone. If your `routing.json` still has them
+  they are ignored and can be deleted. The `--no-fallback` option of `cross-review.mjs`, which only
+  switched this fallback off, is gone too.
+
 ## [1.39.0] - 2026-12-22
 
 **Gemini reviews cost a fraction of the quota, and a review that never ran no longer counts.**

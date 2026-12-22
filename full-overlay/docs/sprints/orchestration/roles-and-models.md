@@ -34,9 +34,9 @@ models). Workflows live in `.claude/workflows/` (`.js` for Claude Code) and
 
 **Cross-provider review rule:** every `reviewer` pass (per-sprint in `sprint-flow`, post-wave
 in Step 6, post-train in T7, and the conditional outside-voice second reviewer) executes on
-the **alternate provider** via `scripts/sprint/cross-review.mjs` — **Gemini 4** when
+the **alternate provider** via `scripts/sprint/cross-review.mjs` — **Gemini** when
 orchestrated in Claude Code (`agy -p`), and **Claude** when orchestrated in Antigravity
-(`claude -p`, with fallback to `agy -p --model claude-...`). `finding-verifier` and
+(`claude -p` only; Claude models never run through `agy`). `finding-verifier` and
 `brief-auditor` stay on the host provider so verification is an adversarial second opinion.
 
 **The alternate provider's quota is limited, so the runner budgets it** (the `cross_review`
@@ -98,34 +98,35 @@ keeps it alive across a whole wave.
 
 Subagents run on the model **and reasoning effort** their work needs.
 `scripts/sprint/routing.json` is the single table for both harnesses (`providers.claude` for
-Claude Code; `providers.gemini` for Antigravity, trading `sonnet` → `gemini-4-hydrogen` /
-`flash` and `opus`/`fable` → `gemini-4-neon` / `pro` with the same effort levels). The Gemini
+Claude Code; `providers.gemini` for Antigravity, trading `sonnet` → `hydrogen` /
+`flash` and `opus`/`fable` → `neon` / `pro` with the same effort, capped at `high`). Gemini
+classes carry no version: the runner uses the newest one `agy models` lists. The Gemini
 **code reviewer** follows that mapping too: Hydrogen on `routine`, Neon from `standard` up (the
 `(CC)` reviewer column below). `providers.gemini.role_models` can pin a role to one Gemini
 model, keeping the tier's effort: set `"reviewer"`, `"design-reviewer"` or `"opinion"` to
-`gemini-4-hydrogen` to move it to Hydrogen. The Claude provider is never affected. Gemini
+`hydrogen` to move it to Hydrogen. The Claude provider is never affected. Gemini
 models share one quota, so there is no step-down: a quota limit goes straight to the host
 fallback (or parks, on `critical` / `risk: high`). Fixed roles are pinned in their agent definitions
 under `.claude/agents/` and `.agents/agents/`:
 
-| Role | Claude Code | Antigravity (Gemini 4 peer) | Why |
+| Role | Claude Code | Antigravity (Gemini peer) | Why |
 |---|---|---|---|
-| `sprint-planner`, `wave-planner` | opus / high | gemini-4-neon / high (`pro`) | a gap in the brief is a guess committed to code — and the planner assigns the tier |
-| `arbiter` | opus / xhigh | gemini-4-neon / xhigh (`pro`) | makes the decisions others may not (set `fable` where available) |
-| `brief-auditor`, `finding-verifier` | sonnet / medium | gemini-4-hydrogen / medium (`flash`) | narrow, checkable tasks (host provider) |
-| `doc-sync` | sonnet / low | gemini-4-hydrogen / low (`flash`) | mechanical |
+| `sprint-planner`, `wave-planner` | opus / high | neon / high (`pro`) | a gap in the brief is a guess committed to code — and the planner assigns the tier |
+| `arbiter` | opus / xhigh | neon / high (`pro`) | makes the decisions others may not (set `fable` where available) |
+| `brief-auditor`, `finding-verifier` | sonnet / medium | hydrogen / medium (`flash`) | narrow, checkable tasks (host provider) |
+| `doc-sync` | sonnet / low | hydrogen / low (`flash`) | mechanical |
 
 The **executor and the reviewer are routed per sprint, by its `tier:`** — how hard the work
 is (`docs/sprints/tier-rubric.md`), assigned by the planner at certification with a
 recorded reason. **Reviewers execute cross-provider** (within the quota budget above) via
-`scripts/sprint/cross-review.mjs` (Gemini 4 in Claude Code; Claude in Antigravity):
+`scripts/sprint/cross-review.mjs` (Gemini in Claude Code; Claude in Antigravity):
 
 | `tier:` | The work is… | Executor (Host) | Reviewer (Cross-provider) |
 |---|---|---|---|
-| `routine` | mechanical — repeats an existing pattern | sonnet / medium (`gemini-4-hydrogen` / `flash`) | `gemini-4-hydrogen-high` (CC) · `claude sonnet / high` (AGY) |
-| `standard` | ordinary engineering within one module | sonnet / high (`gemini-4-hydrogen` / `flash`) | `gemini-4-neon-high` (CC) · `claude opus / high` (AGY) |
-| `complex` | design under constraints, subtle state, cross-module | opus / high (`gemini-4-neon` / `pro`) | `gemini-4-neon-high` (CC) · `claude opus / high` (AGY) |
-| `critical` | hard and unforgiving — data loss, security, irreversible | opus / xhigh (`gemini-4-neon` / `pro`) | `gemini-4-neon-xhigh` (CC) · `claude opus / xhigh` (AGY) |
+| `routine` | mechanical — repeats an existing pattern | sonnet / medium (`hydrogen` / `flash`) | `hydrogen-high` (CC) · `claude sonnet / high` (AGY) |
+| `standard` | ordinary engineering within one module | sonnet / high (`hydrogen` / `flash`) | `neon-high` (CC) · `claude opus / high` (AGY) |
+| `complex` | design under constraints, subtle state, cross-module | opus / high (`neon` / `pro`) | `neon-high` (CC) · `claude opus / high` (AGY) |
+| `critical` | hard and unforgiving — data loss, security, irreversible | opus / xhigh (`neon` / `pro`) | `neon-high` (CC) · `claude opus / xhigh` (AGY) |
 
 Three properties of this table are deliberate. **A tier fixes effort as well as model** —
 effort is the cheaper lever, and running everything at the same effort either overpays for
