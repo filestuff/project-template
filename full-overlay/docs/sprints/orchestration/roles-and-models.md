@@ -64,6 +64,20 @@ host when Gemini is exhausted (`quota-preempt`), or when less than
 (`quota-reserve`): the rest is kept for `critical` and `risk: high` reviews, which may not fall
 back. Those are attempted until nothing is left, then exit `5` without a call.
 
+**To send more reviews to Gemini in one repo**, set `cross_review.gemini_reviews` in
+`scripts/sprint/routing.json` (Claude Code only; no effect when Antigravity is the host):
+
+| Value | Runs on Gemini Neon |
+|---|---|
+| `"budgeted"` (default) | the budget above; `routine` reviews on Hydrogen |
+| `"code"` | every code-review lens, at every tier |
+| `"all"` | the same, plus every lens of a proposal or plan panel |
+
+`"all"` costs much more quota: each design lens explores the repo. The weekly reserve still
+applies, and a pass that only this setting sent to Gemini may always fall back to the host, even
+on a `critical` or `risk: high` sprint, so it never parks a sprint by itself. A
+`role_models` pin still picks the class.
+
 **A code review through `agy` works from a prepared packet**
 (`scripts/sprint/review-packet.mjs`): the diff with its enclosing functions, the sprint file,
 where each changed symbol is used, and past misses. The reviewer's only tool is `read_file`,

@@ -22,7 +22,7 @@
 //           failing: [lens...], counts: { raised, confirmed, refuted, downgraded, unverified } }
 //   reviewed_by: { provider, model, via, reason? } — who actually ran that lens. Only the first
 //   lens of the panel spends cross-provider quota (cross-review.mjs --panel-index); the rest run
-//   on the host provider (reason "budget"), and a quota limit may step down or fall back. The
+//   on the host provider (reason "budget") unless routing.json sets cross_review.gemini_reviews "all", and a quota limit may step down or fall back. The
 //   caller records it in the review record so a degraded panel is never silent.
 //
 // Models and effort come from the agent definitions (.claude/agents/design-reviewer.md,

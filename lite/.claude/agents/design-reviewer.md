@@ -19,7 +19,8 @@ When running in **Claude Code**, proposal and plan reviews MUST execute through 
 runner. Cross-provider quota is limited, so it budgets it: the first lens of the panel
 (`--panel-index 0`) goes to a **Gemini** model (the newest Neon, `high`) so that reviewer is
 from a different provider than the author; the other lenses run on the host provider in a
-fresh context. The runner reads the remaining Gemini quota first and uses the host
+fresh context, unless the repo sets `cross_review.gemini_reviews` to `"all"` in `routing.json`, which
+sends every lens to Gemini. The runner reads the remaining Gemini quota first and uses the host
 provider when it is exhausted or down to its weekly reserve. On a quota or rate-limit error it
 retries once, then falls back to the host provider (unless `--no-host-fallback`, which exits `5`).
 The choice is the runner's, never yours; every result says who reviewed it (`reviewed_by`,

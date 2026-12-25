@@ -236,6 +236,53 @@ const LIST_ONLY_AGY = makeMockBin("agy-list-only", "process.exit(1);");
   eq(p.route, "host", "…while security is still budgeted to the host below critical");
 }
 
+// ---------------------------------------------------------------- 1b. cross_review.gemini_reviews
+{
+  const setTo = (value, edit = () => {}) =>
+    routingDir(`gemini-reviews-${value}-${edit.name}`, (rt) => {
+      rt.cross_review.gemini_reviews = value;
+      edit(rt);
+    });
+  const plan = (dir, extra, host = "claude") => JSON.parse(run(["--host", host, "--repo-root", dir, "--dry-run", ...extra]).stdout);
+  const ran = (p) => [p.route, p.transports[0].model];
+  const code = (lens, tier, risk = "low") => ["--role", "reviewer", "--lens", lens, "--tier", tier, "--risk", risk];
+  const design = (i) => ["--role", "design-reviewer", "--artifact", "/tmp/p.md", "--lens", "scope", "--panel-index", String(i)];
+  const NEON = ["cross", "gemini-4-neon-high"];
+
+  for (const value of ["code", "all"]) {
+    for (const tier of ["routine", "standard", "complex", "critical"]) {
+      for (const lens of ["review", "correctness", "security", "tests", "spike"]) eq(ran(plan(setTo(value), code(lens, tier))), NEON, `gemini_reviews=${value}: ${lens} on ${tier} runs on Neon`);
+    }
+    // the workflow passes the tests lens's cheaper class explicitly
+    eq(ran(plan(setTo(value), [...code("tests", "standard"), "--model-class", "sonnet"])), NEON, `gemini_reviews=${value}: --model-class does not move a lens off Neon`);
+  }
+  eq(ran(plan(setTo("code"), design(2))), ["host", "opus"], "code: the rest of a design panel stays on the host");
+  eq([0, 1, 3].map((i) => ran(plan(setTo("all"), design(i)))), [NEON, NEON, NEON], "all: every design lens runs on Neon");
+
+  // a pass only the setting moved may fall back, whatever the risk; one that had to be on Gemini may not
+  const fallback = (lens, tier) => plan(setTo("all"), code(lens, tier, "high")).hostFallback;
+  eq([fallback("security", "standard").allowed, fallback("security", "standard").transports[0].model], [true, "opus"], "a moved lens may fall back on a risk-high sprint");
+  eq([fallback("correctness", "standard").allowed, fallback("security", "critical").allowed], [false, false], "a lens the budget already sent to Gemini still never falls back");
+
+  const pin = function pinned(rt) {
+    rt.providers.gemini.role_models.reviewer = "hydrogen";
+  };
+  eq(ran(plan(setTo("code", pin), code("security", "standard"))), ["cross", "gemini-4-hydrogen-high"], "a repo's own role_models pin still picks the class");
+  eq(ran(plan(setTo("all"), code("security", "routine"), "gemini")), ["host", "gemini-4-hydrogen-high"], "no effect on a Gemini host");
+  eq(ran(plan(setTo("all"), code("review", "standard"), "gemini")), ["cross", "opus"], "a Gemini host's cross-provider pass still goes to Claude");
+
+  // the lite tier's whole routing.json
+  const lite = join(tmp, "gemini-reviews-lite");
+  mkdirSync(join(lite, "scripts/sprint"), { recursive: true });
+  writeFileSync(join(lite, "scripts/sprint/routing.json"), JSON.stringify({ cross_review: { gemini_reviews: "code" } }));
+  eq(ran(plan(lite, code("tests", "routine"))), NEON, "a routing.json holding only this key works");
+
+  for (const bad of ["everything", "toString", true, 1]) {
+    const r = run(["--role", "reviewer", "--host", "claude", "--repo-root", setTo(bad), "--dry-run"]);
+    check(r.status === 2 && /gemini_reviews/.test(r.stderr), `gemini_reviews=${bad} is refused, got ${r.status}: ${r.stderr}`);
+  }
+}
+
 // ---------------------------------------------------------------- 2. mock CLI execution
 const mockAgyOk = makeMockBin(
   "mock-agy-ok",
