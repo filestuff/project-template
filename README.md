@@ -111,7 +111,8 @@ adversarial second-opinion verification. The other provider's plan has limited u
 routing is budgeted (`cross_review` in `routing.json`): the single review pass and the
 `correctness` lens always go cross-provider; `security` and `tests` only on a `critical`
 sprint, otherwise they run on the host in a fresh context; in a design panel only the first
-lens does. A quota or rate-limit error is retried once, stepped down to a smaller model of
+lens does. To push more through Gemini in one repo, set `cross_review.gemini_reviews` to
+`"code"` (every code-review lens, on Neon) or `"all"` (design panels too). A quota or rate-limit error is retried once, stepped down to a smaller model of
 that provider, then run on the host — except for `critical` or `risk: high` sprints, which
 stop and park for you (`cross-review.mjs` exit 5). Every review records who actually ran it
 (provider, model, and why it was not the planned model). The planner assigns `tier:` when it certifies the brief, having just read the code,

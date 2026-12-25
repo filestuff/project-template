@@ -21,6 +21,12 @@
 // actually reviewed it and why it was not the planned cross-provider model
 // (`reviewed_by.reason`: budget | quota-step-down | quota-fallback | quota-preempt | quota-reserve).
 //
+// More on Gemini (1.41.0): `cross_review.gemini_reviews` in routing.json widens that budget for a
+// Claude host. "code": every code-review lens runs on Gemini Neon, whatever the tier. "all": the
+// whole design panel too. "budgeted" (default): the policy above. A pass that only this setting sent
+// to Gemini may always fall back to the host, so turning it on never parks a sprint that would not
+// have parked before. A `role_models` pin still picks the class. No effect on a Gemini host.
+//
 // Quota-aware: a cross-provider call that fails with a quota / rate-limit error is retried once
 // after a short wait — unless the error says the quota resets later than that — then, on `claude -p`,
 // stepped down to the next smaller model (Antigravity's models of one provider share one quota, so
@@ -94,6 +100,7 @@ import { buildPacket, EXTRA_READS, parseDiffSpec, REVIEW_AGENT, runDiff, writeRe
 // against the failure text (stderr + stdout + parsed error) only; an all-digit pattern
 // matches as a whole number.
 const DEFAULT_CROSS_REVIEW = {
+  gemini_reviews: "budgeted",
   budget: {
     always_lenses: ["review", "correctness", "spike"],
     all_lenses_tiers: ["critical"],
@@ -123,6 +130,9 @@ const DEFAULT_CROSS_REVIEW = {
   },
   packet: true,
 };
+
+// `cross_review.gemini_reviews` → the roles whose every pass goes to Gemini Neon.
+const GEMINI_REVIEW_ROLES = { budgeted: [], code: ["reviewer"], all: ["reviewer", "design-reviewer"] };
 
 // The orca tier's headroom check (scripts/orca/usage.mjs). Short, because it only gates an
 // optimisation: a slow answer is an unknown answer.
@@ -314,6 +324,7 @@ function parseArgs(argv) {
 function mergeCrossReview(custom) {
   const c = custom && typeof custom === "object" ? custom : {};
   return {
+    gemini_reviews: c.gemini_reviews ?? DEFAULT_CROSS_REVIEW.gemini_reviews,
     budget: { ...DEFAULT_CROSS_REVIEW.budget, ...(c.budget && typeof c.budget === "object" ? c.budget : {}) },
     quota: { ...DEFAULT_CROSS_REVIEW.quota, ...(c.quota && typeof c.quota === "object" ? c.quota : {}) },
     packet: c.packet !== false,
@@ -389,6 +400,21 @@ function resolveModelAndEffort(flags, routing) {
     tier,
     lens,
   };
+}
+
+// Whether `gemini_reviews` sends every pass of this role to Gemini.
+function sendsAllToGemini(setting, host, provider, role) {
+  if (!Object.hasOwn(GEMINI_REVIEW_ROLES, setting)) {
+    fail(2, `routing.json: unknown cross_review.gemini_reviews ${JSON.stringify(setting)} (expected ${Object.keys(GEMINI_REVIEW_ROLES).join(", ")})`);
+  }
+  return host === "claude" && provider === "gemini" && GEMINI_REVIEW_ROLES[setting].includes(role);
+}
+
+// The same routing with the role on Neon at every tier, unless the repo pins its class itself.
+function withNeon(routing, role) {
+  const { gemini } = routing.providers;
+  const role_models = { ...gemini.role_models, [role]: gemini.role_models[role] || "neon" };
+  return { ...routing, providers: { ...routing.providers, gemini: { ...gemini, role_models } } };
 }
 
 function clampGeminiEffort(effort) {
@@ -1058,7 +1084,7 @@ function main() {
   }
 
   const repoRoot = resolve(flags["repo-root"] || process.cwd());
-  const routing = loadRouting(repoRoot);
+  let routing = loadRouting(repoRoot);
   const provider = flags.provider || routing.providers[host]?.review_provider;
   if (!provider || (provider !== "gemini" && provider !== "claude")) {
     fail(2, `could not resolve alternate review provider for host "${host}"`);
@@ -1072,19 +1098,24 @@ function main() {
   }
 
   const policy = routing.cross_review;
+  const allToGemini = sendsAllToGemini(policy.gemini_reviews, host, provider, role);
+  if (allToGemini) routing = withNeon(routing, role);
   const { modelClass, effort, tier, lens } = resolveModelAndEffort(flags, routing);
   // The host provider, in a fresh context: `claude -p` on a Claude host, `agy -p` on a Gemini host.
   const hostTransports = resolveTransports(host, modelClass, effort, routing, role);
   const sameProvider = provider === host; // only reachable through an explicit --provider
-  const budget = sameProvider ? { route: "cross", why: "--provider equals host" } : budgetRoute(flags, role, lens, tier, policy.budget);
+  const budgeted = sameProvider ? { route: "cross", why: "--provider equals host" } : budgetRoute(flags, role, lens, tier, policy.budget);
+  // A pass the budget would have kept on the host may go back there, even on a high-risk sprint.
+  const widened = allToGemini && budgeted.route === "host";
+  const budget = widened ? { route: "cross", why: `cross_review.gemini_reviews is "${policy.gemini_reviews}"` } : budgeted;
 
   const risk = flags.risk || "low";
   const blockedBy = [
     flags["no-host-fallback"] ? "--no-host-fallback" : null,
     policy.quota.host_fallback === false ? "cross_review.quota.host_fallback=false" : null,
     sameProvider ? "no distinct host provider" : null,
-    policy.quota.no_fallback_tiers.includes(tier) ? `tier ${tier}` : null,
-    role === "reviewer" && policy.quota.no_fallback_risk.includes(risk) ? `risk ${risk}` : null,
+    !widened && policy.quota.no_fallback_tiers.includes(tier) ? `tier ${tier}` : null,
+    !widened && role === "reviewer" && policy.quota.no_fallback_risk.includes(risk) ? `risk ${risk}` : null,
     role === "opinion" ? "a second opinion never runs on the host provider" : null,
   ].filter(Boolean);
   const hostFallbackAllowed = budget.route === "cross" && blockedBy.length === 0;

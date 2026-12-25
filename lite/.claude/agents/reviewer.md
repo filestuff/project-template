@@ -26,7 +26,8 @@ runs them itself on the host provider in a fresh context. On a quota or rate-lim
 retries once (not when the error says the quota resets much later), then falls back to the host
 provider — except on `critical` / `risk: high` sprints, where it exits `5` instead. It also reads
 the remaining Gemini quota first, and sends reviews that may fall back to the host when Gemini is
-exhausted or down to its weekly reserve. The choice is the runner's, never yours; every result says who reviewed
+exhausted or down to its weekly reserve. A repo can send every lens to Neon with
+`cross_review.gemini_reviews` (`"code"` or `"all"`) in `routing.json`. The choice is the runner's, never yours; every result says who reviewed
 it (`reviewed_by`, or the `reviewed-by` comment line). After checking
 the diff-base guard below (never review an empty diff on the default branch), do NOT
 review the diff yourself — on your first turn run:

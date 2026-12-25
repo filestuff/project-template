@@ -270,6 +270,7 @@ for (const l of modes) {
   for (const rel of ["lite/scripts/sprint/cross-review.mjs", "lite/.claude/workflows/design-review.js", "full-overlay/.claude/workflows/sprint-flow.js", "full-overlay/docs/sprints/orchestration/roles-and-models.md", "full-overlay/scripts/sprint/routing.json"]) check(/quota-preempt/.test(read(rel)) && /quota-reserve/.test(read(rel)), `${rel}: must list the quota-preempt and quota-reserve reasons`);
   check(JSON.parse(read("full-overlay/scripts/sprint/routing.json")).cross_review.quota.preflight === true, "routing.json: cross_review.quota.preflight must default to true");
   const cr = JSON.parse(read("full-overlay/scripts/sprint/routing.json")).cross_review;
+  check(cr.gemini_reviews === "budgeted", "routing.json: gemini_reviews ships as budgeted — sending more to Gemini is each repo's choice");
   check(cr.packet === true && cr.quota.reserve_weekly_percent?.gemini === 35, "routing.json: the packet and the 35% weekly Gemini reserve are on, as in cross-review.mjs's own defaults");
 }
 

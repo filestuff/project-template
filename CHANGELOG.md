@@ -4,6 +4,26 @@ All notable changes to the project-template payload. Downstream repos read these
 entries during `/template-upgrade` — write every bullet for the person running a
 repo that installed this template, not for template maintainers.
 
+## [1.41.0] - 2026-12-25
+
+**One setting sends more of a repo's reviews to Gemini Neon.** All tiers. No migration; nothing
+changes until you set it.
+
+- **New: `cross_review.gemini_reviews` in `scripts/sprint/routing.json`**, for repos driven from
+  Claude Code. `"budgeted"` (default) keeps today's split. `"code"` runs every code-review lens on
+  the newest Neon at every tier: `security` and `tests` no longer go to Claude below `critical`,
+  and `routine` reviews move up from Hydrogen. `"all"` also sends every lens of a proposal or
+  plan panel, not only the first.
+- **What it costs.** Code reviews use the prepared packet (0.3–0.5M tokens each in the v1.39
+  replays). Design reviews still explore the repo, at roughly 0.7–1.6M tokens per lens, so `"all"`
+  uses quota much faster.
+- **It never parks a sprint by itself.** The 35% weekly reserve still applies, and a review that
+  only this setting sent to Gemini falls back to Claude on a quota limit, even on `critical` and
+  `risk: high` sprints. Reviews that already had to run on Gemini there still stop with exit 5.
+- A `providers.gemini.role_models` pin still chooses the class. An unknown value is refused (exit 2).
+- **Lite tier:** there is no `routing.json`; create one holding only
+  `{ "cross_review": { "gemini_reviews": "code" } }`.
+
 ## [1.40.0] - 2026-12-22
 
 **No model version is pinned any more, and Claude models never run through `agy`.** All tiers. No

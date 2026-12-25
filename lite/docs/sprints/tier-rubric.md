@@ -30,7 +30,10 @@ provider's quota is limited, so `cross-review.mjs` budgets it: the single review
 `spike` lens and the `correctness` lens always go cross-provider; the `security` and `tests` lenses only on a
 `critical` sprint (else they run on the host provider in a fresh context); and a quota limit
 falls back to the host (as does a Gemini weekly quota down to its reserve) — never on `critical`, where it stops and
-asks you. In the lite tier nothing is routed automatically for execution — the tier tells
+asks you. To send more reviews to Gemini from Claude Code, set `cross_review.gemini_reviews` in
+`scripts/sprint/routing.json` to `"code"` (every code-review lens on Neon) or `"all"` (design
+panels too); in the lite tier, which has no such file, create it with just
+`{ "cross_review": { "gemini_reviews": "code" } }`. In the lite tier nothing is routed automatically for execution — the tier tells
 you which model to run the sprint's session on, and `cross-review.mjs` applies the same
 table for reviews.
 
